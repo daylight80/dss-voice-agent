@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import express from "express";
 import { AGENCY } from "../../agency-facts.js";
 import { createRateLimiter } from "../../mirra-guard.js";
-import { AWAITING_CHANGES } from "../approval/pages.js";
+import { AWAITING_CHANGES } from "../approval/decide.js";
 import { WEEKDAYS } from "../clients/facts.js";
 import { transition } from "../clients/state.js";
 import { encryptSecret } from "../db/crypto.js";

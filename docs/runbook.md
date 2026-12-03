@@ -129,9 +129,34 @@ Saving environment variables in Render can restart the service, which takes the 
 - If you send email through `EMAIL_WEBHOOK_URL`, check it accepts several addresses separated by commas in `to`.
 - DualControl: posted once, only with the school's own key, a name, a phone and the caller's agreement. Not confirmed with DualControl: that each school has its own form key, and that the endpoint is a stable public contract.
 
+## Admin, retention and closing down (M9)
+
+- Sign in at `<PUBLIC_BASE_URL>/amber/admin/login`. The link goes only to `ADMIN_EMAIL`, works once and lasts 15 minutes; the session lasts 12 hours.
+- A client's page has their set-up steps, script, minutes, calls, enquiries and every action. Facts are edited as JSON. Saving facts for a live school puts the new script straight into use.
+- Transfer number and enquiry addresses cannot be edited there.
+- Every day: calls and enquiries past their keep-by date are deleted (30 days unless the client's `retention_days` differs), closed schools' numbers are released after `NUMBER_RELEASE_GRACE_DAYS`, and you are told about unusual call volumes.
+- Releasing a number cannot be undone. You are emailed before and after.
+- Each school's webhook accepts 30 signed calls a minute.
+
+## Data held, backups and breaches
+
+Data inventory: school and contact details; callers' numbers, names and enquiry details; call times and lengths; transcripts and summaries; Stripe customer and subscription ids (card details never reach this service); Twilio and xAI identifiers.
+
+- The school is the controller of its callers' data; Driving School Solutions is the processor.
+- To answer a request about a caller, use "A caller's data" on the client's admin page.
+- TODO (Grant): turn on Postgres backups and point-in-time recovery in Render. Do not keep client data on the Render disk.
+- TODO (Grant): confirm the sub-processor list (Stripe, Twilio, xAI, Render, the email provider, DualControl), international transfer arrangements, and xAI's retention and training terms. Do not state them to customers until confirmed.
+
+If data may have been exposed:
+
+1. Stop it: turn the receptionist off (`RECEPTIONIST_ENABLED`) or rotate the affected key.
+2. Find the affected clients from `audit_log`, `calls` and `leads`, and the Render logs.
+3. Note what happened, when, which data and how many people.
+4. Tell the affected schools without undue delay, and take advice on whether the ICO must be told (the time limit is short).
+
 Not built yet, so **no real client may be put on this**:
 
-- Old client data is not deleted yet (M9), and the client webhook has no rate limit (M9).
+- The website changes (M10) and the pilot with a real number (M11) have not been done.
 
 ## Tests
 

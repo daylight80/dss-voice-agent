@@ -6,22 +6,13 @@
 import crypto from "node:crypto";
 import express from "express";
 import { createRateLimiter } from "../../mirra-guard.js";
-import type { CapBehaviour } from "../config.js";
-import { applyTransition } from "../clients/state.js";
-import { withTransaction } from "../db/pool.js";
-import { changesRequested, welcome } from "../email/templates.js";
-import type { BillingDeps } from "../stripe/billing.js";
 import { html, sendDocument, sendPage } from "../web/html.js";
 import { loadSummary, type Summary } from "./summary.js";
-import { createMagicLink, verifyApprovalToken } from "./tokens.js";
-
-export type ApprovalDeps = BillingDeps & { capBehaviour: CapBehaviour };
+import { decide, type ApprovalDeps } from "./decide.js";
+import { verifyApprovalToken } from "./tokens.js";
 
 const COOKIE = "amber_approve";
 const DAY_MS = 86_400_000;
-
-/** The marker on render_script while the school makes changes; the sweep leaves such a client alone. */
-export const AWAITING_CHANGES = "waiting for the school's changes";
 
 function summaryPage(summary: Summary, csrf: string, missingLinks: boolean) {
   const row = (term: string, text: string) => html`<dt>${term}</dt><dd>${text}</dd>`;
@@ -99,40 +90,6 @@ export function createApprovalRouter(deps: ApprovalDeps): express.Router {
     sendDocument(res, 200, `Approve ${summary.schoolName}`, summaryPage(summary, csrf, !(privacy && terms && dataProcessing)));
   }));
 
-  /** Records the answer and moves the client in one transaction. False if someone got there first. */
-  const decide = async (
-    claim: { approvalId: string; clientId: string; version: number },
-    decision: "approved" | "changes_requested" | "rejected",
-    note: string,
-  ) =>
-    withTransaction(pool, async (db) => {
-      const status = await db.query("select status from clients where id = $1 for update", [claim.clientId]);
-      if (status.rows[0]?.status !== "awaiting_approval") return false;
-      const answered = await db.query(
-        `update approvals set decision = $2, decided_at = $3, decided_by = 'grant', notes = $4
-          where id = $1 and decision is null`,
-        [claim.approvalId, decision, deps.now(), note || null],
-      );
-      if (!answered.rowCount) return false;
-      const to = decision === "approved" ? "active" : decision === "rejected" ? "rejected" : "provisioning";
-      await applyTransition(db, claim.clientId, to, { actor: "grant" });
-      if (decision === "approved") {
-        await db.query("update clients set approved_at = $2, approved_by = 'grant' where id = $1", [claim.clientId, deps.now()]);
-        await db.query("update script_versions set approved_at = $3 where client_id = $1 and version = $2",
-          [claim.clientId, claim.version, deps.now()]);
-        await db.query("update client_numbers set status = 'active' where client_id = $1 and released_at is null",
-          [claim.clientId]);
-      }
-      if (decision === "changes_requested") {
-        // The script, test and approval are done again once the school has resubmitted.
-        await db.query("delete from provisioning_steps where client_id = $1 and step in ('test_call', 'request_approval')",
-          [claim.clientId]);
-        await db.query("update provisioning_steps set status = 'failed', error = $2 where client_id = $1 and step = 'render_script'",
-          [claim.clientId, AWAITING_CHANGES]);
-      }
-      return true;
-    });
-
   router.post("/amber/approve/:token", form, page(async (req, res) => {
     const cookie = new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`).exec(req.headers.cookie ?? "")?.[1];
     const given = String(req.body?.csrf ?? "");
@@ -149,36 +106,9 @@ export function createApprovalRouter(deps: ApprovalDeps): express.Router {
       sendPage(res, 400, "Add a note", "Go back and say what the school should change.");
       return;
     }
-    const summary = (await loadSummary(pool, claim.clientId))!;
-    if (!(await decide(claim, decision, note))) return refuse(res);
-    const send = (to: string, mail: { subject: string; text: string }) =>
-      deps.sendEmail({ clientId: claim.clientId, to, ...mail, copyGrant: false }).catch((err: unknown) => {
-        console.error("[approval] email failed", (err as Error).message);
-        return false;
-      });
-
-    if (decision === "rejected") {
-      sendPage(res, 200, "Rejected", "The school is not live. Cancel and refund in Stripe by hand.");
-      return;
-    }
-    if (decision === "changes_requested") {
-      const token = await createMagicLink(pool, claim.clientId, "onboarding", new Date(deps.now().getTime() + 7 * DAY_MS));
-      const sent = await send(summary.contactEmail,
-        changesRequested(note, `${billing.publicBaseUrl}/amber/magic?t=${token}`));
-      sendPage(res, 200, "Changes requested",
-        sent ? "The school has been emailed your note and a link to edit." : "The school is not live, but the email to them FAILED. Contact them yourself.");
-      return;
-    }
-
-    // A dry-run number never rings, so a school must not be told it is theirs.
-    const sent = await send(summary.dryRun ? billing.notifyEmail : summary.contactEmail,
-      welcome(summary, billing, deps.capBehaviour));
-    await send(billing.notifyEmail, {
-      subject: `Amber: ${summary.schoolName} is live`,
-      text: `Approved. Number: ${summary.number}. Client id: ${claim.clientId}${sent ? "" : "\n\nThe welcome email FAILED to send."}`,
-    });
-    sendPage(res, 200, "Approved",
-      sent ? "The receptionist is live and the welcome email has been sent." : "The receptionist is live, but the welcome email FAILED to send.");
+    const done = await decide(deps, claim, decision, note);
+    if (!done) return refuse(res);
+    sendPage(res, 200, done.title, done.message);
   }));
 
   return router;

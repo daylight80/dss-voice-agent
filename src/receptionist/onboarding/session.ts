@@ -56,7 +56,7 @@ export async function readSession(
   return row && { clientId: row.client_id, csrf: hmac(row.csrf_secret, "csrf") };
 }
 
-export const csrfMatches = (session: Session, given: unknown): boolean =>
+export const csrfMatches = (session: { csrf: string }, given: unknown): boolean =>
   typeof given === "string" && same(given, session.csrf);
 
 /** Returns the client the link was for, once. */
@@ -68,4 +68,47 @@ export async function consumeMagicLink(pool: Pool, token: string, now: Date): Pr
     [hashToken(token), now],
   );
   return result.rows[0]?.client_id;
+}
+
+const ADMIN_COOKIE = "amber_admin";
+const ADMIN_LIFETIME_MS = 12 * 3_600_000;
+
+export async function startAdminSession(res: express.Response, pool: Pool, secret: string, now: Date): Promise<void> {
+  const result = await pool.query<{ id: string }>(
+    "insert into sessions (role, csrf_secret, expires_at) values ('admin', $1, $2) returning id",
+    [crypto.randomBytes(32).toString("base64url"), new Date(now.getTime() + ADMIN_LIFETIME_MS)],
+  );
+  const { id } = result.rows[0];
+  res.cookie(ADMIN_COOKIE, `${id}.${hmac(secret, `admin.${id}`)}`, {
+    httpOnly: true,
+    secure: true,
+    sameSite: "lax",
+    path: "/amber/admin",
+    maxAge: ADMIN_LIFETIME_MS,
+  });
+}
+
+export async function readAdminSession(
+  req: express.Request,
+  pool: Pool,
+  secret: string,
+  now: Date,
+): Promise<{ csrf: string } | undefined> {
+  const value = new RegExp(`(?:^|;\\s*)${ADMIN_COOKIE}=([^;]+)`).exec(req.headers.cookie ?? "")?.[1];
+  const [id, signature] = (value ?? "").split(".");
+  if (!id || !signature || !same(signature, hmac(secret, `admin.${id}`))) return undefined;
+  const result = await pool.query<{ csrf_secret: string }>(
+    "select csrf_secret from sessions where id = $1 and role = 'admin' and expires_at > $2",
+    [id, now],
+  );
+  return result.rows[0] && { csrf: hmac(result.rows[0].csrf_secret, "csrf") };
+}
+
+export async function consumeAdminLink(pool: Pool, token: string, now: Date): Promise<boolean> {
+  const result = await pool.query(
+    `update magic_links set used_at = $2
+      where token_hash = $1 and purpose = 'admin' and used_at is null and expires_at > $2`,
+    [hashToken(token), now],
+  );
+  return result.rowCount === 1;
 }

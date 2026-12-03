@@ -20,6 +20,7 @@ import { topupOffer } from "./stripe/billing.js";
 import { pauseOverdue } from "./stripe/grace.js";
 import { summariseTranscript } from "../call-summary.js";
 import { emailDueLeads } from "./leads/save.js";
+import { purgeExpired, releaseDue, reportUnusualUse } from "./admin/jobs.js";
 
 /** Grant gets a blind copy of client emails unless told otherwise. */
 const sendEmail: SendEmail = async ({ to, subject, text, clientId, copyGrant }) => {
@@ -47,14 +48,17 @@ export async function startReceptionist(env: Env = process.env): Promise<Recepti
     void sweep();
     setInterval(sweep, 3_600_000).unref();
 
+    const twilio = provisioning.twilio ? twilioApi(provisioning.twilio) : dryRunTwilio(pool);
+    const xaiNumbers = provisioning.dryRun ? dryRunXai : xaiPhones(config.xaiApiKey);
+    const protectedNumbers = [config.dssPhoneNumber, "+442081941993"];
     const provisioner = createProvisioner({
       pool,
-      twilio: provisioning.twilio ? twilioApi(provisioning.twilio) : dryRunTwilio(pool),
-      xai: provisioning.dryRun ? dryRunXai : xaiPhones(config.xaiApiKey),
+      twilio,
+      xai: xaiNumbers,
       config: provisioning,
       encryptionKey,
       publicBaseUrl: billing.publicBaseUrl,
-      protectedNumbers: [config.dssPhoneNumber, "+442081941993"],
+      protectedNumbers,
       sendEmail,
       notifyEmail: billing.notifyEmail,
       approvalEmail: billing.approvalEmail,
@@ -77,9 +81,27 @@ export async function startReceptionist(env: Env = process.env): Promise<Recepti
     void retryLeads();
     setInterval(retryLeads, 60_000).unref();
 
+    const release = {
+      twilio, xai: xaiNumbers, dryRun: provisioning.dryRun, protectedNumbers, numberType: provisioning.numberType,
+    };
+    const daily = async () => {
+      const deps = { ...release, pool, sendEmail, notifyEmail: billing.notifyEmail, now };
+      const jobs = [
+        async () => console.log("[receptionist] purged", await purgeExpired(pool, now())),
+        () => releaseDue(deps),
+        () => reportUnusualUse(deps),
+      ];
+      for (const job of jobs) {
+        await job().catch((err: unknown) => console.error("[receptionist] daily job failed", (err as Error).message));
+      }
+    };
+    void daily();
+    setInterval(daily, 86_400_000).unref();
+
     return {
       pool,
       encryptionKey,
+      admin: { provision: provisioner.provision, release },
       calls,
       xai: xaiCalls(config.xaiApiKey),
       sendEmail,

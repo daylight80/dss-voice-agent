@@ -100,6 +100,8 @@ export type BillingConfig = {
   sessionSecret: string;
   thankYouUrl: string;
   etaText: string;
+  /** The only address that can sign in to the admin area. Empty: nobody can. */
+  adminEmail: string;
   /** Where Grant's approval requests go. */
   approvalEmail: string;
   /** Policy pages named in the welcome email. Grant supplies them. */
@@ -166,6 +168,7 @@ export function billingConfig(env: Env = process.env): BillingConfig {
     releaseGraceDays: positiveInt(env, "NUMBER_RELEASE_GRACE_DAYS", 30),
     paymentGraceDays: positiveInt(env, "PAYMENT_FAILED_GRACE_DAYS", 7),
     notifyEmail: env.NOTIFY_TO_EMAIL?.trim() || "",
+    adminEmail: env.ADMIN_EMAIL?.trim() || "",
     approvalEmail: env.ADMIN_APPROVAL_EMAIL?.trim() || env.NOTIFY_TO_EMAIL?.trim() || "",
     links: {
       privacy: env.PRIVACY_URL?.trim() || undefined,

@@ -151,5 +151,7 @@ services:
         sync: false
       - key: DUALCONTROL_API_BASE
         sync: false
+      - key: ADMIN_EMAIL
+        sync: false
       - key: NODE_ENV
         value: production

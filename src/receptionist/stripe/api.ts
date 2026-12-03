@@ -31,6 +31,7 @@ export type StripeApi = {
   createCheckout: (params: Stripe.Checkout.SessionCreateParams) => Promise<CheckoutSession>;
   getCheckout: (id: string) => Promise<CheckoutSession>;
   getSubscription: (id: string) => Promise<Subscription>;
+  cancelAtPeriodEnd: (id: string) => Promise<void>;
   /** Throws unless the signature matches the raw body. */
   readEvent: (rawBody: Buffer, signature: string) => StripeEvent;
 };
@@ -41,6 +42,9 @@ export function stripeApi(secretKey: string, webhookSecret: string): StripeApi {
     createCheckout: (params) => stripe.checkout.sessions.create(params),
     getCheckout: (id) => stripe.checkout.sessions.retrieve(id),
     getSubscription: async (id) => (await stripe.subscriptions.retrieve(id)) as unknown as Subscription,
+    cancelAtPeriodEnd: async (id) => {
+      await stripe.subscriptions.update(id, { cancel_at_period_end: true });
+    },
     readEvent: (rawBody, signature) =>
       stripe.webhooks.constructEvent(rawBody, signature, webhookSecret) as unknown as StripeEvent,
   };

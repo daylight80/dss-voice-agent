@@ -3,6 +3,7 @@
  * each number has its own signing secret; the number called is then checked.
  */
 
+import { createRateLimiter } from "../../mirra-guard.js";
 import type express from "express";
 import { callerNumberFrom } from "../../caller-number.js";
 import { verifyXaiWebhook } from "../../webhook-verify.js";
@@ -30,6 +31,8 @@ type IncomingEvent = {
 export function createIncomingHandler(deps: IncomingDeps): express.RequestHandler {
   /** Call ids in progress for each client. shortcut: per process; move to the database if there is ever more than one instance. */
   const live = new Map<string, Set<string>>();
+  // Counted only once the signature has passed, so junk cannot use up a school's allowance of calls.
+  const limiter = createRateLimiter([{ windowMs: 60_000, max: 30 }]);
   const now = deps.now ?? (() => new Date());
 
   const handle = async (req: express.Request, res: express.Response): Promise<void> => {
@@ -66,6 +69,11 @@ export function createIncomingHandler(deps: IncomingDeps): express.RequestHandle
     if (callerNumberFrom(to) !== client.number) {
       console.error(`[client ${client.id}] number mismatch`);
       res.status(400).json({ error: "number mismatch" });
+      return;
+    }
+
+    if (!limiter.allow(client.id).ok) {
+      res.status(429).json({ error: "too many requests" });
       return;
     }
 

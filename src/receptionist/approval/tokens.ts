@@ -7,7 +7,7 @@ export const hashToken = (token: string): string => crypto.createHash("sha256").
 
 export async function createMagicLink(
   pool: Pool,
-  clientId: string,
+  clientId: string | null,
   purpose: "onboarding" | "admin" | "approval",
   expiresAt: Date,
 ): Promise<string> {

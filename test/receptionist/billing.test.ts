@@ -60,6 +60,7 @@ async function withBilling(overrides: Record<string, string>, fn: (world: World)
     getSubscription: async (id) => ({
       id, items: { data: [{ current_period_start: START, current_period_end: END }] },
     }),
+    cancelAtPeriodEnd: async () => {},
     readEvent: (raw, signature) => signer.webhooks.constructEvent(raw, signature, WEBHOOK_SECRET) as never,
   };
   const app = express();

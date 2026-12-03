@@ -71,6 +71,7 @@ async function withWorld(fn: (world: World) => Promise<void>) {
         buy: async (order) => ({ sid: "PN1", e164: order.e164, status: "in-use" }),
         getNumber: async (sid) => ({ sid, e164: "", status: "in-use" }),
         placeCall: async (placedCall) => (placed.push(placedCall), "CA1"),
+        release: async () => {},
         ensureTrunk: async () => "TK1",
       },
       xai: { findByNumber: async () => undefined, create: async () => ({ id: "phone_1", secret: "s" }), remove: async () => {} } as XaiPhones,

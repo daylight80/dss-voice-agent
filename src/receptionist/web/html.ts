@@ -47,6 +47,12 @@ button,.button{font:inherit;font-weight:600;background:#0b3665;color:#fff;border
 summary{font-weight:600;margin-top:1rem;cursor:pointer}
 dt{font-weight:600;margin-top:1rem}
 dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+a{color:inherit}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;margin:1rem 0;font-size:.9rem}
+th,td{text-align:left;vertical-align:top;padding:.35rem .6rem;border-bottom:1px solid #c9d6e8}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.wide{max-width:64rem}
 `;
 
 export function sendDocument(
@@ -55,7 +61,7 @@ export function sendDocument(
   title: string,
   content: Markup,
   /** `script` is our own code, never anything a visitor typed. */
-  options: { script?: string; formTargets?: string[] } = {},
+  options: { script?: string; formTargets?: string[]; wide?: boolean } = {},
 ): void {
   const nonce = crypto.randomBytes(16).toString("base64");
   const formAction = ["'self'", ...(options.formTargets ?? [])].join(" ");
@@ -77,7 +83,7 @@ export function sendDocument(
 <title>${escapeHtml(title)}</title>
 <style nonce="${nonce}">${STYLE}</style>
 </head>
-<body><main><h1>${escapeHtml(title)}</h1>
+<body${options.wide ? ' class="wide"' : ""}><main><h1>${escapeHtml(title)}</h1>
 ${content.value}
 </main>
 ${options.script ? `<script nonce="${nonce}">${options.script}</script>` : ""}

@@ -347,3 +347,13 @@ test("past the cap with hang up set, one line is said with no tools", { skip }, 
     assert.match(sockets[0].sent[1].response.instructions, /I cannot take your call just now/);
   }, 900, "voicemail_hangup");
 });
+
+test("one school's webhook takes only so many calls a minute", { skip }, async () => {
+  await withService(async ({ pool, post }) => {
+    const paused = await seed(pool, "Busy School", "+447700900020", "paused");
+    const other = await seed(pool, "Quiet School", "+447700900021", "paused");
+    const statuses = [];
+    for (let i = 0; i < 31; i++) statuses.push(await post(paused, { callId: `burst-${i}` }));
+    assert.deepEqual([statuses[29], statuses[30], await post(other, { callId: "own" })], [200, 429, 200]);
+  });
+});

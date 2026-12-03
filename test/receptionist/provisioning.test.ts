@@ -128,6 +128,7 @@ async function withWorld(
       },
       getNumber: async (sid) => ({ sid, e164: "", status: "in-use" }),
       placeCall: async () => "CA1",
+      release: async () => {},
       ensureTrunk: async (trunk) => (log.push(`trunk ${trunk.originationUrl}`), "TK1"),
       ...options.twilio,
     };

@@ -14,6 +14,8 @@ export type TwilioApi = {
   buy: (order: { e164: string; bundleSid: string; addressSid?: string; friendlyName: string }) => Promise<OwnedNumber>;
   getNumber: (sid: string) => Promise<OwnedNumber>;
   placeCall: (call: { to: string; from: string; twiml: string }) => Promise<string>;
+  /** Take the number off its trunk, delete the trunk and give the number up. */
+  release: (number: { numberSid: string; trunkSid?: string }) => Promise<void>;
   /** Create or complete the trunk of this name. Safe to repeat. */
   ensureTrunk: (trunk: { friendlyName: string; secure: boolean; originationUrl: string; numberSid: string }) => Promise<string>;
 };
@@ -77,6 +79,19 @@ export function twilioApi(
 
     placeCall: async ({ to, from, twiml }) =>
       (await post<{ sid: string }>(`${account}/Calls.json`, { To: to, From: from, Twiml: twiml, TimeLimit: "120" })).sid,
+
+    release: async ({ numberSid, trunkSid }) => {
+      const remove = (url: string) =>
+        request(fetcher, "Twilio", url, { method: "DELETE", headers }).catch((err: unknown) => {
+          // Already gone, from an earlier try.
+          if (!/returned 404/.test((err as Error).message)) throw err;
+        });
+      if (trunkSid) {
+        await remove(`${trunks}/${encodeURIComponent(trunkSid)}/PhoneNumbers/${encodeURIComponent(numberSid)}`);
+        await remove(`${trunks}/${encodeURIComponent(trunkSid)}`);
+      }
+      await remove(`${account}/IncomingPhoneNumbers/${encodeURIComponent(numberSid)}.json`);
+    },
 
     ensureTrunk: async ({ friendlyName, secure, originationUrl, numberSid }) => {
       const existing = (await all<{ sid: string; friendly_name: string }>(trunks, "trunks"))

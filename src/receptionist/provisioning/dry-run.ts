@@ -21,6 +21,7 @@ export function dryRunTwilio(pool: Pool): TwilioApi {
     buy: async (order) => (log("buy a number"), { sid: `dry-${crypto.randomUUID()}`, e164: order.e164, status: "in-use" }),
     getNumber: async (sid) => ({ sid, e164: "", status: "in-use" }),
     placeCall: async () => (log("make the test call"), `dry-${crypto.randomUUID()}`),
+    release: async () => log("release the number"),
     ensureTrunk: async () => (log("create the SIP trunk and attach the number"), `dry-${crypto.randomUUID()}`),
   };
 }
