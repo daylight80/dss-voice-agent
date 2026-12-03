@@ -149,8 +149,8 @@ ${leads.some((l) => !l.emailed_at && !l.is_test) && form("resend_leads", "Send t
 ${live && client.status !== "paused" && form("pause", "Pause")}
 ${client.status === "paused" && form("resume", "Resume")}
 ${client.status === "active" && form("welcome", "Send the welcome email again")}
-${form("dualcontrol", "Save DualControl key", html`<label for="key">New DualControl form key</label>
-<input type="password" id="key" name="key" maxlength="200" autocomplete="off">
+${form("dualcontrol", "Save DualControl key", html`<label for="key">New DualControl form key or Webhook address</label>
+<input type="password" id="key" name="key" maxlength="300" autocomplete="off">
 <label class="tick"><input type="checkbox" name="remove" value="yes">Remove the saved key</label>`)}
 ${live && client.status !== "cancelling" && form("cancel", "Cancel at period end", confirm)}
 

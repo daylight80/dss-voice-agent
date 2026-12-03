@@ -10,7 +10,7 @@ Nothing here changes the live Amber number. Do not paste any key, secret or toke
 - [ ] **Twilio address** on the same account, if the bundle or number type asks for one.
 - [ ] **Twilio test caller number** on the same account.
 - [ ] **Fund** the Twilio business account.
-- [ ] **DualControl enquiry key:** ask whether each school has its own enquiry form key, where a school finds it, and whether the public enquiry address is a stable contract.
+- [ ] **DualControl enquiry key:** DC Pro and Franchise schools have their own (Profile > Website form, owner only). Still open: whether the public enquiry address is a stable contract.
 
 ### Stripe (test mode only for now). Needed at M4
 
@@ -127,7 +127,7 @@ Saving environment variables or deploying in Render takes the phone line down wh
 - You are not copied on either unless the client's `copy_dss` is set.
 - Before real clients go live, set SPF, DKIM and DMARC for the domain in `NOTIFY_FROM_EMAIL` (your DNS task).
 - If you send email through `EMAIL_WEBHOOK_URL`, check it accepts several addresses separated by commas in `to`.
-- DualControl: posted once, only with the school's own key, a name, a phone and the caller's agreement. Not confirmed with DualControl: that each school has its own form key, and that the endpoint is a stable public contract.
+- DualControl: enquiries and callbacks (not messages) are posted once, only with the school's own key, a name and the caller's agreement, using the number they rang from if they give none. The key box also takes the whole Webhook address. A wrong, switched-off or Starter-tier key still gets a success reply, so check the first enquiry arrives. At the minutes cap only messages are taken, so nothing is posted.
 
 ## Admin, retention and closing down (M9)
 

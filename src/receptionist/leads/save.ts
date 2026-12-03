@@ -126,7 +126,7 @@ export async function emailLead(deps: HandOffDeps, leadId: string, notSaved?: st
             ["Notes", lead.details.notes],
             ["Happy to be contacted", consented ? "Yes" : "No, they did not agree"],
           ] as Array<[string, unknown]>,
-          text: !consented && row.has_key
+          text: !consented && row.has_key && lead.type !== "message"
             ? "This was not sent to DualControl because they did not agree to be contacted."
             : undefined,
         };
@@ -151,19 +151,29 @@ export async function emailLead(deps: HandOffDeps, leadId: string, notSaved?: st
   return sent;
 }
 
-/** Tried once: a second post could make a second enquiry. */
+/**
+ * Enquiries and callbacks only: messages stay in email.
+ * Tried once: a second post could make a second enquiry.
+ */
 export async function postToDualControl(deps: HandOffDeps, leadId: string): Promise<void> {
   if (!deps.dualControlBase) return;
   const row = (await deps.pool.query(
-    `select l.name, l.phone, l.email, l.details, c.dualcontrol_form_key_enc as key
-       from leads l join clients c on c.id = l.client_id where l.id = $1 and not l.is_test`,
+    `select l.name, l.phone, l.email, l.details, k.from_e164, c.dualcontrol_form_key_enc as key
+       from leads l join clients c on c.id = l.client_id left join calls k on k.id = l.call_id
+      where l.id = $1 and not l.is_test and l.type <> 'message'`,
     [leadId],
   )).rows[0];
   if (!row?.key) return;
   let result: string = "failed";
   try {
     result = await sendClientEnquiry(
-      { name: row.name ?? undefined, phone: row.phone ?? undefined, email: row.email ?? undefined, details: row.details },
+      {
+        name: row.name ?? undefined,
+        // No number given: the one they rang from, unless it was withheld.
+        phone: row.phone || (row.from_e164 ?? undefined),
+        email: row.email ?? undefined,
+        details: row.details,
+      },
       { key: decryptSecret(row.key, deps.encryptionKey), base: deps.dualControlBase, fetchImpl: deps.fetchImpl },
     );
   } catch (err) {

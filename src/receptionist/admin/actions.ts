@@ -7,6 +7,7 @@ import * as repo from "../clients/repo.js";
 import { transition } from "../clients/state.js";
 import { encryptSecret } from "../db/crypto.js";
 import { onboardingLink } from "../email/templates.js";
+import { formKey } from "../leads/dualcontrol.js";
 import { renderScript } from "../script/render.js";
 import { eraseCaller, eraseClient, releaseNumber, type ReleaseDeps } from "./jobs.js";
 
@@ -94,7 +95,7 @@ export const ACTIONS: Record<string, Action> = {
   },
 
   dualcontrol: async (deps, clientId, body) => {
-    const key = (body.key ?? "").trim().slice(0, 200);
+    const key = formKey(body.key ?? "");
     if (!key && body.remove !== "yes") return "Enter a key, or tick remove.";
     await deps.pool.query("update clients set dualcontrol_form_key_enc = $2, updated_at = now() where id = $1",
       [clientId, key ? encryptSecret(key, deps.encryptionKey) : null]);

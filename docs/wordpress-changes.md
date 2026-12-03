@@ -183,5 +183,5 @@ The Amber sign-up, set-up and approval pages are on the Render address, not the 
 2. **"Recorded".** The new service stores transcripts and summaries, not audio. The live page says recordings are held for 30 days. Confirm what Twilio and xAI keep before saying anything about audio, and confirm the database region before naming Frankfurt.
 3. **Cancellation wording.** "30 days' notice" and "ends on your next monthly payment date" can disagree: with 10 days to the next payment, which applies? The admin cancel button ends the plan at the next payment date. Pick one rule and use it here, in the Terms and at checkout.
 4. **Retention on request.** The copy promises 30 days "unless you ask otherwise", but the admin pages cannot change a school's period. It would need a database edit, or an admin control.
-5. **DualControl.** The new service can post enquiries to a school that has a DualControl form key. Whether every school can get one is not settled.
+5. **DualControl.** The new service can post enquiries and callbacks to a DC Pro or Franchise school that has the website form switched on. Starter schools have no form key.
 6. **Existing customers** on the old pricing, if any, need telling separately. Nothing here changes them.

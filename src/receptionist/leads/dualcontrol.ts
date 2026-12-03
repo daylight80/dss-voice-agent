@@ -8,6 +8,12 @@ import {
 
 const POSTCODE = /^[A-Z]{1,2}\d[A-Z\d]?(\s*\d[A-Z]{2})?$/i;
 
+/** The app shows whole addresses, so take the key out of a pasted one. */
+export function formKey(pasted: string): string {
+  const value = pasted.trim();
+  return value.match(/(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])/i)?.[0].toLowerCase() ?? value.slice(0, 200);
+}
+
 export type ClientEnquiry = {
   name?: string;
   phone?: string;

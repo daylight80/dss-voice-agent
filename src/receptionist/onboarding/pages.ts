@@ -8,6 +8,7 @@ import { AWAITING_CHANGES } from "../approval/decide.js";
 import { WEEKDAYS } from "../clients/facts.js";
 import { transition } from "../clients/state.js";
 import { encryptSecret } from "../db/crypto.js";
+import { formKey } from "../leads/dualcontrol.js";
 import { PLANS, type PlanKey } from "../plans.js";
 import { greetingBody, pounds, spokenGreeting } from "../script/render.js";
 import type { BillingDeps } from "../stripe/billing.js";
@@ -147,8 +148,8 @@ ${area(`faq_a_${i}`, `Answer ${i + 1}`, 3, 400)}`)}
 ${input("website", "Website address", 'maxlength="300" inputmode="url"')}
 ${input("google_profile", "Google Business Profile link", 'maxlength="300" inputmode="url"')}
 <label for="dualcontrol_key">DualControl enquiry form key</label>
-<p class="hint" id="dualcontrol_key-hint">${hasKey ? "A key is saved. Leave this empty to keep it." : "Only if you use DualControl and have a key."}</p>
-<input type="password" id="dualcontrol_key" name="dualcontrol_key" maxlength="200" autocomplete="off" aria-describedby="dualcontrol_key-hint">
+<p class="hint" id="dualcontrol_key-hint">${hasKey ? "A key is saved. Leave this empty to keep it." : "Only if you use DualControl: paste your website form key, or the whole Webhook address."}</p>
+<input type="password" id="dualcontrol_key" name="dualcontrol_key" maxlength="300" autocomplete="off" aria-describedby="dualcontrol_key-hint">
 </fieldset>
 
 <fieldset><legend>Terms</legend>
@@ -288,7 +289,7 @@ export function createOnboardingRouter(deps: OnboardingDeps): express.Router {
 
   router.post("/amber/onboarding", form, signedIn(async (req, res, session, client) => {
     const draft = readDraft(req.body);
-    const key = String(req.body.dualcontrol_key ?? "").trim().slice(0, 200);
+    const key = formKey(String(req.body.dualcontrol_key ?? ""));
     await pool.query(
       `update clients set draft = $2::jsonb, dualcontrol_form_key_enc = coalesce($3, dualcontrol_form_key_enc),
               updated_at = now()

@@ -6,6 +6,7 @@ import * as repo from "../../src/receptionist/clients/repo.js";
 import { encryptSecret } from "../../src/receptionist/db/crypto.js";
 import { migrate } from "../../src/receptionist/db/migrate.js";
 import type { Pool } from "../../src/receptionist/db/pool.js";
+import { formKey } from "../../src/receptionist/leads/dualcontrol.js";
 import { dialable, whatsappLink } from "../../src/receptionist/leads/layout.js";
 import {
   emailDueLeads, emailFinishedCall, emailLead, postToDualControl, type HandOffDeps,
@@ -105,11 +106,12 @@ test("an enquiry goes to every address of its own school, and to DualControl wit
   });
 });
 
-test("no consent, key or phone means no post, and a failed post is recorded", { skip }, async () => {
+test("no consent, key or number at all means no post, and a failed post is recorded", { skip }, async () => {
   await withWorld(async ({ pool, deps, sent, posts, client, lead }) => {
     const alpha = await client("alpha", "alpha-key");
     const refused = await lead(alpha, { details: { consent_to_contact: false } });
     const noPhone = await lead(alpha, { phone: undefined });
+    await pool.query("update calls set from_e164 = null");
     const unkeyed = await lead(await client("bravo"));
     for (const id of [refused, noPhone, unkeyed]) await handOff(deps, id);
     assert.equal(posts.length, 0);
@@ -124,6 +126,30 @@ test("no consent, key or phone means no post, and a failed post is recorded", { 
     const saved = await row(pool, failing);
     assert.deepEqual([saved.dualcontrol_status, saved.emailed_at], ["failed", NOW]);
   });
+});
+
+test("no number given sends the caller's own, and a message is not an enquiry", { skip }, async () => {
+  await withWorld(async ({ pool, deps, sent, posts, client, lead }) => {
+    const alpha = await client("alpha", "alpha-key");
+    const noPhone = await lead(alpha, { phone: undefined });
+    const callback = await lead(alpha, { type: "callback" });
+    const message = await lead(alpha, { type: "message", details: { consent_to_contact: true, message: "Running late" } });
+    for (const id of [noPhone, callback, message]) await handOff(deps, id);
+    assert.deepEqual(posts.map((post) => post.body.phone), ["+447700900111", "07700 900111"]);
+    assert.equal((await row(pool, message)).dualcontrol_status, "skipped");
+    assert.match(sent[0].text, /Running late/);
+  });
+});
+
+test("the key is taken out of a pasted address", () => {
+  const key = "0123456789abcdef".repeat(2);
+  for (const pasted of [
+    key, ` ${key.toUpperCase()} `,
+    `https://adiapp-backend.onrender.com/api/public/enquiries/${key}`,
+    `https://webapp.example.test/enquiry-form-screen?k=${key}`,
+  ]) assert.equal(formKey(pasted), key);
+  assert.equal(formKey(""), "");
+  assert.equal(formKey("form-key-1"), "form-key-1");
 });
 
 test("a failed email is kept and tried three more times, further apart", { skip }, async () => {
