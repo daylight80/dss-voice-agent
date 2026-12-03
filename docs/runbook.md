@@ -91,10 +91,18 @@ Saving environment variables in Render can restart the service, which takes the 
 - A failed payment pauses the client after `PAYMENT_FAILED_GRACE_DAYS`. A later payment brings them back.
 - Top-ups stay hidden until `TOPUP_PRICES_CONFIRMED` is `true`.
 
+## Set-up pages (M5)
+
+- Switching the module on also needs `SESSION_SECRET` (32 random characters or more).
+- A client reaches the form straight after paying, or through the emailed link (single use, 7 days; opening it shows a Continue button, so email scanners do not use it up).
+- There is no way to send a new link yet. That arrives with the admin page (M9).
+- Submitting emails you and stops there: number set-up is M6.
+- Set `WP_THANK_YOU_URL` once the thank-you page exists (M10).
+- The terms tick box has no link to the terms yet. You need to supply the page.
+
 Not built yet, so **no real client may be put on this**:
 
 - Nobody is emailed about an enquiry or a call, and nothing is sent to DualControl (M8).
-- A new client is emailed a set-up link that does not work yet: the set-up pages are M5.
 - Old client data is not deleted yet (M9), and the client webhook has no rate limit (M9).
 
 ## Tests

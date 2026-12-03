@@ -6,6 +6,7 @@ import { signTopupToken, verifyTopupToken } from "../approval/tokens.js";
 import type { SendEmail } from "../calls/usage.js";
 import type { BillingConfig } from "../config.js";
 import type { Pool } from "../db/pool.js";
+import { startSession } from "../onboarding/session.js";
 import { isPlanKey, PACK_SIZES, type PackSize, type PlanKey } from "../plans.js";
 import { pounds } from "../script/render.js";
 import { sendPage } from "../web/html.js";
@@ -112,9 +113,20 @@ export function createBillingRouter(deps: BillingDeps): express.Router {
         return;
       }
       for (let attempt = 0; attempt < 10; attempt++) {
-        const found = await deps.pool.query("select 1 from clients where stripe_customer_id = $1", [session.customer]);
-        if (found.rowCount) break;
-        await pause();
+        const found = await deps.pool.query<{ id: string; status: string }>(
+          "select id, status from clients where stripe_customer_id = $1",
+          [session.customer],
+        );
+        const client = found.rows[0];
+        if (!client) {
+          await pause();
+          continue;
+        }
+        // Only while there are details to give: an old copy of this address must not sign anyone in later.
+        if (client.status !== "onboarding") break;
+        await startSession(res, deps.pool, client.id, billing.sessionSecret, deps.now());
+        res.redirect(302, "/amber/onboarding");
+        return;
       }
       sendPage(res, 200, "Thank you", "Check your email for your set-up link.");
     }),

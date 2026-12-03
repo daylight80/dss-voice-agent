@@ -24,12 +24,16 @@ export function greetingBody(schoolName: string, assistantName: string): string 
 }
 
 /** Instructions for the first spoken turn. A remembered first name goes before the question. */
-export function greetingInstructions(body: string, now: Date, firstName?: string): string {
+export function spokenGreeting(body: string, now: Date): string {
   const [first, second] = ukTimeOfDayGreeting(now).split(" ");
+  return `${first} ${second.toLowerCase()}. ${body}`;
+}
+
+export function greetingInstructions(body: string, now: Date, firstName?: string): string {
   const spoken = firstName
     ? body.replace(QUESTION, () => `Hi ${firstName}, nice to hear from you again. ${QUESTION}`)
     : body;
-  return `Open with this exact script and no other words: "${first} ${second.toLowerCase()}. ${spoken}"`;
+  return `Open with this exact script and no other words: "${spokenGreeting(spoken, now)}"`;
 }
 
 const CAPPED_LINES = {

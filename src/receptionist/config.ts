@@ -97,6 +97,9 @@ export type BillingConfig = {
   publicBaseUrl: string;
   productUrl: string;
   signingSecret: string;
+  sessionSecret: string;
+  thankYouUrl: string;
+  etaText: string;
   allowPromoCodes: boolean;
   topupPrices: Record<PlanKey, Record<PackSize, number>>;
   topupPricesConfirmed: boolean;
@@ -119,15 +122,15 @@ const flag = (env: Env, name: string) => env[name]?.trim().toLowerCase() === "tr
 export function billingConfig(env: Env = process.env): BillingConfig {
   const required = [
     "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", ...Object.values(PRICE_VARIABLES),
-    "PUBLIC_BASE_URL", "APPROVAL_SIGNING_SECRET",
+    "PUBLIC_BASE_URL", "APPROVAL_SIGNING_SECRET", "SESSION_SECRET",
   ];
   const missing = required.filter((name) => !env[name]?.trim());
   if (missing.length) {
     throw new Error(`RECEPTIONIST_ENABLED is true but these variables are not set: ${missing.join(", ")}`);
   }
   const value = (name: string) => env[name]!.trim();
-  if (value("APPROVAL_SIGNING_SECRET").length < 32) {
-    throw new Error("APPROVAL_SIGNING_SECRET must be at least 32 characters");
+  for (const name of ["APPROVAL_SIGNING_SECRET", "SESSION_SECRET"]) {
+    if (value(name).length < 32) throw new Error(`${name} must be at least 32 characters`);
   }
 
   let topupPrices;
@@ -148,6 +151,9 @@ export function billingConfig(env: Env = process.env): BillingConfig {
       env.WP_PRODUCT_URL?.trim() ||
       "https://drivingschoolsolutions.co.uk/services/ai-voice-receptionist-for-driving-schools/",
     signingSecret: value("APPROVAL_SIGNING_SECRET"),
+    sessionSecret: value("SESSION_SECRET"),
+    thankYouUrl: env.WP_THANK_YOU_URL?.trim() || "https://drivingschoolsolutions.co.uk/amber-thank-you/",
+    etaText: env.ONBOARDING_ETA_TEXT?.trim() || "usually within two working days",
     allowPromoCodes: flag(env, "STRIPE_ALLOW_PROMO_CODES"),
     topupPrices,
     topupPricesConfirmed: flag(env, "TOPUP_PRICES_CONFIRMED"),

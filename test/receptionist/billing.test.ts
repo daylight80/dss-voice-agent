@@ -28,6 +28,7 @@ const env = {
   STRIPE_PRICE_PLAN300: "price_300",
   PUBLIC_BASE_URL: "https://amber.example.test/",
   APPROVAL_SIGNING_SECRET: crypto.randomBytes(32).toString("hex"),
+  SESSION_SECRET: crypto.randomBytes(32).toString("hex"),
   NOTIFY_TO_EMAIL: "agency@example.test",
 };
 
@@ -180,7 +181,9 @@ test("a paid sign-up makes one client, one period and one link, however often it
     assert.deepEqual(await rows(pool, "select token_hash from magic_links"), [{ token_hash: hashToken(token) }]);
     assert.equal(sent.filter((m) => m.to === "agency@example.test").length, 1);
 
-    assert.match(await (await get(`${url}/amber/welcome?cs=cs_test_abc`)).text(), /Check your email/);
+    const welcome = await get(`${url}/amber/welcome?cs=cs_test_abc`);
+    assert.deepEqual([welcome.status, welcome.headers.get("location")], [302, "/amber/onboarding"]);
+    assert.match(welcome.headers.get("set-cookie")!, /^amber_session=.*Path=\/amber;.*HttpOnly; Secure; SameSite=Lax/);
     assert.equal((await get(`${url}/amber/welcome?cs=cs_test_unpaid`)).status, 400);
     assert.equal((await get(`${url}/amber/welcome?cs=<script>`)).status, 400);
   });

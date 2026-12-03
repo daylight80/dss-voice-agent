@@ -36,6 +36,9 @@ export const factsSchema = z.object({
     .object(Object.fromEntries(WEEKDAYS.map((d) => [d, day])) as Record<Weekday, typeof day>)
     .default(Object.fromEntries(WEEKDAYS.map((d) => [d, null])) as Record<Weekday, null>),
   faqs: z.array(z.object({ question: text(200), answer: text(400) })).max(10).default([]),
+  // Kept for a later scan; never put in the script.
+  website: z.string().max(300).optional(),
+  googleProfileUrl: z.string().max(300).optional(),
 });
 
 export type Facts = z.infer<typeof factsSchema>;
