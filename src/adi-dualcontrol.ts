@@ -38,7 +38,10 @@ export type DualControlEnquiryBody = {
 export type DualControlSendResult = "sent" | "skipped" | "failed";
 
 /** Turn an ADI enquiry into the DualControl body, or undefined when it cannot be sent. */
-export function mapAdiEnquiryToDualControl(source: AdiEnquirySource): DualControlEnquiryBody | undefined {
+export function mapAdiEnquiryToDualControl(
+  source: AdiEnquirySource,
+  via = "Via ADI website chat",
+): DualControlEnquiryBody | undefined {
   const phone = clip(source.phone, 30);
   const name = clip(source.name, 100);
   if (!phone || !name) return undefined;
@@ -57,7 +60,7 @@ export function mapAdiEnquiryToDualControl(source: AdiEnquirySource): DualContro
     name,
     phone,
     email: "",
-    message: clip(["Via ADI website chat", ...leftovers].join(". "), MESSAGE_CAP) ?? "Via ADI website chat",
+    message: clip([via, ...leftovers].join(". "), MESSAGE_CAP) ?? via,
     consent: "Happy to be contacted",
     company_website: "",
   };
@@ -75,16 +78,17 @@ export function mapAdiEnquiryToDualControl(source: AdiEnquirySource): DualContro
  */
 export async function sendAdiEnquiryToDualControl(
   source: AdiEnquirySource,
-  options?: { fetchImpl?: typeof fetch; timeoutMs?: number },
+  /** `key`, `base` and `via` are for receptionist clients; the website chat leaves them out. */
+  options?: { fetchImpl?: typeof fetch; timeoutMs?: number; key?: string; base?: string; via?: string },
 ): Promise<DualControlSendResult> {
-  const key = config.adiDualControlFormKey;
+  const key = options?.key ?? config.adiDualControlFormKey;
   if (!key) return "skipped";
-  const body = mapAdiEnquiryToDualControl(source);
+  const body = mapAdiEnquiryToDualControl(source, options?.via);
   if (!body) return "skipped";
 
   const fetchImpl = options?.fetchImpl ?? fetch;
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const base = config.adiDualControlApiBase.replace(/\/$/, "");
+  const base = (options?.base ?? config.adiDualControlApiBase).replace(/\/$/, "");
   const url = `${base}/public/enquiries/${encodeURIComponent(key)}`;
   try {
     const response = await fetchImpl(url, {

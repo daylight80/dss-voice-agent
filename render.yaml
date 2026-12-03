@@ -149,5 +149,7 @@ services:
         sync: false
       - key: DPA_URL
         sync: false
+      - key: DUALCONTROL_API_BASE
+        sync: false
       - key: NODE_ENV
         value: production

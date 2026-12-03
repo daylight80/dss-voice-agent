@@ -143,6 +143,8 @@ export function renderCallSummaryEmail(input: {
 type SummariseDeps = {
   fetchImpl?: typeof fetch;
   apiKey?: string;
+  /** Who the summary is written for. */
+  reader?: string;
 };
 
 export async function summariseTranscript(
@@ -190,7 +192,7 @@ async function requestSummary(
     {
       role: "system",
       content:
-        "You write short call summaries for Grant Robery, who runs Driving School Solutions in the UK. Use British English. No emoji. Two to four sentences of plain English. Mention what the caller wanted and how the call ended. Use only the transcript and the details provided. Do not invent names, numbers, prices, or promises. Do not repeat the transcript verbatim. If the caller said nothing, say so. Reply with the summary only, with no heading.",
+        `You write short call summaries for ${deps?.reader ?? "Grant Robery, who runs Driving School Solutions in the UK"}. Use British English. No emoji. Two to four sentences of plain English. Mention what the caller wanted and how the call ended. Use only the transcript and the details provided. Do not invent names, numbers, prices, or promises. Do not repeat the transcript verbatim. If the caller said nothing, say so. Reply with the summary only, with no heading.`,
     },
     {
       role: "user",

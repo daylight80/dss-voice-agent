@@ -120,9 +120,17 @@ Saving environment variables in Render can restart the service, which takes the 
 - A failed test call blocks the client. Running it again needs the admin page (M9), as does re-sending an expired approval link or welcome email.
 - Not confirmed against a real account: the wording of the test call and whether xAI transcribes it well enough to pass the greeting checks. Try it in the pilot.
 
+## Enquiries and call summaries (M8)
+
+- Each enquiry is saved, then emailed to the school's addresses. A failed email is tried three more times, 1, 5 and 25 minutes apart. After that it stays unsent in the database until the admin page (M9) can show it.
+- After each live call the school gets a short summary and the transcript. This is tried once; the transcript stays in the database.
+- You are not copied on either unless the client's `copy_dss` is set.
+- Before real clients go live, set SPF, DKIM and DMARC for the domain in `NOTIFY_FROM_EMAIL` (your DNS task).
+- If you send email through `EMAIL_WEBHOOK_URL`, check it accepts several addresses separated by commas in `to`.
+- DualControl: posted once, only with the school's own key, a name, a phone and the caller's agreement. Not confirmed with DualControl: that each school has its own form key, and that the endpoint is a stable public contract.
+
 Not built yet, so **no real client may be put on this**:
 
-- Nobody is emailed about an enquiry or a call, and nothing is sent to DualControl (M8).
 - Old client data is not deleted yet (M9), and the client webhook has no rate limit (M9).
 
 ## Tests

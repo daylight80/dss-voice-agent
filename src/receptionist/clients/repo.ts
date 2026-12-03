@@ -136,13 +136,15 @@ export type NewLead = {
   retentionDays: number;
 };
 
-export async function saveLead(pool: Pool, lead: NewLead, now: Date): Promise<void> {
-  await pool.query(
+export async function saveLead(pool: Pool, lead: NewLead, now: Date): Promise<string> {
+  const result = await pool.query(
     `insert into leads (client_id, call_id, type, is_test, name, phone, email, details, purge_after)
-     values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)`,
+     values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)
+     returning id`,
     [lead.clientId, lead.callRowId, lead.type, lead.isTest, lead.name ?? null, lead.phone ?? null, lead.email ?? null,
       JSON.stringify(lead.details), purgeAt(now, lead.retentionDays)],
   );
+  return result.rows[0].id;
 }
 
 export async function recallCaller(

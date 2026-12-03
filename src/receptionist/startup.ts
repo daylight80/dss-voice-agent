@@ -18,6 +18,8 @@ import type { ReceptionistDeps } from "./routes.js";
 import { stripeApi } from "./stripe/api.js";
 import { topupOffer } from "./stripe/billing.js";
 import { pauseOverdue } from "./stripe/grace.js";
+import { summariseTranscript } from "../call-summary.js";
+import { emailDueLeads } from "./leads/save.js";
 
 /** Grant gets a blind copy of client emails unless told otherwise. */
 const sendEmail: SendEmail = async ({ to, subject, text, clientId, copyGrant }) => {
@@ -67,6 +69,14 @@ export async function startReceptionist(env: Env = process.env): Promise<Recepti
     void resume();
     setInterval(resume, 15 * 60_000).unref();
 
+    const dualControlBase = env.DUALCONTROL_API_BASE?.trim() || config.adiDualControlApiBase;
+    const retryLeads = () =>
+      emailDueLeads({ pool, sendEmail, encryptionKey, now }).catch((err: unknown) =>
+        console.error("[receptionist] could not retry enquiry emails", (err as Error).message),
+      );
+    void retryLeads();
+    setInterval(retryLeads, 60_000).unref();
+
     return {
       pool,
       encryptionKey,
@@ -75,6 +85,8 @@ export async function startReceptionist(env: Env = process.env): Promise<Recepti
       sendEmail,
       onSubmitted: (clientId) => void provisioner.provision(clientId),
       onTestCallEnd: (clientId) => void provisioner.provision(clientId),
+      dualControlBase,
+      summarise: summariseTranscript,
       topupOffer: (clientId, plan) => topupOffer(billing, clientId, plan, now()),
       billing: { pool, stripe: stripeApi(billing.secretKey, billing.webhookSecret), sendEmail, billing, now },
     };

@@ -4,7 +4,7 @@
  */
 
 import type WebSocket from "ws";
-import { callerNameFromTools, outcomeFor, type CapturedTool } from "../../call-summary.js";
+import { callerNameFromTools, outcomeFor, type CapturedTool, type summariseTranscript } from "../../call-summary.js";
 import { runCallSession, type IncomingCallMeta, type JoinOptions } from "../../call-session.js";
 import { callerMemoryLine, firstName, type CallerMemory } from "../../caller-memory.js";
 import { callerNumberFrom, callerNumberLine } from "../../caller-number.js";
@@ -13,6 +13,7 @@ import { cleanText, factsSchema, isAllowedTransferNumber, isOpen, type Facts } f
 import * as repo from "../clients/repo.js";
 import type { CapBehaviour } from "../config.js";
 import type { Pool } from "../db/pool.js";
+import { emailCallSummary, handOff } from "../leads/save.js";
 import { CAPPED_INSTRUCTIONS, cappedGreeting, greetingInstructions } from "../script/render.js";
 import { CLIENT_TOOLS } from "./tools.js";
 import { billableMinutes, recordCall, sendUsageAlerts, type SendEmail } from "./usage.js";
@@ -65,6 +66,11 @@ export type SessionDeps = {
   connect?: JoinOptions["connect"];
   /** Lets set-up check a test call as soon as it ends. */
   onTestCallEnd?: (clientId: string) => void;
+  encryptionKey: Buffer;
+  dualControlBase?: string;
+  fetchImpl?: typeof fetch;
+  /** Absent: no call summary is written or sent. */
+  summarise?: typeof summariseTranscript;
 };
 
 /** A value the model sent: a bounded single line, or nothing. */
@@ -127,7 +133,7 @@ export function joinClientCall(call: ClientCall, deps: SessionDeps): WebSocket |
       if (value) details[key] = value;
     }
     try {
-      await repo.saveLead(
+      const leadId = await repo.saveLead(
         pool,
         {
           clientId: client.id,
@@ -142,6 +148,8 @@ export function joinClientCall(call: ClientCall, deps: SessionDeps): WebSocket |
         },
         now(),
       );
+      // Not waited for: the caller is on the line. A test call sends nothing.
+      if (!isTest) void handOff(deps, leadId);
     } catch (err) {
       log("could not save the enquiry", err);
       return {
@@ -206,6 +214,8 @@ export function joinClientCall(call: ClientCall, deps: SessionDeps): WebSocket |
       onEnd: async ({ endedAt, lines, tools }) => {
         const seconds = durationSeconds(startedAt, endedAt);
         const outcome = transferredAtCap ? "Transferred" : clientOutcome(tools);
+        const written = call.capped ? `At the minute cap; ${outcome}` : outcome;
+        const transcript = lines.map((line) => line.replace(/^Amber: /, () => `${client.assistantName}: `));
         await recordCall(
           pool,
           { clientId: client.id, callRowId, startedAt, capped: Boolean(call.capped) },
@@ -213,8 +223,8 @@ export function joinClientCall(call: ClientCall, deps: SessionDeps): WebSocket |
             endedAt,
             durationSeconds: seconds,
             billableMinutes: billableMinutes(seconds, isTest),
-            outcome: call.capped ? `At the minute cap; ${outcome}` : outcome,
-            transcript: lines.map((line) => line.replace(/^Amber: /, () => `${client.assistantName}: `)),
+            outcome: written,
+            transcript,
           },
         );
         if (isTest) deps.onTestCallEnd?.(client.id);
@@ -225,6 +235,13 @@ export function joinClientCall(call: ClientCall, deps: SessionDeps): WebSocket |
         const name = arg(callerNameFromTools(tools), 60);
         if (!isTest && callerNumber && name) {
           await repo.rememberCaller(pool, client.id, callerNumber, name, endedAt);
+        }
+        // Last, as writing the summary can take a while.
+        if (!isTest && deps.summarise) {
+          await emailCallSummary({ ...deps, summarise: deps.summarise }, {
+            clientId: client.id, callRowId, callerNumber, callerName: name, startedAt, endedAt,
+            outcome: written, lines: transcript, tools, facts: script.facts,
+          }).catch((err: unknown) => log("could not send the call summary", err));
         }
       },
     },
