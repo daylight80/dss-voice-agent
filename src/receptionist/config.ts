@@ -100,6 +100,10 @@ export type BillingConfig = {
   sessionSecret: string;
   thankYouUrl: string;
   etaText: string;
+  /** Where Grant's approval requests go. */
+  approvalEmail: string;
+  /** Policy pages named in the welcome email. Grant supplies them. */
+  links: { privacy?: string; terms?: string; dataProcessing?: string };
   allowPromoCodes: boolean;
   topupPrices: Record<PlanKey, Record<PackSize, number>>;
   topupPricesConfirmed: boolean;
@@ -162,6 +166,12 @@ export function billingConfig(env: Env = process.env): BillingConfig {
     releaseGraceDays: positiveInt(env, "NUMBER_RELEASE_GRACE_DAYS", 30),
     paymentGraceDays: positiveInt(env, "PAYMENT_FAILED_GRACE_DAYS", 7),
     notifyEmail: env.NOTIFY_TO_EMAIL?.trim() || "",
+    approvalEmail: env.ADMIN_APPROVAL_EMAIL?.trim() || env.NOTIFY_TO_EMAIL?.trim() || "",
+    links: {
+      privacy: env.PRIVACY_URL?.trim() || undefined,
+      terms: env.TERMS_URL?.trim() || undefined,
+      dataProcessing: env.DPA_URL?.trim() || undefined,
+    },
   };
 }
 
@@ -175,6 +185,8 @@ export type ProvisioningConfig = {
   trunkSecure: boolean;
   /** Twilio's SIP address ranges, if xAI should accept calls from nowhere else. */
   sipCidrs: string[];
+  /** The business account number that rings each new client. */
+  testCaller: string;
   /** Present only when not a dry run. */
   twilio?: { accountSid: string; keySid: string; keySecret: string };
 };
@@ -185,12 +197,13 @@ export function provisioningConfig(env: Env = process.env): ProvisioningConfig {
   if (numberType !== "mobile" && numberType !== "local") throw new Error("NUMBER_TYPE must be mobile or local");
   const bundleName = numberType === "mobile" ? "TWILIO_MOBILE_BUNDLE_SID" : "TWILIO_LOCAL_BUNDLE_SID";
   if (!dryRun) {
-    const missing = ["TWILIO_ACCOUNT_SID", "TWILIO_API_KEY_SID", "TWILIO_API_KEY_SECRET", bundleName]
+    const missing = ["TWILIO_ACCOUNT_SID", "TWILIO_API_KEY_SID", "TWILIO_API_KEY_SECRET", "TWILIO_TEST_CALLER_NUMBER", bundleName]
       .filter((name) => !env[name]?.trim());
     if (missing.length) throw new Error(`PROVISIONING_DRY_RUN is false but these variables are not set: ${missing.join(", ")}`);
   }
   return {
     dryRun,
+    testCaller: toE164(env.TWILIO_TEST_CALLER_NUMBER ?? "") ?? "",
     numberType,
     bundleSid: dryRun ? "dry-run-bundle" : env[bundleName]!.trim(),
     addressSid: env.TWILIO_ADDRESS_SID?.trim() || undefined,

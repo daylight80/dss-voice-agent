@@ -37,3 +37,23 @@ export function verifyTopupToken(token: string, secret: string, now: Date): stri
   if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) return undefined;
   return Number(parts[2]) * 1000 > now.getTime() ? parts[1] : undefined;
 }
+
+/** Grant's link for one request to approve one script version. */
+export function signApprovalToken(
+  claim: { approvalId: string; clientId: string; version: number },
+  expiresAt: Date,
+  secret: string,
+): string {
+  const body = `approval.${claim.approvalId}.${claim.clientId}.${claim.version}.${Math.floor(expiresAt.getTime() / 1000)}`;
+  return `${body}.${sign(body, secret)}`;
+}
+
+export function verifyApprovalToken(token: string, secret: string, now: Date) {
+  const parts = token.split(".");
+  if (parts.length !== 6 || parts[0] !== "approval") return undefined;
+  const given = Buffer.from(parts[5]);
+  const expected = Buffer.from(sign(parts.slice(0, 5).join("."), secret));
+  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) return undefined;
+  if (Number(parts[4]) * 1000 <= now.getTime()) return undefined;
+  return { approvalId: parts[1], clientId: parts[2], version: Number(parts[3]) };
+}

@@ -21,7 +21,7 @@ test("it is a dry run unless switched off on purpose, and live needs the Twilio 
   for (const value of [undefined, "", "no", "0", "true"]) {
     assert.equal(provisioningConfig({ PROVISIONING_DRY_RUN: value }).dryRun, true);
   }
-  assert.throws(() => provisioningConfig({ PROVISIONING_DRY_RUN: "false" }), /TWILIO_ACCOUNT_SID.*TWILIO_MOBILE_BUNDLE_SID/);
+  assert.throws(() => provisioningConfig({ PROVISIONING_DRY_RUN: "false" }), /TWILIO_ACCOUNT_SID.*TWILIO_TEST_CALLER_NUMBER.*TWILIO_MOBILE_BUNDLE_SID/);
   assert.throws(() => provisioningConfig({ NUMBER_TYPE: "satellite" }), /NUMBER_TYPE/);
   assert.equal(provisioningConfig({}).maxPurchasesPerDay, 3);
 });
@@ -127,6 +127,7 @@ async function withWorld(
         return number;
       },
       getNumber: async (sid) => ({ sid, e164: "", status: "in-use" }),
+      placeCall: async () => "CA1",
       ensureTrunk: async (trunk) => (log.push(`trunk ${trunk.originationUrl}`), "TK1"),
       ...options.twilio,
     };
@@ -146,6 +147,7 @@ async function withWorld(
     const deps: ProvisionDeps = {
       pool, twilio, xai, encryptionKey: KEY, publicBaseUrl: "https://amber.example.test",
       config: provisioningConfig({}), protectedNumbers: [DSS], notifyEmail: "agency@example.test",
+      approvalEmail: "approve@example.test", approvalSecret: "s".repeat(32),
       sendEmail: async (message) => (sent.push(message), true), now: () => NOW,
     };
     const client = async () =>
@@ -171,13 +173,13 @@ test("a full run buys, trunks and registers once, however often it is run", { sk
       "trunk sip:+447700900100@sip.voice.x.ai;transport=tls",
       `register +447700900100 https://amber.example.test/webhooks/xai/incoming/${id}`,
     ]);
-    assert.equal(await status(id), "testing");
+    assert.equal(await status(id), "awaiting_approval");
     const row = (await pool.query("select * from client_numbers")).rows[0];
     assert.deepEqual([row.status, row.twilio_trunk_sid, row.xai_phone_id], ["registered", "TK1", "phone_1"]);
     assert.equal(decryptSecret(row.xai_webhook_secret_enc, KEY), "shown-once");
     assert.equal((await pool.query("select 1 from script_versions")).rowCount, 1);
     assert.equal(sent.length, 1);
-    assert.match(sent[0].text, /DRY RUN/);
+    assert.match(sent[0].text, /\/amber\/approve\//);
   });
 });
 
@@ -191,7 +193,7 @@ test("a registration whose secret was never saved is removed and made again", { 
     assert.equal(await status(id), "provisioning");
     deps.encryptionKey = KEY;
     await run(id);
-    assert.equal(await status(id), "testing");
+    assert.equal(await status(id), "awaiting_approval");
     assert.equal(log.filter((line) => line.startsWith("buy")).length, 1);
     assert.equal((await pool.query("select 1 from client_numbers where xai_webhook_secret_enc is not null")).rowCount, 1);
   });
@@ -209,7 +211,7 @@ test("an unapproved bundle blocks, tells Grant once, buys nothing, and recovers"
     assert.match(sent[0].text, /not approved \(status: pending-review\)/);
     bundle = "twilio-approved";
     await run(id);
-    assert.equal(await status(id), "testing");
+    assert.equal(await status(id), "awaiting_approval");
   }, { twilio: { bundleStatus: async () => bundle } });
 });
 
@@ -254,7 +256,7 @@ test("a closed subscription buys nothing", { skip }, async () => {
 });
 
 test("a dry run completes without any network request", { skip }, async () => {
-  await withWorld(async ({ pool, deps, client, status }) => {
+  await withWorld(async ({ pool, deps, sent, client, status }) => {
     const real = globalThis.fetch;
     globalThis.fetch = () => assert.fail("a dry run must call nobody");
     try {
@@ -263,9 +265,10 @@ test("a dry run completes without any network request", { skip }, async () => {
       const [first, second] = [await client(), await client()];
       const provisioner = createProvisioner(deps);
       await provisioner.sweep();
-      assert.deepEqual([await status(first), await status(second)], ["testing", "testing"]);
+      assert.deepEqual([await status(first), await status(second)], ["awaiting_approval", "awaiting_approval"]);
       const numbers = await pool.query("select e164 from client_numbers order by e164");
       assert.deepEqual(numbers.rows.map((r) => r.e164), ["+447700900000", "+447700900001"]);
+      assert.ok(sent.length === 2 && sent.every((m) => m.text.startsWith("DRY RUN")));
     } finally {
       globalThis.fetch = real;
     }

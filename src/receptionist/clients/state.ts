@@ -1,6 +1,6 @@
 /** The one place a client's status changes. */
 
-import { withTransaction, type Pool } from "../db/pool.js";
+import { withTransaction, type Pool, type PoolClient } from "../db/pool.js";
 import type { ClientStatus } from "./repo.js";
 
 const ALLOWED: Record<ClientStatus, readonly ClientStatus[]> = {
@@ -8,7 +8,7 @@ const ALLOWED: Record<ClientStatus, readonly ClientStatus[]> = {
   details_submitted: ["provisioning"],
   provisioning: ["provisioning_blocked", "testing"],
   provisioning_blocked: ["provisioning"],
-  testing: ["awaiting_approval"],
+  testing: ["awaiting_approval", "provisioning_blocked"],
   awaiting_approval: ["active", "provisioning", "rejected"],
   active: ["paused", "payment_failed", "cancelling"],
   paused: ["active"],
@@ -34,18 +34,26 @@ export async function transition(
   to: ClientStatus,
   options: { actor: string; onlyFrom?: readonly ClientStatus[] },
 ): Promise<boolean> {
-  return withTransaction(pool, async (db) => {
-    const row = await db.query<{ status: ClientStatus }>("select status from clients where id = $1 for update", [clientId]);
-    const from = row.rows[0]?.status;
-    if (!from || from === to || (options.onlyFrom && !options.onlyFrom.includes(from))) return false;
-    const allowed = canTransition(from, to);
-    if (allowed) await db.query("update clients set status = $2, updated_at = now() where id = $1", [clientId, to]);
-    await db.query("insert into audit_log (actor, action, client_id, meta) values ($1, $2, $3, $4)", [
-      options.actor,
-      allowed ? "status_changed" : "status_change_refused",
-      clientId,
-      JSON.stringify({ from, to }),
-    ]);
-    return allowed;
-  });
+  return withTransaction(pool, (db) => applyTransition(db, clientId, to, options));
+}
+
+/** The same move, as part of a transaction the caller already holds. */
+export async function applyTransition(
+  db: PoolClient,
+  clientId: string,
+  to: ClientStatus,
+  options: { actor: string; onlyFrom?: readonly ClientStatus[] },
+): Promise<boolean> {
+  const row = await db.query<{ status: ClientStatus }>("select status from clients where id = $1 for update", [clientId]);
+  const from = row.rows[0]?.status;
+  if (!from || from === to || (options.onlyFrom && !options.onlyFrom.includes(from))) return false;
+  const allowed = canTransition(from, to);
+  if (allowed) await db.query("update clients set status = $2, updated_at = now() where id = $1", [clientId, to]);
+  await db.query("insert into audit_log (actor, action, client_id, meta) values ($1, $2, $3, $4)", [
+    options.actor,
+    allowed ? "status_changed" : "status_change_refused",
+    clientId,
+    JSON.stringify({ from, to }),
+  ]);
+  return allowed;
 }

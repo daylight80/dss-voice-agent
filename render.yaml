@@ -141,5 +141,13 @@ services:
         sync: false
       - key: TWILIO_SIP_CIDRS
         sync: false
+      - key: ADMIN_APPROVAL_EMAIL
+        sync: false
+      - key: PRIVACY_URL
+        sync: false
+      - key: TERMS_URL
+        sync: false
+      - key: DPA_URL
+        sync: false
       - key: NODE_ENV
         value: production

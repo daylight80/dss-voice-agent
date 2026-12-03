@@ -63,6 +63,8 @@ export type SessionDeps = {
   topupOffer?: Parameters<typeof sendUsageAlerts>[2]["topupOffer"];
   now?: () => Date;
   connect?: JoinOptions["connect"];
+  /** Lets set-up check a test call as soon as it ends. */
+  onTestCallEnd?: (clientId: string) => void;
 };
 
 /** A value the model sent: a bounded single line, or nothing. */
@@ -215,6 +217,7 @@ export function joinClientCall(call: ClientCall, deps: SessionDeps): WebSocket |
             transcript: lines.map((line) => line.replace(/^Amber: /, () => `${client.assistantName}: `)),
           },
         );
+        if (isTest) deps.onTestCallEnd?.(client.id);
         if (!isTest) {
           await sendUsageAlerts(pool, client.id, { at: startedAt, capBehaviour: deps.capBehaviour, send: deps.sendEmail, topupOffer: deps.topupOffer })
             .catch((err: unknown) => log("could not send the usage alert", err));

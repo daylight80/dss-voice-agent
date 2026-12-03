@@ -96,6 +96,7 @@ async function withApp(fn: (url: string, pool: Pool, sent: Parameters<SendEmail>
       receptionist: {
         pool,
         encryptionKey: KEY,
+        calls: {},
         sendEmail,
         billing: { pool, stripe: {} as never, sendEmail, billing, now: () => NOW },
       } as never,

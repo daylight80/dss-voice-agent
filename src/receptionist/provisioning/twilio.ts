@@ -13,6 +13,7 @@ export type TwilioApi = {
   findAvailable: (type: "mobile" | "local") => Promise<string | undefined>;
   buy: (order: { e164: string; bundleSid: string; addressSid?: string; friendlyName: string }) => Promise<OwnedNumber>;
   getNumber: (sid: string) => Promise<OwnedNumber>;
+  placeCall: (call: { to: string; from: string; twiml: string }) => Promise<string>;
   /** Create or complete the trunk of this name. Safe to repeat. */
   ensureTrunk: (trunk: { friendlyName: string; secure: boolean; originationUrl: string; numberSid: string }) => Promise<string>;
 };
@@ -73,6 +74,9 @@ export function twilioApi(
       })),
 
     getNumber: async (sid) => owned(await get<RawNumber>(`${account}/IncomingPhoneNumbers/${encodeURIComponent(sid)}.json`)),
+
+    placeCall: async ({ to, from, twiml }) =>
+      (await post<{ sid: string }>(`${account}/Calls.json`, { To: to, From: from, Twiml: twiml, TimeLimit: "120" })).sid,
 
     ensureTrunk: async ({ friendlyName, secure, originationUrl, numberSid }) => {
       const existing = (await all<{ sid: string; friendly_name: string }>(trunks, "trunks"))

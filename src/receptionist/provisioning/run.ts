@@ -6,6 +6,9 @@
  * `failed` waits for Grant.
  */
 
+import { approvalEmail, loadSummary } from "../approval/summary.js";
+import { describeChecks, runChecks, testCallTwiml } from "../approval/test-call.js";
+import { signApprovalToken } from "../approval/tokens.js";
 import * as repo from "../clients/repo.js";
 import { transition } from "../clients/state.js";
 import type { ProvisioningConfig } from "../config.js";
@@ -28,14 +31,21 @@ export type ProvisionDeps = {
   protectedNumbers: string[];
   sendEmail: SendEmail;
   notifyEmail: string;
+  /** Where approval requests go, and what signs their links. */
+  approvalEmail: string;
+  approvalSecret: string;
   now: () => Date;
 };
 
 const STEPS = ["check_bundle", "find_number", "buy_number", "create_trunk", "register_xai", "render_script"] as const;
 type Step = (typeof STEPS)[number];
+type AnyStep = Step | "test_call" | "request_approval";
 
 const MAX_ATTEMPTS = 5;
 const REVIEW_REMINDER_MS = 24 * 3_600_000;
+/** A test call that has not finished by now is not going to. */
+const TEST_TIMEOUT_MS = 10 * 60_000;
+const DAY_MS = 86_400_000;
 
 /** Nothing is wrong with our side: wait and look again. */
 class Waiting extends Error {}
@@ -70,9 +80,9 @@ async function numberFor(deps: ProvisionDeps, clientId: string): Promise<NumberR
   return row;
 }
 
-async function stepRow(deps: ProvisionDeps, clientId: string, step: Step) {
-  const result = await deps.pool.query<{ status: string; external_id: string | null; error: string | null; attempts: number }>(
-    "select status, external_id, error, attempts from provisioning_steps where client_id = $1 and step = $2",
+async function stepRow(deps: ProvisionDeps, clientId: string, step: AnyStep) {
+  const result = await deps.pool.query<{ status: string; external_id: string | null; error: string | null; attempts: number; updated_at: Date }>(
+    "select status, external_id, error, attempts, updated_at from provisioning_steps where client_id = $1 and step = $2",
     [clientId, step],
   );
   return result.rows[0];
@@ -81,7 +91,7 @@ async function stepRow(deps: ProvisionDeps, clientId: string, step: Step) {
 async function setStep(
   deps: ProvisionDeps,
   clientId: string,
-  step: Step,
+  step: AnyStep,
   status: "pending" | "running" | "done" | "failed",
   extra: { externalId?: string; error?: string | null } = {},
 ): Promise<void> {
@@ -208,8 +218,8 @@ const RUN: Record<Step, (deps: ProvisionDeps, client: Client) => Promise<string 
     return created.id;
   },
 
+  // A new version each time it runs, so a school's changes are picked up.
   render_script: async (deps, client) => {
-    if (await repo.latestScript(deps.pool, client.id, false)) return undefined;
     const script = renderScript({
       schoolName: client.school_name,
       assistantName: client.assistant_name,
@@ -219,7 +229,8 @@ const RUN: Record<Step, (deps: ProvisionDeps, client: Client) => Promise<string 
   },
 };
 
-async function runSteps(deps: ProvisionDeps, clientId: string): Promise<void> {
+/** Steps 1 to 6: from submitted details to a registered number with a script. */
+async function buildNumber(deps: ProvisionDeps, clientId: string): Promise<void> {
   const load = async () =>
     (await deps.pool.query<Client>(
       "select id, status, school_name, assistant_name, facts from clients where id = $1",
@@ -250,10 +261,122 @@ async function runSteps(deps: ProvisionDeps, clientId: string): Promise<void> {
     await transition(deps.pool, clientId, "provisioning", { actor: "system", onlyFrom: ["provisioning_blocked"] });
   }
 
-  if (await transition(deps.pool, clientId, "testing", { actor: "system", onlyFrom: ["provisioning"] })) {
-    await tellGrant(deps, clientId, "number set up",
-      `${deps.config.dryRun ? "DRY RUN: nothing was bought or registered.\n\n" : ""}The set-up steps are complete. Client id: ${clientId}`);
+  await transition(deps.pool, clientId, "testing", { actor: "system", onlyFrom: ["provisioning"] });
+}
+
+async function block(deps: ProvisionDeps, clientId: string, step: AnyStep, reason: string, detail = ""): Promise<void> {
+  await setStep(deps, clientId, step, "failed", { error: reason });
+  await transition(deps.pool, clientId, "provisioning_blocked", { actor: "system", onlyFrom: ["testing"] });
+  await tellGrant(deps, clientId, "set-up is blocked", `Step ${step}: ${reason}\n\nClient id: ${clientId}${detail}`);
+}
+
+/** Ring the new number. Returns true once the call has happened and passed. */
+async function testCall(deps: ProvisionDeps, clientId: string): Promise<boolean> {
+  const step = await stepRow(deps, clientId, "test_call");
+  if (step?.status === "done") return true;
+  if (step?.status === "failed") return false;
+  if (deps.config.dryRun) {
+    await setStep(deps, clientId, "test_call", "done", { externalId: "dry-run" });
+    return true;
   }
+  const client = (await deps.pool.query<{ school_name: string; assistant_name: string; facts: { areas: string[] } }>(
+    "select school_name, assistant_name, facts from clients where id = $1",
+    [clientId],
+  )).rows[0];
+  const row = await numberFor(deps, clientId);
+
+  if (step?.status !== "running") {
+    // Noted before dialling, so a fast answer still counts as after it.
+    await setStep(deps, clientId, "test_call", "running");
+    try {
+      await deps.twilio.placeCall({
+        to: row.e164,
+        from: deps.config.testCaller,
+        twiml: testCallTwiml(client.facts.areas[0]),
+      });
+    } catch (err) {
+      const attempts = (await deps.pool.query<{ attempts: number }>(
+        "update provisioning_steps set attempts = attempts + 1 where client_id = $1 and step = 'test_call' returning attempts",
+        [clientId],
+      )).rows[0].attempts;
+      if (err instanceof ProviderError && err.transient && attempts < MAX_ATTEMPTS) {
+        await setStep(deps, clientId, "test_call", "pending", { error: err.message });
+      } else {
+        await block(deps, clientId, "test_call", (err as Error).message);
+      }
+    }
+    return false;
+  }
+
+  const call = (await deps.pool.query<{ id: string; started_at: Date; transcript: string[] | null; ended_at: Date | null; leads: number }>(
+    `select id, started_at, transcript, ended_at, (select count(*)::int from leads where call_id = calls.id) as leads
+       from calls where client_id = $1 and is_test and from_e164 = $2 and started_at >= $3
+      order by started_at desc limit 1`,
+    [clientId, deps.config.testCaller, step.updated_at],
+  )).rows[0];
+  if (!call?.ended_at) {
+    if (deps.now().getTime() - step.updated_at.getTime() >= TEST_TIMEOUT_MS) {
+      await block(deps, clientId, "test_call", "The test call did not connect");
+    }
+    return false;
+  }
+
+  const checks = runChecks({
+    transcript: call.transcript ?? [],
+    schoolName: client.school_name,
+    assistantName: client.assistant_name,
+    connectedAfterSeconds: (call.started_at.getTime() - step.updated_at.getTime()) / 1000,
+    leadSaved: call.leads > 0,
+  });
+  await deps.pool.query("update provisioning_steps set detail = $2 where client_id = $1 and step = 'test_call'",
+    [clientId, JSON.stringify({ checks })]);
+  if (checks.some((check) => check.required && !check.ok)) {
+    await block(deps, clientId, "test_call", "The test call failed its checks",
+      `\n\n${describeChecks(checks)}\n\n${(call.transcript ?? []).join("\n")}`);
+    return false;
+  }
+  await setStep(deps, clientId, "test_call", "done", { externalId: call.id });
+  return true;
+}
+
+async function requestApproval(deps: ProvisionDeps, clientId: string): Promise<void> {
+  const summary = await loadSummary(deps.pool, clientId);
+  if (!summary) throw new Error("nothing to approve");
+  const testCallId = (await stepRow(deps, clientId, "test_call"))?.external_id;
+  // One unanswered request per version, however many times the email has to be retried.
+  const open = await deps.pool.query<{ id: string }>(
+    "select id from approvals where client_id = $1 and script_version = $2 and decision is null",
+    [clientId, summary.version],
+  );
+  const approval = open.rows[0] ?? (await deps.pool.query<{ id: string }>(
+    "insert into approvals (client_id, script_version, test_call_id, requested_at) values ($1, $2, $3, $4) returning id",
+    [clientId, summary.version, testCallId === "dry-run" ? null : testCallId, deps.now()],
+  )).rows[0];
+  const token = signApprovalToken(
+    { approvalId: approval.id, clientId, version: summary.version },
+    new Date(deps.now().getTime() + 7 * DAY_MS),
+    deps.approvalSecret,
+  );
+  const sent = await deps.sendEmail({
+    clientId,
+    to: deps.approvalEmail,
+    copyGrant: false,
+    ...approvalEmail(summary, `${deps.publicBaseUrl}/amber/approve/${token}`),
+  });
+  if (!sent) {
+    // Tried again by the next sweep.
+    await setStep(deps, clientId, "request_approval", "pending", { error: "the approval email was not sent" });
+    return;
+  }
+  await setStep(deps, clientId, "request_approval", "done", { externalId: approval.id });
+  await transition(deps.pool, clientId, "awaiting_approval", { actor: "system", onlyFrom: ["testing"] });
+}
+
+async function runSteps(deps: ProvisionDeps, clientId: string): Promise<void> {
+  await buildNumber(deps, clientId);
+  const status = (await deps.pool.query<{ status: string }>("select status from clients where id = $1", [clientId])).rows[0];
+  if (status?.status !== "testing") return;
+  if (await testCall(deps, clientId)) await requestApproval(deps, clientId);
 }
 
 async function stopAt(
@@ -320,7 +443,7 @@ export function createProvisioner(deps: ProvisionDeps) {
   const sweep = async (): Promise<void> => {
     const due = await deps.pool.query<{ id: string }>(
       `select c.id from clients c
-        where c.status in ('details_submitted', 'provisioning', 'provisioning_blocked')
+        where c.status in ('details_submitted', 'provisioning', 'provisioning_blocked', 'testing')
           and not exists (select 1 from provisioning_steps s where s.client_id = c.id and s.status = 'failed')
         order by c.created_at`,
     );

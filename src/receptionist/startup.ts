@@ -55,6 +55,8 @@ export async function startReceptionist(env: Env = process.env): Promise<Recepti
       protectedNumbers: [config.dssPhoneNumber, "+442081941993"],
       sendEmail,
       notifyEmail: billing.notifyEmail,
+      approvalEmail: billing.approvalEmail,
+      approvalSecret: billing.signingSecret,
       now,
     });
     console.log(`[receptionist] number set-up is ${provisioning.dryRun ? "a DRY RUN" : "LIVE: numbers will be bought"}`);
@@ -72,6 +74,7 @@ export async function startReceptionist(env: Env = process.env): Promise<Recepti
       xai: xaiCalls(config.xaiApiKey),
       sendEmail,
       onSubmitted: (clientId) => void provisioner.provision(clientId),
+      onTestCallEnd: (clientId) => void provisioner.provision(clientId),
       topupOffer: (clientId, plan) => topupOffer(billing, clientId, plan, now()),
       billing: { pool, stripe: stripeApi(billing.secretKey, billing.webhookSecret), sendEmail, billing, now },
     };

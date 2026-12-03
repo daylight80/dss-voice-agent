@@ -29,7 +29,7 @@ async function tablesIn(pool: Pool, schema: string): Promise<string[]> {
 
 test("migrations build every table once and do nothing on a second run", { skip }, async () => {
   await inFreshSchema(async (pool, schema) => {
-    assert.deepEqual(await migrate(pool), ["001_init.sql", "002_payment_failed_at.sql", "003_onboarding_draft.sql"]);
+    assert.deepEqual(await migrate(pool), ["001_init.sql", "002_payment_failed_at.sql", "003_onboarding_draft.sql", "004_step_detail.sql"]);
     assert.deepEqual(await tablesIn(pool, schema), TABLES);
     assert.deepEqual(await migrate(pool), []);
   });
@@ -38,7 +38,7 @@ test("migrations build every table once and do nothing on a second run", { skip 
 test("two instances starting together apply each migration once", { skip }, async () => {
   await inFreshSchema(async (pool) => {
     const [a, b] = await Promise.all([migrate(pool), migrate(pool)]);
-    assert.equal(a.length + b.length, 3);
+    assert.equal(a.length + b.length, 4);
   });
 });
 

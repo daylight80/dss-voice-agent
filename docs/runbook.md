@@ -110,6 +110,16 @@ Saving environment variables in Render can restart the service, which takes the 
 - Releasing a closed client's number is not built (M9). Until then, release it by hand in Twilio and delete the xAI registration.
 - Not confirmed against a real account: how Twilio reports a number still under review, and whether xAI needs `TWILIO_SIP_CIDRS`. Check both in the pilot.
 
+## Test call, approval and welcome (M7)
+
+- When live, `TWILIO_TEST_CALLER_NUMBER` rings the new number. It must be a number on the business account.
+- You get an email at `ADMIN_APPROVAL_EMAIL` (or `NOTIFY_TO_EMAIL`). Nothing changes until you press a button on the page.
+- Set `PRIVACY_URL`, `TERMS_URL` and `DPA_URL`, or the welcome email goes without them.
+- In a dry run there is no test call, and the welcome email comes to you, not the school.
+- Request changes emails the school your note and an edit link. Reject leaves the refund and cancellation to you in Stripe.
+- A failed test call blocks the client. Running it again needs the admin page (M9), as does re-sending an expired approval link or welcome email.
+- Not confirmed against a real account: the wording of the test call and whether xAI transcribes it well enough to pass the greeting checks. Try it in the pilot.
+
 Not built yet, so **no real client may be put on this**:
 
 - Nobody is emailed about an enquiry or a call, and nothing is sent to DualControl (M8).

@@ -1,4 +1,5 @@
 import express from "express";
+import { createApprovalRouter } from "./approval/pages.js";
 import { createIncomingHandler, type IncomingDeps } from "./calls/handle-incoming.js";
 import { createOnboardingRouter } from "./onboarding/pages.js";
 import { createBillingRouter, type BillingDeps } from "./stripe/billing.js";
@@ -19,6 +20,7 @@ export function createReceptionistRouter(deps: ReceptionistDeps): express.Router
       encryptionKey: deps.encryptionKey,
       onSubmitted: deps.onSubmitted,
     }));
+    router.use(createApprovalRouter({ ...deps.billing, capBehaviour: deps.calls.capBehaviour }));
   }
   return router;
 }

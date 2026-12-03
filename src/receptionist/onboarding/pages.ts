@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import express from "express";
 import { AGENCY } from "../../agency-facts.js";
 import { createRateLimiter } from "../../mirra-guard.js";
+import { AWAITING_CHANGES } from "../approval/pages.js";
 import { WEEKDAYS } from "../clients/facts.js";
 import { transition } from "../clients/state.js";
 import { encryptSecret } from "../db/crypto.js";
@@ -30,6 +31,8 @@ type Client = {
   contact_email: string;
   draft: Draft | null;
   has_key: boolean;
+  /** Grant has asked for changes to details already submitted. */
+  changing: boolean;
 };
 
 const capital = (word: string) => word[0].toUpperCase() + word.slice(1);
@@ -235,12 +238,13 @@ export function createOnboardingRouter(deps: OnboardingDeps): express.Router {
         return;
       }
       const result = await pool.query<Client>(
-        `select id, status, plan, contact_name, contact_email, draft, dualcontrol_form_key_enc is not null as has_key
+        `select id, status, plan, contact_name, contact_email, draft, dualcontrol_form_key_enc is not null as has_key,
+                exists (select 1 from provisioning_steps s where s.client_id = clients.id and s.error = $2) as changing
            from clients where id = $1`,
-        [session.clientId],
+        [session.clientId, AWAITING_CHANGES],
       );
       const client = result.rows[0];
-      if (client?.status !== "onboarding") {
+      if (!client || (client.status !== "onboarding" && !(client.status === "provisioning" && client.changing))) {
         sendPage(res, 200, "We have your details",
           `There is nothing more to fill in. To change something, email ${AGENCY.email}.`);
         return;
@@ -287,8 +291,8 @@ export function createOnboardingRouter(deps: OnboardingDeps): express.Router {
     await pool.query(
       `update clients set draft = $2::jsonb, dualcontrol_form_key_enc = coalesce($3, dualcontrol_form_key_enc),
               updated_at = now()
-        where id = $1 and status = 'onboarding'`,
-      [client.id, JSON.stringify(draft), key ? encryptSecret(key, deps.encryptionKey) : null],
+        where id = $1 and status = $4`,
+      [client.id, JSON.stringify(draft), key ? encryptSecret(key, deps.encryptionKey) : null, client.status],
     );
     const { errors, details } = await check(draft);
     if (details) {
@@ -321,14 +325,15 @@ export function createOnboardingRouter(deps: OnboardingDeps): express.Router {
     await pool.query(
       `update clients set school_name = $2, contact_name = $3, contact_email = $4, assistant_name = $5,
               transfer_number = $6, notify_emails = $7, facts = $8::jsonb, terms_accepted_at = $9, updated_at = now()
-        where id = $1 and status = 'onboarding'`,
+        where id = $1 and status = $10`,
       [client.id, details.schoolName, details.contactName, details.contactEmail, details.assistantName,
-        details.transferNumber, details.notifyEmails, JSON.stringify(details.facts), deps.now()],
+        details.transferNumber, details.notifyEmails, JSON.stringify(details.facts), deps.now(), client.status],
     );
-    const moved = await transition(pool, client.id, "details_submitted", {
-      actor: `adi:${client.id}`,
-      onlyFrom: ["onboarding"],
-    });
+    // After requested changes the client is already being set up: let the script and test run again.
+    const moved = client.changing
+      ? Boolean((await pool.query("delete from provisioning_steps where client_id = $1 and step = 'render_script' and error = $2",
+          [client.id, AWAITING_CHANGES])).rowCount)
+      : await transition(pool, client.id, "details_submitted", { actor: `adi:${client.id}`, onlyFrom: ["onboarding"] });
     if (moved) deps.onSubmitted?.(client.id);
     if (moved && billing.notifyEmail) {
       await deps
