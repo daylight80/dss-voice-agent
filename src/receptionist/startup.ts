@@ -1,6 +1,6 @@
 /**
- * Work that must finish before the service takes traffic. Does nothing at all
- * while the receptionist module is switched off.
+ * Work done before the service takes traffic. Does nothing at all while the
+ * receptionist module is switched off, and never stops the DSS line from starting.
  */
 
 import { config } from "../config.js";
@@ -29,6 +29,47 @@ const sendEmail: SendEmail = async ({ to, subject, text, clientId, copyGrant }) 
   const sent = await deliverEmail({ to, bcc, subject, text, record, logContext: record });
   return sent.emailed;
 };
+
+/** Tell Grant by email that the service is up without client receptionists. */
+const alertStartFailed = async (reason: string) => {
+  const record = { type: "receptionist_start_failed" };
+  await deliverEmail({
+    subject: "Amber: client receptionists did NOT start",
+    text: `The DSS line, chat and website widgets are running, but client schools' numbers and sign-up are off.
+
+Reason: ${reason}
+
+Fix the setting in Render, then redeploy.`,
+    record,
+    logContext: record,
+  });
+};
+
+/**
+ * A Render disk means the old instance has already stopped, so exiting here would
+ * leave the DSS line down. Carry on without the module instead.
+ */
+export async function startReceptionistOrCarryOn(
+  start: () => Promise<ReceptionistDeps | undefined> = () => startReceptionist(),
+  alert: (reason: string) => Promise<unknown> = alertStartFailed,
+  timeoutMs = 60_000,
+): Promise<ReceptionistDeps | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`start-up took longer than ${timeoutMs / 1000} seconds`)), timeoutMs);
+  });
+  try {
+    return await Promise.race([start(), timeout]);
+  } catch (err) {
+    const reason = (err as Error).message;
+    console.error("[receptionist] could not start, carrying on without it:", reason);
+    // Not awaited: a slow email must not delay the phone line.
+    void alert(reason).catch((e: unknown) => console.error("[receptionist] could not email the alert", (e as Error).message));
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export async function startReceptionist(env: Env = process.env): Promise<ReceptionistDeps | undefined> {
   if (!receptionistEnabled(env)) return undefined;

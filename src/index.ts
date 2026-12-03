@@ -10,7 +10,7 @@ import { startPersonalDataRetention } from "./retention.js";
 import { createAdiRouter } from "./adi-routes.js";
 import { createMirraRouter, type MirraRuntime } from "./mirra-routes.js";
 import { createReceptionistRouter, type ReceptionistDeps } from "./receptionist/routes.js";
-import { startReceptionist } from "./receptionist/startup.js";
+import { startReceptionistOrCarryOn } from "./receptionist/startup.js";
 
 export type AppOptions = {
   /** Test hook. Production uses the xAI client and the process-wide limits. */
@@ -118,11 +118,8 @@ function isDirectRun(): boolean {
 }
 
 if (isDirectRun()) {
-  // Migrations run before traffic. On failure exit. With a Render disk the old instance has already stopped, so the line is down until fixed.
-  const receptionist = await startReceptionist().catch((err: unknown) => {
-    console.error("[receptionist] could not start:", (err as Error).message);
-    process.exit(1);
-  });
+  // Migrations run before traffic. If the module cannot start, the DSS line still does.
+  const receptionist = await startReceptionistOrCarryOn();
   const app = createApp({ receptionist });
   app.listen(config.port, "0.0.0.0", () => {
     console.log(

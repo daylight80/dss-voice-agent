@@ -65,7 +65,7 @@ Saving environment variables or deploying in Render takes the phone line down wh
 ## How the database layer behaves (M1)
 
 - With `RECEPTIONIST_ENABLED` unset or `false`, nothing connects to a database and the service behaves as before.
-- When `true`, migrations in `migrations/` run before the service accepts traffic. If they fail, or a required variable is missing, the process exits. This includes the live Amber line, so first switch it on at a quiet time and watch the deploy log.
+- When `true`, migrations in `migrations/` run before the service accepts traffic. If they fail, a required variable is missing or start-up takes over 60 seconds, the service starts **without** client receptionists (the DSS line keeps working), logs "could not start" and emails `NOTIFY_TO_EMAIL`. Client numbers and sign-up stay off until it is fixed and redeployed.
 - Add a new numbered file for every schema change. Never edit one that has been applied.
 
 ## How client calls behave (M2)
@@ -173,7 +173,7 @@ Do the steps in order. Enter every key and secret in Render yourself.
 
 - [ ] Merge `amber-setup` into `main`. Leave `RECEPTIONIST_ENABLED` unset. Wait for `/health`, then ring the DSS line.
 - [ ] Set the variables: `DATABASE_URL`, `APP_ENCRYPTION_KEY`, `SESSION_SECRET`, `APPROVAL_SIGNING_SECRET`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ENTRY`, `STRIPE_PRICE_PLAN200`, `STRIPE_PRICE_PLAN300`, `PUBLIC_BASE_URL`, `ADMIN_EMAIL`, `ADMIN_APPROVAL_EMAIL`, then `RECEPTIONIST_ENABLED=true`. Do not set `PROVISIONING_DRY_RUN`.
-- [ ] The log shows the database ready and "number set-up is a DRY RUN". Ring the DSS line again.
+- [ ] No "Amber: client receptionists did NOT start" email. The log shows the database ready and "number set-up is a DRY RUN". Ring the DSS line again.
 - [ ] To undo: set `RECEPTIONIST_ENABLED` to `false`.
 
 ### 3. Dry run with your own email address
