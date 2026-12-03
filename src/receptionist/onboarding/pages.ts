@@ -16,7 +16,11 @@ import {
 } from "./form.js";
 import { consumeMagicLink, csrfMatches, readSession, startSession, type Session } from "./session.js";
 
-export type OnboardingDeps = BillingDeps & { encryptionKey: Buffer };
+export type OnboardingDeps = BillingDeps & {
+  encryptionKey: Buffer;
+  /** Starts the number set-up. It runs on after the page has answered. */
+  onSubmitted?: (clientId: string) => void;
+};
 
 type Client = {
   id: string;
@@ -325,6 +329,7 @@ export function createOnboardingRouter(deps: OnboardingDeps): express.Router {
       actor: `adi:${client.id}`,
       onlyFrom: ["onboarding"],
     });
+    if (moved) deps.onSubmitted?.(client.id);
     if (moved && billing.notifyEmail) {
       await deps
         .sendEmail({

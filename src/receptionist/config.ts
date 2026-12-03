@@ -164,3 +164,43 @@ export function billingConfig(env: Env = process.env): BillingConfig {
     notifyEmail: env.NOTIFY_TO_EMAIL?.trim() || "",
   };
 }
+
+export type ProvisioningConfig = {
+  /** On unless PROVISIONING_DRY_RUN is exactly "false". */
+  dryRun: boolean;
+  numberType: "mobile" | "local";
+  bundleSid: string;
+  addressSid?: string;
+  maxPurchasesPerDay: number;
+  trunkSecure: boolean;
+  /** Twilio's SIP address ranges, if xAI should accept calls from nowhere else. */
+  sipCidrs: string[];
+  /** Present only when not a dry run. */
+  twilio?: { accountSid: string; keySid: string; keySecret: string };
+};
+
+export function provisioningConfig(env: Env = process.env): ProvisioningConfig {
+  const dryRun = env.PROVISIONING_DRY_RUN?.trim().toLowerCase() !== "false";
+  const numberType = env.NUMBER_TYPE?.trim() || "mobile";
+  if (numberType !== "mobile" && numberType !== "local") throw new Error("NUMBER_TYPE must be mobile or local");
+  const bundleName = numberType === "mobile" ? "TWILIO_MOBILE_BUNDLE_SID" : "TWILIO_LOCAL_BUNDLE_SID";
+  if (!dryRun) {
+    const missing = ["TWILIO_ACCOUNT_SID", "TWILIO_API_KEY_SID", "TWILIO_API_KEY_SECRET", bundleName]
+      .filter((name) => !env[name]?.trim());
+    if (missing.length) throw new Error(`PROVISIONING_DRY_RUN is false but these variables are not set: ${missing.join(", ")}`);
+  }
+  return {
+    dryRun,
+    numberType,
+    bundleSid: dryRun ? "dry-run-bundle" : env[bundleName]!.trim(),
+    addressSid: env.TWILIO_ADDRESS_SID?.trim() || undefined,
+    maxPurchasesPerDay: positiveInt(env, "MAX_NUMBER_PURCHASES_PER_DAY", 3),
+    trunkSecure: env.TWILIO_TRUNK_SECURE?.trim().toLowerCase() === "true",
+    sipCidrs: (env.TWILIO_SIP_CIDRS ?? "").split(",").map((part) => part.trim()).filter(Boolean),
+    twilio: dryRun ? undefined : {
+      accountSid: env.TWILIO_ACCOUNT_SID!.trim(),
+      keySid: env.TWILIO_API_KEY_SID!.trim(),
+      keySecret: env.TWILIO_API_KEY_SECRET!.trim(),
+    },
+  };
+}

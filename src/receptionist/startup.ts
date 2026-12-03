@@ -7,9 +7,13 @@ import { config } from "../config.js";
 import { deliverEmail } from "../notify.js";
 import type { SendEmail } from "./calls/usage.js";
 import { xaiCalls } from "./calls/session.js";
-import { billingConfig, receptionistCallConfig, receptionistDbConfig, receptionistEnabled, type Env } from "./config.js";
+import { billingConfig, provisioningConfig, receptionistCallConfig, receptionistDbConfig, receptionistEnabled, type Env } from "./config.js";
 import { migrate } from "./db/migrate.js";
 import { createPool } from "./db/pool.js";
+import { dryRunTwilio, dryRunXai } from "./provisioning/dry-run.js";
+import { createProvisioner } from "./provisioning/run.js";
+import { twilioApi } from "./provisioning/twilio.js";
+import { xaiPhones } from "./provisioning/xai.js";
 import type { ReceptionistDeps } from "./routes.js";
 import { stripeApi } from "./stripe/api.js";
 import { topupOffer } from "./stripe/billing.js";
@@ -28,6 +32,7 @@ export async function startReceptionist(env: Env = process.env): Promise<Recepti
   const { databaseUrl, encryptionKey } = receptionistDbConfig(env);
   const calls = receptionistCallConfig(env);
   const billing = billingConfig(env);
+  const provisioning = provisioningConfig(env);
   const pool = createPool(databaseUrl);
   try {
     const ran = await migrate(pool);
@@ -40,12 +45,33 @@ export async function startReceptionist(env: Env = process.env): Promise<Recepti
     void sweep();
     setInterval(sweep, 3_600_000).unref();
 
+    const provisioner = createProvisioner({
+      pool,
+      twilio: provisioning.twilio ? twilioApi(provisioning.twilio) : dryRunTwilio(pool),
+      xai: provisioning.dryRun ? dryRunXai : xaiPhones(config.xaiApiKey),
+      config: provisioning,
+      encryptionKey,
+      publicBaseUrl: billing.publicBaseUrl,
+      protectedNumbers: [config.dssPhoneNumber, "+442081941993"],
+      sendEmail,
+      notifyEmail: billing.notifyEmail,
+      now,
+    });
+    console.log(`[receptionist] number set-up is ${provisioning.dryRun ? "a DRY RUN" : "LIVE: numbers will be bought"}`);
+    const resume = () =>
+      provisioner.sweep().catch((err: unknown) =>
+        console.error("[receptionist] could not resume number set-up", (err as Error).message),
+      );
+    void resume();
+    setInterval(resume, 15 * 60_000).unref();
+
     return {
       pool,
       encryptionKey,
       calls,
       xai: xaiCalls(config.xaiApiKey),
       sendEmail,
+      onSubmitted: (clientId) => void provisioner.provision(clientId),
       topupOffer: (clientId, plan) => topupOffer(billing, clientId, plan, now()),
       billing: { pool, stripe: stripeApi(billing.secretKey, billing.webhookSecret), sendEmail, billing, now },
     };

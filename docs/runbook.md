@@ -96,9 +96,19 @@ Saving environment variables in Render can restart the service, which takes the 
 - Switching the module on also needs `SESSION_SECRET` (32 random characters or more).
 - A client reaches the form straight after paying, or through the emailed link (single use, 7 days; opening it shows a Continue button, so email scanners do not use it up).
 - There is no way to send a new link yet. That arrives with the admin page (M9).
-- Submitting emails you and stops there: number set-up is M6.
+- Submitting emails you and starts number set-up.
 - Set `WP_THANK_YOU_URL` once the thank-you page exists (M10).
 - The terms tick box has no link to the terms yet. You need to supply the page.
+
+## Number set-up (M6)
+
+- It is a **dry run** until `PROVISIONING_DRY_RUN` is exactly `false`. A dry run calls neither Twilio nor xAI and uses made-up 07700 900 numbers. Only you set it to `false`, and only for the pilot.
+- When live it also needs `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET` (business account, an API key) and the bundle id.
+- Before the pilot: look at the live trunk in the Twilio console and set `TWILIO_TRUNK_SECURE` to match it. Do not change the live trunk.
+- Clients set up during a dry run keep their made-up numbers. They are not redone when you go live.
+- Stopped steps: waiting ones (bundle, no number, daily limit, review) retry every 15 minutes. A `failed` one needs the admin page (M9).
+- Releasing a closed client's number is not built (M9). Until then, release it by hand in Twilio and delete the xAI registration.
+- Not confirmed against a real account: how Twilio reports a number still under review, and whether xAI needs `TWILIO_SIP_CIDRS`. Check both in the pilot.
 
 Not built yet, so **no real client may be put on this**:
 

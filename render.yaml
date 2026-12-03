@@ -119,5 +119,27 @@ services:
         sync: false
       - key: ONBOARDING_ETA_TEXT
         sync: false
+      - key: PROVISIONING_DRY_RUN
+        sync: false
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_API_KEY_SID
+        sync: false
+      - key: TWILIO_API_KEY_SECRET
+        sync: false
+      - key: TWILIO_MOBILE_BUNDLE_SID
+        sync: false
+      - key: TWILIO_LOCAL_BUNDLE_SID
+        sync: false
+      - key: TWILIO_ADDRESS_SID
+        sync: false
+      - key: NUMBER_TYPE
+        sync: false
+      - key: MAX_NUMBER_PURCHASES_PER_DAY
+        sync: false
+      - key: TWILIO_TRUNK_SECURE
+        sync: false
+      - key: TWILIO_SIP_CIDRS
+        sync: false
       - key: NODE_ENV
         value: production
