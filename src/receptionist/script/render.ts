@@ -32,6 +32,25 @@ export function greetingInstructions(body: string, now: Date, firstName?: string
   return `Open with this exact script and no other words: "${first} ${second.toLowerCase()}. ${spoken}"`;
 }
 
+const CAPPED_LINES = {
+  message_only: "I cannot take full enquiries just now, but I can take your name, number and a short message.",
+  transfer: "I am putting you through now.",
+  voicemail_hangup: "I am sorry, I cannot take your call just now. Please try again later. Goodbye.",
+};
+
+/** The approved greeting, with its question swapped, so the disclosure and recording notice stay. */
+export function cappedGreeting(body: string, mode: keyof typeof CAPPED_LINES): string {
+  return body.replace(QUESTION, () => CAPPED_LINES[mode]);
+}
+
+/** Fixed instructions for a call past the cap. No school facts are given to the model. */
+export const CAPPED_INSTRUCTIONS = {
+  message_only: `You are a driving school's AI receptionist. Speak British English and never use emoji. Never claim to be human.
+You can only take a message: ask for the caller's name, phone number and a short message, read the number back, ask whether they are happy to be contacted, then use leave_message. Answer no questions and quote no prices. Say the school will be in touch and say goodbye. Keep the whole call under a minute.`,
+  transfer: "You are a driving school's AI receptionist. Say your opening line and nothing more. The call is being put through.",
+  voicemail_hangup: "You are a driving school's AI receptionist. Say your opening line and nothing more.",
+};
+
 /** Quoted, and unable to imitate the fence around the facts. */
 function datum(value: string): string {
   return JSON.stringify(value.replace(/(BEGIN|END)\s+FACTS/gi, "facts"));

@@ -9,11 +9,16 @@ import { runCallSession, type IncomingCallMeta, type JoinOptions } from "../../c
 import { callerMemoryLine, firstName, type CallerMemory } from "../../caller-memory.js";
 import { callerNumberFrom, callerNumberLine } from "../../caller-number.js";
 import { durationSeconds } from "../../london-time.js";
-import { cleanText, factsSchema, isAllowedTransferNumber, isOpen } from "../clients/facts.js";
+import { cleanText, factsSchema, isAllowedTransferNumber, isOpen, type Facts } from "../clients/facts.js";
 import * as repo from "../clients/repo.js";
+import type { CapBehaviour } from "../config.js";
 import type { Pool } from "../db/pool.js";
-import { greetingInstructions } from "../script/render.js";
+import { CAPPED_INSTRUCTIONS, cappedGreeting, greetingInstructions } from "../script/render.js";
 import { CLIENT_TOOLS } from "./tools.js";
+import { billableMinutes, recordCall, sendUsageAlerts, type SendEmail } from "./usage.js";
+
+/** Longest a past-the-cap call may last. */
+const CAPPED_SECONDS = { message_only: 90, transfer: 90, voicemail_hangup: 25 };
 
 /** The two xAI call actions, so tests never touch the network. */
 export type XaiCalls = {
@@ -45,12 +50,16 @@ export type ClientCall = {
   callRowId: string;
   isTest: boolean;
   startedAt: Date;
+  /** Set when the minutes are used up. */
+  capped?: CapBehaviour;
 };
 
 export type SessionDeps = {
   pool: Pool;
   xai: XaiCalls;
   maxCallSeconds: number;
+  capBehaviour: CapBehaviour;
+  sendEmail: SendEmail;
   now?: () => Date;
   connect?: JoinOptions["connect"];
 };
@@ -61,12 +70,41 @@ function arg(value: unknown, max = 200): string | undefined {
   return cleanText(value).slice(0, max) || undefined;
 }
 
+/** The client's own number, if a call can be put through to it now. Never a number the model or caller supplied. */
+async function transferTarget(
+  pool: Pool,
+  client: repo.CalledClient,
+  facts: Facts,
+  at: Date,
+): Promise<string | undefined> {
+  const target = client.transferNumber;
+  if (!target || !isOpen(facts.hours, at) || !isAllowedTransferNumber(target)) return undefined;
+  return (await repo.isOwnNumber(pool, target)) ? undefined : target;
+}
+
+/** A transfer at the cap that cannot happen now takes a message instead. */
+export async function capModeFor(
+  pool: Pool,
+  client: repo.CalledClient,
+  script: repo.StoredScript,
+  behaviour: CapBehaviour,
+  at: Date,
+): Promise<CapBehaviour> {
+  if (behaviour !== "transfer") return behaviour;
+  const target = await transferTarget(pool, client, factsSchema.parse(script.facts), at);
+  return target ? "transfer" : "message_only";
+}
+
 export function joinClientCall(call: ClientCall, deps: SessionDeps): WebSocket | undefined {
   const { meta, client, script, callRowId, isTest, startedAt } = call;
   const { pool, xai } = deps;
   const now = deps.now ?? (() => new Date());
   const callerNumber = callerNumberFrom(meta.from);
   const facts = factsSchema.parse(script.facts);
+  const canTransfer = () => transferTarget(pool, client, facts, now());
+  // Changes if a transfer at the cap is refused: the call then takes a message.
+  let capped = call.capped;
+  let transferredAtCap = false;
   const log = (message: string, err?: unknown) =>
     console.error(`[client call ${meta.callId}] ${message}`, err instanceof Error ? err.message : "");
 
@@ -74,7 +112,7 @@ export function joinClientCall(call: ClientCall, deps: SessionDeps): WebSocket |
     const extras: string[] = [];
     if (callerNumber) extras.push(callerNumberLine(callerNumber));
     if (callerNumber && memory) extras.push(callerMemoryLine(memory.name, new Date(memory.calledAt)));
-    return [script.instructions, ...extras].join("\n\n");
+    return [capped ? CAPPED_INSTRUCTIONS[capped] : script.instructions, ...extras].join("\n\n");
   };
 
   const save = async (type: "lead" | "callback" | "message", args: Record<string, unknown>) => {
@@ -117,11 +155,8 @@ export function joinClientCall(call: ClientCall, deps: SessionDeps): WebSocket |
     if (!isOpen(facts.hours, now())) {
       return { ok: false, closed: true, message_for_caller: `The office is closed. ${takeMessage}` };
     }
-    // Only ever the client's own number, never one the model or caller supplied.
-    const target = client.transferNumber;
-    if (!target || !isAllowedTransferNumber(target) || (await repo.isOwnNumber(pool, target))) {
-      return { ok: false, message_for_caller: takeMessage };
-    }
+    const target = await canTransfer();
+    if (!target) return { ok: false, message_for_caller: takeMessage };
     const status = await xai.refer(meta.callId, `tel:${target}`);
     return status === 200
       ? { ok: true, transferred: true, message_for_caller: "You may briefly confirm they are being connected." }
@@ -132,13 +167,26 @@ export function joinClientCall(call: ClientCall, deps: SessionDeps): WebSocket |
     meta,
     {
       voice: client.voice,
-      tools: CLIENT_TOOLS,
+      tools:
+        capped === "voicemail_hangup" || capped === "transfer"
+          ? []
+          : capped
+            ? CLIENT_TOOLS.filter((t) => t.name === "leave_message")
+            : CLIENT_TOOLS,
       keyterms: script.keyterms,
       instructions,
       greeting: (memory, at) =>
-        greetingInstructions(script.greeting, at, memory && firstName(cleanText(memory.name).replace(/"/g, ""))),
+        greetingInstructions(
+          capped ? cappedGreeting(script.greeting, capped) : script.greeting,
+          at,
+          memory && firstName(cleanText(memory.name).replace(/"/g, "")),
+        ),
       lookupMemory: (e164) => repo.recallCaller(pool, client.id, e164, client.retentionDays),
       runTool: async (name, args) => {
+        // A capped call may only take a message, whatever the model asks for.
+        if (capped && !(capped === "message_only" && name === "leave_message")) {
+          return { ok: false, message_for_caller: takeMessage };
+        }
         switch (name) {
           case "save_lead":
             return save("lead", args);
@@ -154,13 +202,22 @@ export function joinClientCall(call: ClientCall, deps: SessionDeps): WebSocket |
       },
       onEnd: async ({ endedAt, lines, tools }) => {
         const seconds = durationSeconds(startedAt, endedAt);
-        await repo.finishCall(pool, client.id, callRowId, {
-          endedAt,
-          durationSeconds: seconds,
-          billableMinutes: isTest ? 0 : Math.ceil(seconds / 60),
-          outcome: clientOutcome(tools),
-          transcript: lines.map((line) => line.replace(/^Amber: /, () => `${client.assistantName}: `)),
-        });
+        const outcome = transferredAtCap ? "Transferred" : clientOutcome(tools);
+        await recordCall(
+          pool,
+          { clientId: client.id, callRowId, startedAt, capped: Boolean(call.capped) },
+          {
+            endedAt,
+            durationSeconds: seconds,
+            billableMinutes: billableMinutes(seconds, isTest),
+            outcome: call.capped ? `At the minute cap; ${outcome}` : outcome,
+            transcript: lines.map((line) => line.replace(/^Amber: /, () => `${client.assistantName}: `)),
+          },
+        );
+        if (!isTest) {
+          await sendUsageAlerts(pool, client.id, { at: startedAt, capBehaviour: deps.capBehaviour, send: deps.sendEmail })
+            .catch((err: unknown) => log("could not send the usage alert", err));
+        }
         const name = arg(callerNameFromTools(tools), 60);
         if (!isTest && callerNumber && name) {
           await repo.rememberCaller(pool, client.id, callerNumber, name, endedAt);
@@ -171,13 +228,44 @@ export function joinClientCall(call: ClientCall, deps: SessionDeps): WebSocket |
   );
   if (!ws) return undefined;
 
+  if (call.capped === "transfer") {
+    let tried = false;
+    ws.on("message", (data) => {
+      // shortcut: acts when the opening line has been generated, not when it has finished playing.
+      if (tried || !String(data).includes('"response.done"')) return;
+      tried = true;
+      void (async () => {
+        const target = await canTransfer();
+        if (target && (await xai.refer(meta.callId, `tel:${target}`)) === 200) {
+          transferredAtCap = true;
+          return;
+        }
+        throw new Error("transfer refused");
+      })().catch((err: unknown) => {
+        log("could not transfer; taking a message", err);
+        capped = "message_only";
+        ws.send(
+          JSON.stringify({
+            type: "session.update",
+            session: {
+              instructions: instructions(undefined),
+              tools: CLIENT_TOOLS.filter((t) => t.name === "leave_message"),
+            },
+          }),
+        );
+        ws.send(JSON.stringify({ type: "response.create" }));
+      });
+    });
+  }
+
+  const seconds = call.capped ? Math.min(CAPPED_SECONDS[call.capped], deps.maxCallSeconds) : deps.maxCallSeconds;
   const timer = setTimeout(() => {
     log("longest call length reached; hanging up");
     xai
       .hangup(meta.callId)
       .catch((err: unknown) => log("hangup failed", err))
       .finally(() => ws.close());
-  }, deps.maxCallSeconds * 1000);
+  }, seconds * 1000);
   timer.unref();
   ws.on("close", () => clearTimeout(timer));
   return ws;

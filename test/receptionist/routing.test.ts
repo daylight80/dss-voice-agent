@@ -13,6 +13,8 @@ import { saveScriptVersion } from "../../src/receptionist/clients/repo.js";
 import { encryptSecret } from "../../src/receptionist/db/crypto.js";
 import { migrate } from "../../src/receptionist/db/migrate.js";
 import type { Pool } from "../../src/receptionist/db/pool.js";
+import { openPeriod } from "../../src/receptionist/calls/usage.js";
+import type { CapBehaviour } from "../../src/receptionist/config.js";
 import { renderScript } from "../../src/receptionist/script/render.js";
 import { inFreshSchema, skip } from "./helpers/db.js";
 
@@ -42,6 +44,7 @@ async function seed(pool: Pool, school: string, number: string, status = "active
   );
   await saveScriptVersion(pool, id, renderScript({ schoolName: school, assistantName: "Sam", facts }));
   if (approved) await pool.query("update script_versions set approved_at = now() where client_id = $1", [id]);
+  await openPeriod(pool, id, "entry", new Date(Date.now() - 86_400_000), new Date(Date.now() + 86_400_000));
   return { id, number, secret, school };
 }
 
@@ -79,23 +82,28 @@ async function withService(
     sockets: Array<ReturnType<typeof fakeSocket>>;
     hangups: string[];
     refers: string[];
+    emails: Array<{ to: string; subject: string; text: string }>;
     post: (to: Seeded, options?: Partial<{ url: string; secret: string; from: string; number: string; callId: string; type: string }>) => Promise<number>;
   }) => Promise<void>,
   maxCallSeconds = 900,
+  capBehaviour: CapBehaviour = "message_only",
+  referStatus = 200,
 ): Promise<void> {
   await inFreshSchema(async (pool) => {
     await migrate(pool);
     const sockets: Array<ReturnType<typeof fakeSocket>> = [];
     const hangups: string[] = [];
     const refers: string[] = [];
+    const emails: Array<{ to: string; subject: string; text: string }> = [];
     const server = createApp({
       receptionist: {
         pool,
         encryptionKey: key,
-        calls: { testNumbers: new Set([TESTER]), maxConcurrentCalls: 2, maxCallSeconds },
+        calls: { testNumbers: new Set([TESTER]), maxConcurrentCalls: 2, maxCallSeconds, capBehaviour },
+        sendEmail: async (message) => (emails.push(message), true),
         xai: {
           hangup: async (callId) => void hangups.push(callId),
-          refer: async (_callId, uri) => (refers.push(uri), 200),
+          refer: async (_callId, uri) => (refers.push(uri), referStatus),
         },
         connect: () => {
           const socket = fakeSocket();
@@ -112,6 +120,7 @@ async function withService(
         sockets,
         hangups,
         refers,
+        emails,
         post: async (to, options = {}) => {
           const body = JSON.stringify({
             type: options.type ?? "realtime.call.incoming",
@@ -262,4 +271,78 @@ test("a call is hung up at the longest allowed length", { skip }, async () => {
     await until(() => hangups.length === 1 && sockets.length === 1);
     assert.deepEqual(hangups, ["long"]);
   }, 1);
+});
+
+const useUpMinutes = (pool: Pool, clientId: string) =>
+  pool.query("update usage_periods set used_minutes = allowance_minutes where client_id = $1", [clientId]);
+
+const say = (socket: ReturnType<typeof fakeSocket>, event: object) =>
+  socket.emit("message", Buffer.from(JSON.stringify(event)));
+
+test("past the cap, a message-only call takes a message and nothing else", { skip }, async () => {
+  await withService(async ({ pool, sockets, refers, emails, post }) => {
+    const a = await seed(pool, "Juliet School", "+447700900010");
+    await useUpMinutes(pool, a.id);
+    await post(a, { callId: "capped" });
+    await until(() => sockets.length === 1);
+    const socket = sockets[0];
+    socket.emit("open");
+    assert.equal(instructionsOf(socket).includes("Juliet School town"), false);
+    assert.deepEqual(socket.sent[0].session.tools.map((t: { name: string }) => t.name), ["leave_message"]);
+    const greeting = socket.sent[1].response.instructions;
+    assert.match(greeting, /the AI receptionist\. Just so you know, calls are recorded/);
+    assert.match(greeting, /I cannot take full enquiries just now/);
+
+    say(socket, { type: "response.function_call_arguments.done", call_id: "t", name: "transfer_call", arguments: "{}" });
+    await until(() => socket.sent.some((m) => m.type === "conversation.item.create"));
+    assert.deepEqual(refers, []);
+    socket.close();
+    await until(() => emails.length === 1);
+    const call = (await pool.query("select outcome from calls")).rows[0];
+    assert.match(call.outcome, /^At the minute cap;/);
+    assert.equal(emails[0].subject, "Your AI receptionist minutes are used up");
+  });
+});
+
+test("past the cap with transfer set, the call is put through after the opening line", { skip }, async () => {
+  await withService(async ({ pool, sockets, refers, post }) => {
+    const a = await seed(pool, "Kilo School", "+447700900011");
+    await useUpMinutes(pool, a.id);
+    await post(a, { callId: "capped-transfer" });
+    await until(() => sockets.length === 1);
+    sockets[0].emit("open");
+    assert.match(sockets[0].sent[1].response.instructions, /I am putting you through now/);
+    say(sockets[0], { type: "response.done" });
+    say(sockets[0], { type: "response.done" });
+    await until(() => refers.length > 0);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual(refers, ["tel:+447700900222"]);
+  }, 900, "transfer");
+});
+
+test("a refused transfer at the cap falls back to taking a message", { skip }, async () => {
+  await withService(async ({ pool, sockets, post }) => {
+    const a = await seed(pool, "Lima School", "+447700900012");
+    await useUpMinutes(pool, a.id);
+    await post(a, { callId: "capped-refused" });
+    await until(() => sockets.length === 1);
+    sockets[0].emit("open");
+    say(sockets[0], { type: "response.done" });
+    await until(() => sockets[0].sent.length === 4);
+    assert.match(sockets[0].sent[2].session.instructions, /You can only take a message/);
+    assert.equal(sockets[0].sent[2].session.tools[0].name, "leave_message");
+    assert.equal(sockets[0].sent[3].type, "response.create");
+  }, 900, "transfer", 502);
+});
+
+test("past the cap with hang up set, one line is said with no tools", { skip }, async () => {
+  await withService(async ({ pool, sockets, post }) => {
+    const a = await seed(pool, "Mike School", "+447700900013");
+    await useUpMinutes(pool, a.id);
+    await post(a, { callId: "capped-bye" });
+    await until(() => sockets.length === 1);
+    sockets[0].emit("open");
+    assert.deepEqual(sockets[0].sent[0].session.tools, []);
+    assert.match(sockets[0].sent[1].response.instructions, /I cannot take your call just now/);
+  }, 900, "voicemail_hangup");
 });

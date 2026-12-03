@@ -5,7 +5,7 @@
 
 import type { CallerMemory } from "../../caller-memory.js";
 import { decryptSecret } from "../db/crypto.js";
-import { withTransaction, type Pool } from "../db/pool.js";
+import { withTransaction, type Pool, type PoolClient } from "../db/pool.js";
 import type { Script } from "../script/render.js";
 
 export type ClientStatus =
@@ -109,17 +109,19 @@ export async function startCall(pool: Pool, call: NewCall): Promise<string | und
   return result.rows[0]?.id;
 }
 
+/** Returns false if the call had already been written up. */
 export async function finishCall(
-  pool: Pool,
+  db: Pool | PoolClient,
   clientId: string,
   callRowId: string,
   end: { endedAt: Date; durationSeconds: number; billableMinutes: number; outcome: string; transcript: string[] },
-): Promise<void> {
-  await pool.query(
+): Promise<boolean> {
+  const result = await db.query(
     `update calls set ended_at = $3, duration_seconds = $4, billable_minutes = $5, outcome = $6, transcript = $7::jsonb
-      where id = $1 and client_id = $2`,
+      where id = $1 and client_id = $2 and ended_at is null`,
     [callRowId, clientId, end.endedAt, end.durationSeconds, end.billableMinutes, end.outcome, JSON.stringify(end.transcript)],
   );
+  return result.rowCount === 1;
 }
 
 export type NewLead = {

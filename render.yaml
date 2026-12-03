@@ -83,5 +83,9 @@ services:
         sync: false
       - key: MAX_CALL_SECONDS
         sync: false
+      - key: CAP_BEHAVIOUR
+        sync: false
+      - key: TOPUP_ROLLOVER
+        sync: false
       - key: NODE_ENV
         value: production

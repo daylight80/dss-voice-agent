@@ -75,10 +75,18 @@ Saving environment variables in Render can restart the service, which takes the 
 - Live calls use the latest approved script. Test calls use the latest script, approved or not.
 - Optional variables: `TWILIO_TEST_CALLER_NUMBER`, `TEST_ALLOWED_NUMBERS`, `MAX_CONCURRENT_CALLS_PER_CLIENT` (2), `MAX_CALL_SECONDS` (900).
 
+## Minutes and the cap (M3)
+
+- A started minute counts as a whole minute. Test calls are free.
+- The plan allowance is used first, then top-up packs, oldest first. Packs expire at the end of the period unless `TOPUP_ROLLOVER` is `true`.
+- `CAP_BEHAVIOUR`: `message_only` (default), `transfer` or `voicemail_hangup`.
+- The client is emailed at 80% and at the cap, once each per period, with a blind copy to `NOTIFY_TO_EMAIL`.
+- For 48 hours after a period ends without a new one, calls are answered as normal, to cover the wait for Stripe's renewal. After that they are capped.
+
 Not built yet, so **no real client may be put on this**:
 
 - Nobody is emailed about an enquiry or a call, and nothing is sent to DualControl (M8).
-- Minutes are recorded on each call but not counted against the plan, and there is no cap (M3).
+- Top-up packs cannot be bought yet, and usage periods are not created until Stripe is connected (M4).
 - Old client data is not deleted yet (M9), and the client webhook has no rate limit (M9).
 
 ## Tests

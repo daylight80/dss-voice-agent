@@ -8,9 +8,10 @@ import { callerNumberFrom } from "../../caller-number.js";
 import { verifyXaiWebhook } from "../../webhook-verify.js";
 import * as repo from "../clients/repo.js";
 import type { ReceptionistCallConfig } from "../config.js";
-import { joinClientCall, type SessionDeps } from "./session.js";
+import { capModeFor, joinClientCall, type SessionDeps } from "./session.js";
+import { balance } from "./usage.js";
 
-export type IncomingDeps = Omit<SessionDeps, "maxCallSeconds"> & {
+export type IncomingDeps = Omit<SessionDeps, "maxCallSeconds" | "capBehaviour"> & {
   encryptionKey: Buffer;
   calls: ReceptionistCallConfig;
 };
@@ -104,6 +105,10 @@ export function createIncomingHandler(deps: IncomingDeps): express.RequestHandle
         return;
       }
       const startedAt = now();
+      const capped =
+        !isTest && (await balance(deps.pool, client.id, startedAt)).capped
+          ? await capModeFor(deps.pool, client, script, deps.calls.capBehaviour, startedAt)
+          : undefined;
       const callRowId = await repo.startCall(deps.pool, {
         clientId: client.id,
         xaiCallId: callId,
@@ -119,8 +124,8 @@ export function createIncomingHandler(deps: IncomingDeps): express.RequestHandle
       }
       res.status(200).json({ ok: true, call_id: callId });
       const ws = joinClientCall(
-        { meta: { callId, from, to }, client, script, callRowId, isTest, startedAt },
-        { ...deps, maxCallSeconds: deps.calls.maxCallSeconds },
+        { meta: { callId, from, to }, client, script, callRowId, isTest, startedAt, capped },
+        { ...deps, maxCallSeconds: deps.calls.maxCallSeconds, capBehaviour: deps.calls.capBehaviour },
       );
       if (ws) {
         joined = true;
