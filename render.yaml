@@ -68,5 +68,12 @@ services:
         sync: false
       - key: LEADS_READ_TOKEN
         sync: false
+      # Receptionist for client schools. Off unless RECEPTIONIST_ENABLED is true.
+      - key: RECEPTIONIST_ENABLED
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: APP_ENCRYPTION_KEY
+        sync: false
       - key: NODE_ENV
         value: production

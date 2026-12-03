@@ -1,0 +1,75 @@
+# Amber client set-up: runbook
+
+## M0: tasks for Grant
+
+Nothing here changes the live Amber number. Do not paste any key, secret or token into this file, into chat or into email.
+
+### Start now (these have waiting time)
+
+- [ ] **Twilio UK mobile bundle** on the DSS business account (not the individual account): submit it as an ISV with "assigning numbers to end customers" set to **Yes**. Approval can take up to 3 business days. Needed at M5.
+- [ ] **Twilio address** on the same account, if the bundle or number type asks for one.
+- [ ] **Twilio test caller number** on the same account.
+- [ ] **Fund** the Twilio business account.
+- [ ] **DualControl enquiry key:** ask whether each school has its own enquiry form key, where a school finds it, and whether the public enquiry address is a stable contract.
+
+### Stripe (test mode only for now). Needed at M4
+
+- [ ] Three recurring monthly prices in GBP, no tax behaviour set, Stripe Tax off:
+
+  | Plan | Price a month | Minutes | Variable that holds the price id |
+  |------|---------------|---------|----------------------------------|
+  | Entry | £24.99 | 100 | `STRIPE_PRICE_ENTRY` |
+  | 200 Minutes | £44.99 | 200 | `STRIPE_PRICE_PLAN200` |
+  | 300 Minutes | £59.99 | 300 | `STRIPE_PRICE_PLAN300` |
+
+- [ ] No set-up fee line and no metered price.
+- [ ] Set the terms of service URL in the Stripe dashboard.
+
+### Render. The database is needed before the module is switched on
+
+- [ ] Create an **empty Postgres** in the same region as the service (Frankfurt). Use a paid plan: you need backups and point-in-time recovery.
+- [ ] Turn on backups and point-in-time recovery.
+- [ ] Make an encryption key on your own computer. Paste it into Render and your password manager only. **If it is lost, the secrets stored in the database cannot be read again.**
+
+  ```powershell
+  node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+  ```
+
+- [ ] Environment variables for the database layer (M1):
+
+  | Name | Value |
+  |------|-------|
+  | `DATABASE_URL` | the Postgres **internal** URL |
+  | `APP_ENCRYPTION_KEY` | the key from the step above |
+  | `RECEPTIONIST_ENABLED` | leave unset or `false` until agreed |
+
+- [ ] Later milestones add more variables (Stripe, Twilio, sessions and admin email). The list will be given when the code that reads them exists.
+
+Saving environment variables in Render can restart the service, which takes the phone line down for about a minute. Choose a quiet time.
+
+### Decisions. Say "accept the defaults" or change them
+
+| Question | Default if you do nothing |
+|----------|---------------------------|
+| Top-up prices, 50 minutes (Entry, 200, 300) | £15.00, £12.50, £10.00 (not shown to anyone until you confirm) |
+| Top-up prices, 100 minutes (Entry, 200, 300) | £30.00, £25.00, £20.00 (same) |
+| Do unused top-up minutes roll over? | No |
+| What happens at the cap? | Take a message only (these calls still cost DSS money) |
+
+### Before any real client
+
+- [ ] Email authentication (SPF, DKIM, DMARC) is in place for the sending address.
+- [ ] Data processing agreement and updated terms, from you or your adviser.
+- [ ] Confirm the list of sub-processors and xAI's data retention and training terms. Not verified: do not state them to customers yet.
+
+## How the database layer behaves (M1)
+
+- With `RECEPTIONIST_ENABLED` unset or `false`, nothing connects to a database and the service behaves as before.
+- When `true`, migrations in `migrations/` run before the service accepts traffic. If they fail, or a required variable is missing, the process exits. This includes the live Amber line, so first switch it on at a quiet time and watch the deploy log.
+- Add a new numbered file for every schema change. Never edit one that has been applied.
+
+## Tests
+
+`npm test` skips the database tests unless `TEST_DATABASE_URL` points at a throwaway Postgres (see `docker-compose.test.yml`). Never point it at a real database.
+
+`npm run check-secrets` must pass before every push.

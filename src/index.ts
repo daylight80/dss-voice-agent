@@ -9,6 +9,7 @@ import { hasEmailConfigured } from "./notify.js";
 import { startPersonalDataRetention } from "./retention.js";
 import { createAdiRouter } from "./adi-routes.js";
 import { createMirraRouter, type MirraRuntime } from "./mirra-routes.js";
+import { startReceptionist } from "./receptionist/startup.js";
 
 export type AppOptions = {
   /** Test hook. Production uses the xAI client and the process-wide limits. */
@@ -113,6 +114,11 @@ function isDirectRun(): boolean {
 }
 
 if (isDirectRun()) {
+  // Migrations run before traffic. On failure exit, so the deploy fails and the previous one keeps serving.
+  await startReceptionist().catch((err: unknown) => {
+    console.error("[receptionist] could not start:", (err as Error).message);
+    process.exit(1);
+  });
   const app = createApp();
   app.listen(config.port, "0.0.0.0", () => {
     console.log(
