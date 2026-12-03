@@ -1,6 +1,6 @@
 # Website changes for self-service sign-up
 
-For drivingschoolsolutions.co.uk. Nothing here has been applied. Grant applies it, on a draft duplicate first.
+For drivingschoolsolutions.co.uk. Only section 2 (the thank-you page) has been applied, on 3 December 2026. Grant applies the rest, on a draft duplicate first.
 "Current" wording was read from the live site on 3 December 2026.
 
 ## 0. Before you start
