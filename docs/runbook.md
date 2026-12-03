@@ -45,7 +45,7 @@ Nothing here changes the live Amber number. Do not paste any key, secret or toke
 
 - [ ] Later milestones add more variables (Stripe, Twilio, sessions and admin email). The list will be given when the code that reads them exists.
 
-Saving environment variables in Render can restart the service, which takes the phone line down for about a minute. Choose a quiet time.
+Saving environment variables or deploying in Render takes the phone line down while the service restarts: usually about a minute, once about 11 minutes (3 December 2026). The service has a disk, so the old version stops before the new one starts, and a version that fails to start leaves the line down. Choose a quiet time and watch until `/health` answers.
 
 ### Decisions. Say "accept the defaults" or change them
 
@@ -154,9 +154,48 @@ If data may have been exposed:
 3. Note what happened, when, which data and how many people.
 4. Tell the affected schools without undue delay, and take advice on whether the ICO must be told (the time limit is short).
 
-Not built yet, so **no real client may be put on this**:
+The pilot with a real number (M11) has not been done, so no other real client may be put on this.
 
-- The website changes (M10) and the pilot with a real number (M11) have not been done.
+## Pilot (M11): Formula Jon Driving School
+
+Do the steps in order. Enter every key and secret in Render yourself.
+
+### 1. Get ready (nothing changes for callers)
+
+- [ ] Twilio business account: UK mobile ISV bundle **approved**, address if asked for, a test caller number, funds, an API key.
+- [ ] Render: a paid Postgres in Frankfurt with backups, empty.
+- [ ] Stripe **test mode**: three monthly prices, terms URL, API key. The webhook secret comes when you add the webhook address.
+- [ ] Publish the thank-you page (`docs/wordpress-changes.md`, section 2), or sign-up ends on a missing page. The product page is not needed for the pilot.
+- [ ] Sending domain has SPF, DKIM and DMARC.
+- [ ] Formula Jon knows it is a pilot and has agreed the data processing terms.
+
+### 2. Merge and switch on, in dry run (quiet time; two restarts)
+
+- [ ] Merge `amber-setup` into `main`. Leave `RECEPTIONIST_ENABLED` unset. Wait for `/health`, then ring the DSS line.
+- [ ] Set the variables: `DATABASE_URL`, `APP_ENCRYPTION_KEY`, `SESSION_SECRET`, `APPROVAL_SIGNING_SECRET`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ENTRY`, `STRIPE_PRICE_PLAN200`, `STRIPE_PRICE_PLAN300`, `PUBLIC_BASE_URL`, `ADMIN_EMAIL`, `ADMIN_APPROVAL_EMAIL`, then `RECEPTIONIST_ENABLED=true`. Do not set `PROVISIONING_DRY_RUN`.
+- [ ] The log shows the database ready and "number set-up is a DRY RUN". Ring the DSS line again.
+- [ ] To undo: set `RECEPTIONIST_ENABLED` to `false`.
+
+### 3. Dry run with your own email address
+
+- [ ] Open `PUBLIC_BASE_URL/amber/checkout?plan=entry`, pay with a Stripe test card, fill in the form with made-up details, approve it.
+- [ ] Each email arrives and each page reads correctly. The admin sign-in works.
+
+### 4. Real number (needs your go-ahead on the day; costs money)
+
+- [ ] Add the `TWILIO_*` variables. Look at the live trunk and set `TWILIO_TRUNK_SECURE` to match; change nothing on it.
+- [ ] Set `MAX_NUMBER_PURCHASES_PER_DAY=1` and `PROVISIONING_DRY_RUN=false`.
+- [ ] Sign up Formula Jon through the same flow. Watch the admin page and the log.
+- [ ] The number is bought, attached and registered, and the test call connects. Approve. The welcome email arrives.
+- [ ] Ring the new number: greeting, an enquiry, a transfer, the summary email, the minutes counted. Ring the DSS line again.
+
+### 5. Check while it runs
+
+- [ ] How Twilio reports a number under review, and whether `TWILIO_SIP_CIDRS` is needed.
+- [ ] Whether the test call's transcript passes the greeting checks.
+- [ ] DualControl: enter Formula Jon's receptionist key on the admin page, then check an enquiry arrives.
+
+A school signed up with Stripe test keys keeps test ids. When you move to live keys it will not be billed: cancel and sign it up again, or ask for a change first.
 
 ## Tests
 

@@ -118,7 +118,7 @@ function isDirectRun(): boolean {
 }
 
 if (isDirectRun()) {
-  // Migrations run before traffic. On failure exit, so the deploy fails and the previous one keeps serving.
+  // Migrations run before traffic. On failure exit. With a Render disk the old instance has already stopped, so the line is down until fixed.
   const receptionist = await startReceptionist().catch((err: unknown) => {
     console.error("[receptionist] could not start:", (err as Error).message);
     process.exit(1);
