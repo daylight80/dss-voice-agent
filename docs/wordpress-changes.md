@@ -63,7 +63,7 @@ Sample call line.
 |---|---|---|
 | How it works, Step 3 | Straight after the call, a summary lands in your inbox, with the full transcript if you choose. | Straight after the call, a summary and the full transcript land in your inbox. |
 | What lands in your inbox, last line | Transcript: the full call, word for word (included if you choose to receive it) | Transcript: the full call, word for word |
-| Sample email subject | Amber call summary: 07*** ***687 at 14:12 | Call summary for Smith's Driving School: James |
+| Sample email subject | Amber call summary: 07*** ***687 at 14:12 | New enquiry for Smith's Driving School: James |
 | Sample call, first line | Good afternoon. Thank you for calling Smith's Driving School, Amber speaking. Just so you know, calls are recorded and transcribed for quality and training. How may I assist you today? | Good afternoon. Thank you for calling Smith's Driving School. I'm Amber, the AI receptionist. Just so you know, calls are recorded and transcribed for quality and training. How may I assist you today? |
 | Note above the sample call | The audio uses an earlier greeting; the written script shows the current one. | Keep, as the audio still differs. |
 | Under "Getting set up" or the intro | (nothing) | Your receptionist can be called Amber or a name you choose. |

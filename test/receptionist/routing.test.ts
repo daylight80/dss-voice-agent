@@ -237,8 +237,8 @@ test("a call saves its enquiry, transfers only to the client's number and is wri
     tool("transfer_call", { target_uri: "tel:+449001234567", number: "+449001234567" });
     await until(() => socket.sent.filter((m) => m.type === "conversation.item.create").length === 2);
     assert.deepEqual(refers, ["tel:+447700900222"]);
-    await until(async () => (await pool.query("select 1 from leads where emailed_at is not null")).rowCount === 1);
     socket.close();
+    await until(async () => (await pool.query("select 1 from leads where emailed_at is not null")).rowCount === 1);
     await until(async () => (await pool.query("select 1 from caller_memory")).rowCount === 1);
 
     const call = (await pool.query("select * from calls where xai_call_id = 'full'")).rows[0];

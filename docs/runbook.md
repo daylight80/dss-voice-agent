@@ -122,8 +122,8 @@ Saving environment variables or deploying in Render takes the phone line down wh
 
 ## Enquiries and call summaries (M8)
 
-- Each enquiry is saved, then emailed to the school's addresses. A failed email is tried three more times, 1, 5 and 25 minutes apart. After that it stays unsent in the database until the admin page (M9) can show it.
-- After each live call the school gets a short summary and the transcript. This is tried once; the transcript stays in the database.
+- Each enquiry is saved at once and emailed when the call ends: one boxed email with Call and WhatsApp buttons, the summary, everything saved on the call and the transcript. If the call end is lost, it goes after the longest call length plus two minutes. A failed email is tried three more times, 1, 5 and 25 minutes apart. After that it stays unsent in the database until the admin page (M9) can show it.
+- A call with nothing saved gets the same layout with the summary and transcript. This is tried once; the transcript stays in the database.
 - You are not copied on either unless the client's `copy_dss` is set.
 - Before real clients go live, set SPF, DKIM and DMARC for the domain in `NOTIFY_FROM_EMAIL` (your DNS task).
 - If you send email through `EMAIL_WEBHOOK_URL`, check it accepts several addresses separated by commas in `to`.

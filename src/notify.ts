@@ -146,6 +146,8 @@ async function appendDataFile(filename: string, record: unknown): Promise<string
 type EmailMessage = {
   subject: string;
   text: string;
+  /** Sent alongside the text. Only client receptionist emails use it. */
+  html?: string;
   record: unknown;
   logContext: Record<string, unknown>;
   /** Overrides NOTIFY_TO_EMAIL for this message. Amber leaves it unset. */
@@ -173,6 +175,7 @@ export async function deliverEmail(
         from: config.notifyFromEmail,
         subject,
         text: body,
+        ...(message.html ? { html: message.html } : {}),
         record,
       }),
     });
@@ -202,6 +205,7 @@ export async function deliverEmail(
       bcc,
       subject,
       text: body,
+      html: message.html,
     });
     return { emailed: true, detail: bcc ? `SMTP to ${recipient} bcc ${bcc}` : `SMTP to ${recipient}` };
   }

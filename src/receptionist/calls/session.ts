@@ -13,7 +13,7 @@ import { cleanText, factsSchema, isAllowedTransferNumber, isOpen, type Facts } f
 import * as repo from "../clients/repo.js";
 import type { CapBehaviour } from "../config.js";
 import type { Pool } from "../db/pool.js";
-import { emailCallSummary, handOff } from "../leads/save.js";
+import { emailFinishedCall, postToDualControl } from "../leads/save.js";
 import { CAPPED_INSTRUCTIONS, cappedGreeting, greetingInstructions } from "../script/render.js";
 import { CLIENT_TOOLS } from "./tools.js";
 import { billableMinutes, recordCall, sendUsageAlerts, type SendEmail } from "./usage.js";
@@ -69,7 +69,7 @@ export type SessionDeps = {
   encryptionKey: Buffer;
   dualControlBase?: string;
   fetchImpl?: typeof fetch;
-  /** Absent: no call summary is written or sent. */
+  /** Absent: no summary is written, and only calls with an enquiry are emailed. */
   summarise?: typeof summariseTranscript;
 };
 
@@ -145,11 +145,15 @@ export function joinClientCall(call: ClientCall, deps: SessionDeps): WebSocket |
           email: arg(args.email, 254),
           details,
           retentionDays: client.retentionDays,
+          // Emailed when the call ends. This is the fallback if that never happens.
+          emailDueAt: new Date(now().getTime() + (deps.maxCallSeconds + 120) * 1000),
         },
         now(),
       );
       // Not waited for: the caller is on the line. A test call sends nothing.
-      if (!isTest) void handOff(deps, leadId);
+      if (!isTest) {
+        void postToDualControl(deps, leadId).catch((err: unknown) => log("could not record the DualControl result", err));
+      }
     } catch (err) {
       log("could not save the enquiry", err);
       return {
@@ -237,11 +241,11 @@ export function joinClientCall(call: ClientCall, deps: SessionDeps): WebSocket |
           await repo.rememberCaller(pool, client.id, callerNumber, name, endedAt);
         }
         // Last, as writing the summary can take a while.
-        if (!isTest && deps.summarise) {
-          await emailCallSummary({ ...deps, summarise: deps.summarise }, {
+        if (!isTest) {
+          await emailFinishedCall(deps, {
             clientId: client.id, callRowId, callerNumber, callerName: name, startedAt, endedAt,
             outcome: written, lines: transcript, tools, facts: script.facts,
-          }).catch((err: unknown) => log("could not send the call summary", err));
+          }).catch((err: unknown) => log("could not send the call email", err));
         }
       },
     },

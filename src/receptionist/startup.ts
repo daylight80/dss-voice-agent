@@ -23,10 +23,10 @@ import { emailDueLeads } from "./leads/save.js";
 import { purgeExpired, releaseDue, reportUnusualUse } from "./admin/jobs.js";
 
 /** Grant gets a blind copy of client emails unless told otherwise. */
-const sendEmail: SendEmail = async ({ to, subject, text, clientId, copyGrant }) => {
+const sendEmail: SendEmail = async ({ to, subject, text, html, clientId, copyGrant }) => {
   const record = { type: "client_email", clientId };
   const bcc = copyGrant === false ? undefined : config.notifyToEmail;
-  const sent = await deliverEmail({ to, bcc, subject, text, record, logContext: record });
+  const sent = await deliverEmail({ to, bcc, subject, text, html, record, logContext: record });
   return sent.emailed;
 };
 

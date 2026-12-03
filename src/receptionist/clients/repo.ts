@@ -134,15 +134,17 @@ export type NewLead = {
   email?: string;
   details: Record<string, string | boolean>;
   retentionDays: number;
+  /** Do not email it before this. Absent: at once. */
+  emailDueAt?: Date;
 };
 
 export async function saveLead(pool: Pool, lead: NewLead, now: Date): Promise<string> {
   const result = await pool.query(
-    `insert into leads (client_id, call_id, type, is_test, name, phone, email, details, purge_after)
-     values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)
+    `insert into leads (client_id, call_id, type, is_test, name, phone, email, details, purge_after, email_due_at)
+     values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10)
      returning id`,
     [lead.clientId, lead.callRowId, lead.type, lead.isTest, lead.name ?? null, lead.phone ?? null, lead.email ?? null,
-      JSON.stringify(lead.details), purgeAt(now, lead.retentionDays)],
+      JSON.stringify(lead.details), purgeAt(now, lead.retentionDays), lead.emailDueAt ?? null],
   );
   return result.rows[0].id;
 }

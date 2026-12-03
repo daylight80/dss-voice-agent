@@ -6,7 +6,10 @@ import * as repo from "../../src/receptionist/clients/repo.js";
 import { encryptSecret } from "../../src/receptionist/db/crypto.js";
 import { migrate } from "../../src/receptionist/db/migrate.js";
 import type { Pool } from "../../src/receptionist/db/pool.js";
-import { emailCallSummary, emailDueLeads, handOff, type HandOffDeps } from "../../src/receptionist/leads/save.js";
+import { dialable, whatsappLink } from "../../src/receptionist/leads/layout.js";
+import {
+  emailDueLeads, emailFinishedCall, emailLead, postToDualControl, type HandOffDeps,
+} from "../../src/receptionist/leads/save.js";
 import { inFreshSchema, skip } from "./helpers/db.js";
 
 const KEY = crypto.randomBytes(32);
@@ -68,6 +71,11 @@ async function withWorld(fn: (world: World) => Promise<void>) {
   });
 }
 
+/** What a call does for one enquiry: post it at once, then email it. */
+const handOff = async (deps: HandOffDeps, id: string) => {
+  await Promise.all([emailLead(deps, id).catch(() => undefined), postToDualControl(deps, id)]);
+};
+
 const row = async (pool: Pool, id: string) => (await pool.query("select * from leads where id = $1", [id])).rows[0];
 
 test("an enquiry goes to every address of its own school, and to DualControl with its own key", { skip }, async () => {
@@ -105,7 +113,9 @@ test("no consent, key or phone means no post, and a failed post is recorded", { 
     const unkeyed = await lead(await client("bravo"));
     for (const id of [refused, noPhone, unkeyed]) await handOff(deps, id);
     assert.equal(posts.length, 0);
+    // Everything saved on one call goes in one email.
     assert.match(sent[0].text, /not sent to DualControl because they did not agree/);
+    assert.equal((await row(pool, noPhone)).emailed_at !== null, true);
     assert.equal((await row(pool, refused)).dualcontrol_status, "skipped");
 
     deps.fetchImpl = (async () => { throw new Error("timeout"); }) as unknown as typeof fetch;
@@ -145,7 +155,7 @@ test("the call summary goes to the school, with no unconfirmed price in it", { s
   await withWorld(async ({ pool, deps, sent, client }) => {
     const alpha = await client("alpha");
     let reader: string | undefined;
-    await emailCallSummary(
+    await emailFinishedCall(
       { ...deps, summarise: async (_input, options) => {
         reader = options?.reader;
         return { summary: "Lessons are £25 an hour.", source: "model" };
@@ -161,4 +171,49 @@ test("the call summary goes to the school, with no unconfirmed price in it", { s
     assert.doesNotMatch(sent[0].text, /£25|Grant|Driving School Solutions/);
     assert.match((await pool.query("select summary from calls")).rows[0].summary, /not confirmed/);
   });
+});
+
+test("an enquiry is held until its call ends, then sent once with the summary and buttons", { skip }, async () => {
+  await withWorld(async ({ pool, deps, sent, client, lead }) => {
+    const alpha = await client("alpha");
+    const held = { emailDueAt: later(12)() };
+    await lead(alpha, { ...held, name: "<script>Jo</script>" });
+    await lead(alpha, { ...held, type: "callback", name: "Jo" });
+    await emailDueLeads(deps);
+    assert.equal(sent.length, 0);
+
+    await emailFinishedCall(
+      { ...deps, summarise: async () => ({ summary: "Wants lessons.", source: "model" }) },
+      {
+        clientId: alpha.id, callRowId: alpha.callRowId, callerNumber: "+447700900111", startedAt: NOW,
+        endedAt: later(2)(), outcome: "Lead saved", lines: ["Caller: Hello"], facts: { areas: ["Sutton"] },
+        tools: [{ name: "leave_message", args: { message: "Ring after 6" }, result: { ok: false }, at: "" }],
+      },
+    );
+    await emailDueLeads(deps);
+
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].text, /CALL SUMMARY\nWants lessons\.[\s\S]*Driving lessons[\s\S]*A call back[\s\S]*Ring after 6/);
+    assert.match(sent[0].html!, /href="tel:07700900111"[\s\S]*href="https:\/\/wa\.me\/447700900111"/);
+    assert.doesNotMatch(sent[0].html!, /<script|<img|<link/);
+    assert.equal((await pool.query("select 1 from leads where emailed_at is null")).rowCount, 0);
+  });
+});
+
+test("if the call never ends, the enquiry is still sent", { skip }, async () => {
+  await withWorld(async ({ deps, sent, client, lead }) => {
+    await lead(await client("alpha"), { emailDueAt: later(12)() });
+    deps.now = later(13);
+    await emailDueLeads(deps);
+    assert.equal(sent.length, 1);
+  });
+});
+
+test("only a real number goes on a button, and WhatsApp only for UK mobiles", () => {
+  assert.equal(dialable("+44 (0)7700 900111"), "+447700900111");
+  for (const bad of ["after six", "07700 900111 or 999", "javascript:alert(1)", "999", undefined]) {
+    assert.equal(dialable(bad), undefined, String(bad));
+  }
+  assert.equal(whatsappLink("07700900111"), "https://wa.me/447700900111");
+  assert.equal(whatsappLink("02081941993"), undefined);
 });

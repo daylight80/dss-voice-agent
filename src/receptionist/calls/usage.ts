@@ -140,6 +140,8 @@ export type SendEmail = (message: {
   to: string;
   subject: string;
   text: string;
+  /** A laid-out version of the same words. */
+  html?: string;
   clientId: string;
   /** Grant gets a blind copy unless this is false. */
   copyGrant?: boolean;
