@@ -87,5 +87,31 @@ services:
         sync: false
       - key: TOPUP_ROLLOVER
         sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: STRIPE_PRICE_ENTRY
+        sync: false
+      - key: STRIPE_PRICE_PLAN200
+        sync: false
+      - key: STRIPE_PRICE_PLAN300
+        sync: false
+      - key: STRIPE_ALLOW_PROMO_CODES
+        sync: false
+      - key: TOPUP_PRICES_JSON
+        sync: false
+      - key: TOPUP_PRICES_CONFIRMED
+        sync: false
+      - key: APPROVAL_SIGNING_SECRET
+        sync: false
+      - key: WP_PRODUCT_URL
+        sync: false
+      - key: DEFAULT_RETENTION_DAYS
+        sync: false
+      - key: NUMBER_RELEASE_GRACE_DAYS
+        sync: false
+      - key: PAYMENT_FAILED_GRACE_DAYS
+        sync: false
       - key: NODE_ENV
         value: production

@@ -1,10 +1,15 @@
 import express from "express";
 import { createIncomingHandler, type IncomingDeps } from "./calls/handle-incoming.js";
+import { createBillingRouter, type BillingDeps } from "./stripe/billing.js";
 
-export type ReceptionistDeps = IncomingDeps;
+export type ReceptionistDeps = IncomingDeps & {
+  /** Absent only in tests of the call routes. */
+  billing?: BillingDeps;
+};
 
 export function createReceptionistRouter(deps: ReceptionistDeps): express.Router {
   const router = express.Router();
   router.post("/webhooks/xai/incoming/:clientId", createIncomingHandler(deps));
+  if (deps.billing) router.use(createBillingRouter(deps.billing));
   return router;
 }

@@ -60,6 +60,7 @@ export type SessionDeps = {
   maxCallSeconds: number;
   capBehaviour: CapBehaviour;
   sendEmail: SendEmail;
+  topupOffer?: Parameters<typeof sendUsageAlerts>[2]["topupOffer"];
   now?: () => Date;
   connect?: JoinOptions["connect"];
 };
@@ -215,7 +216,7 @@ export function joinClientCall(call: ClientCall, deps: SessionDeps): WebSocket |
           },
         );
         if (!isTest) {
-          await sendUsageAlerts(pool, client.id, { at: startedAt, capBehaviour: deps.capBehaviour, send: deps.sendEmail })
+          await sendUsageAlerts(pool, client.id, { at: startedAt, capBehaviour: deps.capBehaviour, send: deps.sendEmail, topupOffer: deps.topupOffer })
             .catch((err: unknown) => log("could not send the usage alert", err));
         }
         const name = arg(callerNameFromTools(tools), 60);

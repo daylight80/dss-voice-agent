@@ -4,7 +4,9 @@
  * Error messages name variables, never their values.
  */
 
+import { z } from "zod";
 import { toE164 } from "../caller-number.js";
+import { PLAN_KEYS, type PackSize, type PlanKey } from "./plans.js";
 
 export type Env = Record<string, string | undefined>;
 
@@ -74,5 +76,85 @@ export function receptionistCallConfig(env: Env = process.env): ReceptionistCall
     maxConcurrentCalls: positiveInt(env, "MAX_CONCURRENT_CALLS_PER_CLIENT", 2),
     maxCallSeconds: positiveInt(env, "MAX_CALL_SECONDS", 900),
     capBehaviour: capBehaviour(env),
+  };
+}
+
+/** Proposed prices in pence, not yet confirmed, so never shown to a client by default. */
+const PROPOSED_TOPUPS = {
+  entry: { "50": 1500, "100": 3000 },
+  plan200: { "50": 1250, "100": 2500 },
+  plan300: { "50": 1000, "100": 2000 },
+};
+
+const pence = z.number().int().positive();
+const packs = z.object({ "50": pence, "100": pence });
+const topupSchema = z.object({ entry: packs, plan200: packs, plan300: packs });
+
+export type BillingConfig = {
+  secretKey: string;
+  webhookSecret: string;
+  prices: Record<PlanKey, string>;
+  publicBaseUrl: string;
+  productUrl: string;
+  signingSecret: string;
+  allowPromoCodes: boolean;
+  topupPrices: Record<PlanKey, Record<PackSize, number>>;
+  topupPricesConfirmed: boolean;
+  topupRollover: boolean;
+  retentionDays: number;
+  releaseGraceDays: number;
+  paymentGraceDays: number;
+  /** Where Grant is told about new, failed and closed accounts. */
+  notifyEmail: string;
+};
+
+const PRICE_VARIABLES: Record<PlanKey, string> = {
+  entry: "STRIPE_PRICE_ENTRY",
+  plan200: "STRIPE_PRICE_PLAN200",
+  plan300: "STRIPE_PRICE_PLAN300",
+};
+
+const flag = (env: Env, name: string) => env[name]?.trim().toLowerCase() === "true";
+
+export function billingConfig(env: Env = process.env): BillingConfig {
+  const required = [
+    "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", ...Object.values(PRICE_VARIABLES),
+    "PUBLIC_BASE_URL", "APPROVAL_SIGNING_SECRET",
+  ];
+  const missing = required.filter((name) => !env[name]?.trim());
+  if (missing.length) {
+    throw new Error(`RECEPTIONIST_ENABLED is true but these variables are not set: ${missing.join(", ")}`);
+  }
+  const value = (name: string) => env[name]!.trim();
+  if (value("APPROVAL_SIGNING_SECRET").length < 32) {
+    throw new Error("APPROVAL_SIGNING_SECRET must be at least 32 characters");
+  }
+
+  let topupPrices;
+  try {
+    topupPrices = topupSchema.parse(
+      env.TOPUP_PRICES_JSON?.trim() ? JSON.parse(env.TOPUP_PRICES_JSON) : PROPOSED_TOPUPS,
+    );
+  } catch {
+    throw new Error("TOPUP_PRICES_JSON must give a 50 and 100 minute price in pence for entry, plan200 and plan300");
+  }
+
+  return {
+    secretKey: value("STRIPE_SECRET_KEY"),
+    webhookSecret: value("STRIPE_WEBHOOK_SECRET"),
+    prices: Object.fromEntries(PLAN_KEYS.map((plan) => [plan, value(PRICE_VARIABLES[plan])])) as Record<PlanKey, string>,
+    publicBaseUrl: value("PUBLIC_BASE_URL").replace(/\/+$/, ""),
+    productUrl:
+      env.WP_PRODUCT_URL?.trim() ||
+      "https://drivingschoolsolutions.co.uk/services/ai-voice-receptionist-for-driving-schools/",
+    signingSecret: value("APPROVAL_SIGNING_SECRET"),
+    allowPromoCodes: flag(env, "STRIPE_ALLOW_PROMO_CODES"),
+    topupPrices,
+    topupPricesConfirmed: flag(env, "TOPUP_PRICES_CONFIRMED"),
+    topupRollover: topupRollover(env),
+    retentionDays: positiveInt(env, "DEFAULT_RETENTION_DAYS", 30),
+    releaseGraceDays: positiveInt(env, "NUMBER_RELEASE_GRACE_DAYS", 30),
+    paymentGraceDays: positiveInt(env, "PAYMENT_FAILED_GRACE_DAYS", 7),
+    notifyEmail: env.NOTIFY_TO_EMAIL?.trim() || "",
   };
 }

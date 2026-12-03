@@ -83,10 +83,18 @@ Saving environment variables in Render can restart the service, which takes the 
 - The client is emailed at 80% and at the cap, once each per period, with a blind copy to `NOTIFY_TO_EMAIL`.
 - For 48 hours after a period ends without a new one, calls are answered as normal, to cover the wait for Stripe's renewal. After that they are capped.
 
+## Stripe (M4)
+
+- Switching the module on now also needs `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, the three `STRIPE_PRICE_*` ids, `PUBLIC_BASE_URL` and `APPROVAL_SIGNING_SECRET`. Use **test mode** keys.
+- Webhook address: `PUBLIC_BASE_URL/amber/stripe/webhook`. Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated`, `customer.subscription.deleted`.
+- Set the terms of service URL in Stripe first, or checkout fails.
+- A failed payment pauses the client after `PAYMENT_FAILED_GRACE_DAYS`. A later payment brings them back.
+- Top-ups stay hidden until `TOPUP_PRICES_CONFIRMED` is `true`.
+
 Not built yet, so **no real client may be put on this**:
 
 - Nobody is emailed about an enquiry or a call, and nothing is sent to DualControl (M8).
-- Top-up packs cannot be bought yet, and usage periods are not created until Stripe is connected (M4).
+- A new client is emailed a set-up link that does not work yet: the set-up pages are M5.
 - Old client data is not deleted yet (M9), and the client webhook has no rate limit (M9).
 
 ## Tests

@@ -8,7 +8,7 @@ import { AGENCY } from "../../agency-facts.js";
 import * as repo from "../clients/repo.js";
 import type { CapBehaviour } from "../config.js";
 import { withTransaction, type Pool, type PoolClient } from "../db/pool.js";
-import { ALLOWANCE_MINUTES, type PlanKey } from "../plans.js";
+import { PLANS, type PlanKey } from "../plans.js";
 
 /** Stripe confirms a renewal some time after the old period ends. Nobody is capped for that wait. */
 const RENEWAL_WAIT_HOURS = 48;
@@ -111,7 +111,7 @@ export async function openPeriod(pool: Pool, clientId: string, plan: PlanKey, st
      select $1::uuid, $2::timestamptz, $3::timestamptz, $4::int, coalesce(sum(billable_minutes), 0)
        from calls where client_id = $1 and not is_test and started_at >= $2 and started_at < $3
      on conflict (client_id, period_start) do nothing`,
-    [clientId, start, end, ALLOWANCE_MINUTES[plan]],
+    [clientId, start, end, PLANS[plan].minutes],
   );
 }
 
@@ -141,6 +141,8 @@ export type SendEmail = (message: {
   subject: string;
   text: string;
   clientId: string;
+  /** Grant gets a blind copy unless this is false. */
+  copyGrant?: boolean;
 }) => Promise<boolean>;
 
 const AT_CAP: Record<CapBehaviour, string> = {
@@ -154,7 +156,13 @@ const AT_CAP: Record<CapBehaviour, string> = {
 export async function sendUsageAlerts(
   pool: Pool,
   clientId: string,
-  options: { at: Date; capBehaviour: CapBehaviour; send: SendEmail },
+  options: {
+    at: Date;
+    capBehaviour: CapBehaviour;
+    send: SendEmail;
+    /** Links to buy more minutes, when they are on sale. */
+    topupOffer?: (clientId: string, plan: PlanKey) => string | undefined;
+  },
 ): Promise<void> {
   const { period, total, remaining } = await balance(pool, clientId, options.at);
   if (!period || total <= 0) return;
@@ -171,8 +179,8 @@ export async function sendUsageAlerts(
 
   let sent = false;
   try {
-    const client = await pool.query<{ contact_email: string; notify_emails: string[] }>(
-      "select contact_email, notify_emails from clients where id = $1",
+    const client = await pool.query<{ contact_email: string; notify_emails: string[]; plan: PlanKey }>(
+      "select contact_email, notify_emails, plan from clients where id = $1",
       [clientId],
     );
     const row = client.rows[0];
@@ -184,7 +192,7 @@ export async function sendUsageAlerts(
         `You have used ${total - remaining} of your ${total} minutes. ${Math.max(remaining, 0)} are left.`,
         atCap ? AT_CAP[options.capBehaviour] : "",
         `Your plan minutes renew on ${formatLondonDay(period.period_end)}.`,
-        `If you need more minutes before then, email ${AGENCY.email}.`,
+        options.topupOffer?.(clientId, row.plan) ?? `If you need more minutes before then, email ${AGENCY.email}.`,
         "Amber, Driving School Solutions",
       ]
         .filter(Boolean)
