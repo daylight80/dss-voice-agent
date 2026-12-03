@@ -12,6 +12,7 @@ import { PLANS, type PlanKey } from "../plans.js";
 import { greetingBody, pounds, spokenGreeting } from "../script/render.js";
 import type { BillingDeps } from "../stripe/billing.js";
 import { html, Markup, sendDocument, sendPage } from "../web/html.js";
+import { detailsReceived } from "../email/templates.js";
 import {
   FAQ_ROWS, LESSON_TYPES, parseDraft, PRICE_ROWS, readDraft, type Details, type Draft, type Errors,
 } from "./form.js";
@@ -334,7 +335,12 @@ export function createOnboardingRouter(deps: OnboardingDeps): express.Router {
       ? Boolean((await pool.query("delete from provisioning_steps where client_id = $1 and step = 'render_script' and error = $2",
           [client.id, AWAITING_CHANGES])).rowCount)
       : await transition(pool, client.id, "details_submitted", { actor: `adi:${client.id}`, onlyFrom: ["onboarding"] });
-    if (moved) deps.onSubmitted?.(client.id);
+    if (moved) {
+      deps.onSubmitted?.(client.id);
+      await deps
+        .sendEmail({ clientId: client.id, to: details.contactEmail, ...detailsReceived(billing.etaText), copyGrant: false })
+        .catch((err: unknown) => console.error("[onboarding] confirmation not sent", (err as Error).message));
+    }
     if (moved && billing.notifyEmail) {
       await deps
         .sendEmail({

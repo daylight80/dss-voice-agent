@@ -182,7 +182,11 @@ test("a link works once, and the form leads through review to submit", { skip },
     assert.equal(client.assistant_name, "Poppy");
     assert.deepEqual(client.terms_accepted_at, NOW);
     assert.deepEqual(client.facts.areas, ["Sutton", "Cheam"]);
-    assert.equal(sent.length, 1);
+    // One confirmation to the school, one notice to the agency.
+    assert.deepEqual(sent.map((m) => [m.to, m.subject]), [
+      [client.contact_email, "We have your details"],
+      ["agency@example.test", "Amber: details submitted"],
+    ]);
     assert.match(await (await get("/amber/onboarding")).text(), /We have your details/);
   });
 });

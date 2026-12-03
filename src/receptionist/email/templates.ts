@@ -21,6 +21,16 @@ export function onboardingLink(link: string): Email {
   };
 }
 
+export function detailsReceived(etaText: string): Email {
+  return {
+    subject: "We have your details",
+    text: body(
+      "Thank you. We are setting up your AI receptionist.",
+      `We will email you when it is ready, ${etaText}.`,
+    ),
+  };
+}
+
 export function paymentFailed(graceDays: number): Email {
   return {
     subject: "Your AI receptionist payment did not go through",
