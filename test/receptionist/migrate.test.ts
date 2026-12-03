@@ -11,29 +11,13 @@ import path from "node:path";
 import test from "node:test";
 import { decryptSecret, encryptSecret } from "../../src/receptionist/db/crypto.js";
 import { migrate } from "../../src/receptionist/db/migrate.js";
-import { createPool, withTransaction, type Pool } from "../../src/receptionist/db/pool.js";
-
-const url = process.env.TEST_DATABASE_URL?.trim();
-const skip = url ? false : "TEST_DATABASE_URL is not set, so database tests are skipped";
+import { withTransaction, type Pool } from "../../src/receptionist/db/pool.js";
+import { inFreshSchema, skip } from "./helpers/db.js";
 
 const TABLES = [
   "approvals", "audit_log", "caller_memory", "calls", "client_numbers", "clients", "leads", "magic_links",
   "provisioning_steps", "schema_migrations", "script_versions", "sessions", "stripe_events", "topups", "usage_periods",
 ];
-
-async function inFreshSchema(fn: (pool: Pool, schema: string) => Promise<void>): Promise<void> {
-  const schema = `t_${crypto.randomBytes(6).toString("hex")}`;
-  const admin = createPool(url!);
-  await admin.query(`create schema ${schema}`);
-  const pool = createPool(url!, { options: `-c search_path=${schema}` });
-  try {
-    await fn(pool, schema);
-  } finally {
-    await pool.end();
-    await admin.query(`drop schema ${schema} cascade`);
-    await admin.end();
-  }
-}
 
 async function tablesIn(pool: Pool, schema: string): Promise<string[]> {
   const rows = await pool.query<{ table_name: string }>(

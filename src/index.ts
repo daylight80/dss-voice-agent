@@ -9,6 +9,7 @@ import { hasEmailConfigured } from "./notify.js";
 import { startPersonalDataRetention } from "./retention.js";
 import { createAdiRouter } from "./adi-routes.js";
 import { createMirraRouter, type MirraRuntime } from "./mirra-routes.js";
+import { createReceptionistRouter, type ReceptionistDeps } from "./receptionist/routes.js";
 import { startReceptionist } from "./receptionist/startup.js";
 
 export type AppOptions = {
@@ -16,6 +17,8 @@ export type AppOptions = {
   mirra?: MirraRuntime;
   /** Test hook for ADI. Production uses the xAI client and ADI's own store. */
   adi?: MirraRuntime;
+  /** Client schools' numbers. Absent while the receptionist module is switched off. */
+  receptionist?: ReceptionistDeps;
 };
 
 export function createApp(options?: AppOptions): express.Express {
@@ -94,6 +97,7 @@ export function createApp(options?: AppOptions): express.Express {
 
   app.use("/mirra", createMirraRouter(options?.mirra));
   app.use("/adi", createAdiRouter(options?.adi));
+  if (options?.receptionist) app.use(createReceptionistRouter(options.receptionist));
 
   app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     console.error("[http] unhandled error", err);
@@ -115,11 +119,11 @@ function isDirectRun(): boolean {
 
 if (isDirectRun()) {
   // Migrations run before traffic. On failure exit, so the deploy fails and the previous one keeps serving.
-  await startReceptionist().catch((err: unknown) => {
+  const receptionist = await startReceptionist().catch((err: unknown) => {
     console.error("[receptionist] could not start:", (err as Error).message);
     process.exit(1);
   });
-  const app = createApp();
+  const app = createApp({ receptionist });
   app.listen(config.port, "0.0.0.0", () => {
     console.log(
       `Amber voice agent listening on 0.0.0.0:${config.port} (DSS ${config.dssPhoneNumber}, voice=${config.voice})`,

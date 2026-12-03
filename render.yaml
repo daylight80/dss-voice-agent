@@ -75,5 +75,13 @@ services:
         sync: false
       - key: APP_ENCRYPTION_KEY
         sync: false
+      - key: TWILIO_TEST_CALLER_NUMBER
+        sync: false
+      - key: TEST_ALLOWED_NUMBERS
+        sync: false
+      - key: MAX_CONCURRENT_CALLS_PER_CLIENT
+        sync: false
+      - key: MAX_CALL_SECONDS
+        sync: false
       - key: NODE_ENV
         value: production

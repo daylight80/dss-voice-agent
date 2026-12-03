@@ -68,6 +68,19 @@ Saving environment variables in Render can restart the service, which takes the 
 - When `true`, migrations in `migrations/` run before the service accepts traffic. If they fail, or a required variable is missing, the process exits. This includes the live Amber line, so first switch it on at a quiet time and watch the deploy log.
 - Add a new numbered file for every schema change. Never edit one that has been applied.
 
+## How client calls behave (M2)
+
+- Each client number uses its own address: `PUBLIC_BASE_URL/webhooks/xai/incoming/<client id>`. The DSS line's address is unchanged.
+- Calls are answered for clients that are active, cancelling or in a failed payment (until paused). While a client is being set up, only the test caller is answered. Everyone else is hung up.
+- Live calls use the latest approved script. Test calls use the latest script, approved or not.
+- Optional variables: `TWILIO_TEST_CALLER_NUMBER`, `TEST_ALLOWED_NUMBERS`, `MAX_CONCURRENT_CALLS_PER_CLIENT` (2), `MAX_CALL_SECONDS` (900).
+
+Not built yet, so **no real client may be put on this**:
+
+- Nobody is emailed about an enquiry or a call, and nothing is sent to DualControl (M8).
+- Minutes are recorded on each call but not counted against the plan, and there is no cap (M3).
+- Old client data is not deleted yet (M9), and the client webhook has no rate limit (M9).
+
 ## Tests
 
 `npm test` skips the database tests unless `TEST_DATABASE_URL` points at a throwaway Postgres (see `docker-compose.test.yml`). Never point it at a real database.

@@ -57,14 +57,29 @@ const KEYTERMS = [
   "Google Business Profile",
 ];
 
-function sessionUpdate(instructions: string) {
+/** What differs between the DSS line and a client school's line. */
+export type CallProfile = {
+  voice: string;
+  tools: readonly unknown[];
+  keyterms: string[];
+  instructions: (memory: CallerMemory | undefined) => string;
+  greeting: (memory: CallerMemory | undefined, startedAt: Date) => string;
+  lookupMemory: (e164: string) => Promise<CallerMemory | undefined>;
+  runTool: (name: string, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  /** Called once, after the call is over and tool calls have settled. */
+  onEnd: (end: CallEnd) => Promise<void>;
+};
+
+export type CallEnd = { startedAt: Date; endedAt: Date; lines: string[]; tools: CapturedTool[] };
+
+function sessionUpdate(profile: CallProfile, instructions: string) {
   return {
     type: "session.update",
     session: {
-      voice: config.voice,
+      voice: profile.voice,
       instructions,
       turn_detection: { type: "server_vad" },
-      tools: AMBER_TOOLS,
+      tools: profile.tools,
       audio: {
         input: {
           transcription: {
@@ -72,7 +87,7 @@ function sessionUpdate(instructions: string) {
             // Prompt, greeting and voice are unchanged.
             model: "grok-transcribe",
             language_hint: "en",
-            keyterms: KEYTERMS,
+            keyterms: profile.keyterms,
           },
         },
       },
@@ -91,9 +106,42 @@ function sessionUpdate(instructions: string) {
  * or the leg drops. That close is the end of the call: one summary is emailed then.
  */
 export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): void {
+  const callerNumber = callerNumberFrom(meta.from);
+  runCallSession(
+    meta,
+    {
+      voice: config.voice,
+      tools: AMBER_TOOLS,
+      keyterms: KEYTERMS,
+      instructions: (memory) => buildCallInstructions({ callerNumber, memory }),
+      greeting: buildGreetingInstructions,
+      lookupMemory: (e164) => lookupCallerMemory(e164),
+      runTool: (name, args) => runDssTool(meta, name, args),
+      onEnd: (end) =>
+        publishCallSummary({
+          callId: meta.callId,
+          from: meta.from,
+          to: meta.to,
+          callerNumber,
+          ...end,
+        }),
+    },
+    options,
+  );
+}
+
+/**
+ * Socket handling, transcript and tool plumbing for one call.
+ * Returns undefined when the call was not joined (a repeat, or the socket would not open).
+ */
+export function runCallSession(
+  meta: IncomingCallMeta,
+  profile: CallProfile,
+  options?: JoinOptions,
+): WebSocket | undefined {
   if (!beginCall(meta.callId)) {
     console.log(`[call ${meta.callId}] duplicate join ignored`);
-    return;
+    return undefined;
   }
 
   const clock = options?.now ?? (() => new Date());
@@ -109,7 +157,7 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): void {
 
   let memory: CallerMemory | undefined;
   let memorySettled = !callerNumber;
-  const lookup = options?.lookupMemory ?? ((e164: string) => lookupCallerMemory(e164));
+  const lookup = options?.lookupMemory ?? profile.lookupMemory;
   const memoryPromise: Promise<CallerMemory | undefined> = callerNumber
     ? Promise.resolve()
         .then(() => lookup(callerNumber))
@@ -137,7 +185,7 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): void {
   } catch (err) {
     releaseCall(meta.callId);
     console.error(`[call ${meta.callId}] failed to open WebSocket`, err);
-    return;
+    return undefined;
   }
 
   const transcript = new TranscriptLog();
@@ -148,9 +196,9 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): void {
 
   const sendInstructions = () => {
     if (ws.readyState !== WebSocket.OPEN) return;
-    const instructions = buildCallInstructions({ callerNumber, memory });
+    const instructions = profile.instructions(memory);
     if (!sessionSent) {
-      ws.send(JSON.stringify(sessionUpdate(instructions)));
+      ws.send(JSON.stringify(sessionUpdate(profile, instructions)));
       sessionSent = true;
       return;
     }
@@ -166,7 +214,7 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): void {
       JSON.stringify({
         type: "response.create",
         response: {
-          instructions: buildGreetingInstructions(memory, startedAt),
+          instructions: profile.greeting(memory, startedAt),
         },
       }),
     );
@@ -214,7 +262,7 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): void {
         (async () => {
           const args = parseArgs(argsRaw);
           try {
-            const result = await handleToolCall(ws, meta, name, toolCallId, args, callerNumber);
+            const result = await handleToolCall(ws, meta, profile, name, toolCallId, args, callerNumber);
             tools.push({ name, args, result: asResult(result), at: new Date().toISOString() });
             return result;
           } catch (err) {
@@ -262,16 +310,7 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): void {
             Promise.allSettled(inFlight),
             new Promise((resolve) => setTimeout(resolve, 8000)),
           ]);
-          await publishCallSummary({
-            callId: meta.callId,
-            from: meta.from,
-            to: meta.to,
-            callerNumber,
-            startedAt,
-            endedAt,
-            lines: transcript.lines(),
-            tools: [...tools],
-          });
+          await profile.onEnd({ startedAt, endedAt, lines: transcript.lines(), tools: [...tools] });
         } catch (err) {
           console.error(`[call ${meta.callId}] call summary failed`, err);
         }
@@ -282,6 +321,7 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): void {
   ws.on("error", (err) => {
     console.error(`[call ${meta.callId}] WebSocket error`, err);
   });
+  return ws;
 }
 
 function parseArgs(argsRaw: string): Record<string, unknown> {
@@ -304,6 +344,7 @@ function asResult(value: unknown): Record<string, unknown> {
 async function handleToolCall(
   ws: WebSocket,
   meta: IncomingCallMeta,
+  profile: CallProfile,
   name: string,
   toolCallId: string,
   args: Record<string, unknown>,
@@ -317,24 +358,7 @@ async function handleToolCall(
 
   console.log(`[call ${meta.callId}] tool ${name}`);
 
-  let result: Record<string, unknown>;
-
-  switch (name) {
-    case "save_lead":
-      result = await saveTyped(meta, "lead", args);
-      break;
-    case "book_callback":
-      result = await saveTyped(meta, "callback", args);
-      break;
-    case "leave_message":
-      result = await saveTyped(meta, "message", args);
-      break;
-    case "transfer_to_grant":
-      result = await transferToGrant(meta, args);
-      break;
-    default:
-      result = { ok: false, error: `Unknown tool: ${name}` };
-  }
+  const result = await profile.runTool(name, args);
 
   if (ws.readyState === WebSocket.OPEN) {
     ws.send(
@@ -353,6 +377,25 @@ async function handleToolCall(
   }
 
   return result;
+}
+
+async function runDssTool(
+  meta: IncomingCallMeta,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  switch (name) {
+    case "save_lead":
+      return saveTyped(meta, "lead", args);
+    case "book_callback":
+      return saveTyped(meta, "callback", args);
+    case "leave_message":
+      return saveTyped(meta, "message", args);
+    case "transfer_to_grant":
+      return transferToGrant(meta, args);
+    default:
+      return { ok: false, error: `Unknown tool: ${name}` };
+  }
 }
 
 async function saveTyped(
