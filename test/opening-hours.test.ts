@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildCallInstructions } from "../src/call-context.js";
 import { AMBER_INSTRUCTIONS } from "../src/amber-prompt.js";
-import { DSS_OPENING_HOURS, isOpenNow, officeStatusLine, type OpeningHours } from "../src/opening-hours.js";
+import { DSS_OPENING_HOURS, isOpenNow, officeAssessment, officeStatusLine, type OpeningHours } from "../src/opening-hours.js";
 
 /** Thursday 5 November 2026 is GMT (UTC+0). */
 function gmtThursday(ukTime: string): Date {
@@ -58,17 +58,23 @@ test("England and Wales bank holidays are closed, including substitute days", ()
   assert.equal(isOpenNow(substituteBoxingDay), false);
   assert.equal(isOpenNow(new Date("2026-12-28T09:00:00.000Z")), false);
   assert.equal(isOpenNow(new Date("2026-12-28T16:59:00.000Z")), false);
-  assert.equal(isOpenNow(nextMorning), true);
+  assert.equal(officeAssessment(substituteBoxingDay).bankHoliday, true);
+  // 29 December is not a bank holiday. The Christmas closure keeps the office shut that day.
+  assert.equal(officeAssessment(nextMorning).bankHoliday, false);
+  assert.equal(isOpenNow(nextMorning), false);
+  const withoutClosure: OpeningHours = { ...DSS_OPENING_HOURS, closures: [] };
+  assert.equal(isOpenNow(nextMorning, withoutClosure), true);
   assert.equal(isOpenNow(new Date("2026-12-25T10:00:00.000Z")), false);
   assert.equal(isOpenNow(new Date("2026-05-04T10:00:00.000Z")), false);
   assert.equal(isOpenNow(new Date("2026-05-05T10:00:00.000Z")), true);
 
-  const holidayLine = officeStatusLine(substituteBoxingDay);
+  const earlyMay = new Date("2026-05-04T09:00:00.000Z");
+  const holidayLine = officeStatusLine(earlyMay);
   assert.equal(
     holidayLine,
-    "Current UK time: Monday 28 December 2026, 10:00 (Europe/London). The office is currently closed for a bank holiday. Use this to judge whether you may transfer and how to answer if they ask whether the office is open now. Do not mention the clock unless they ask.",
+    "Current UK time: Monday 4 May 2026, 10:00 (Europe/London). The office is currently closed for a bank holiday. Use this to judge whether you may transfer and how to answer if they ask whether the office is open now. Do not mention the clock unless they ask.",
   );
-  assert.equal(buildCallInstructions({ now: substituteBoxingDay }), `${AMBER_INSTRUCTIONS}\n\n${holidayLine}`);
+  assert.equal(buildCallInstructions({ now: earlyMay }), `${AMBER_INSTRUCTIONS}\n\n${holidayLine}`);
 });
 
 test("bank holidays follow the school's division", () => {
@@ -85,6 +91,7 @@ test("bank holidays follow the school's division", () => {
   const ignoresHolidays: OpeningHours = {
     ...DSS_OPENING_HOURS,
     bankHolidayDivision: undefined,
+    closures: [],
     extraClosedDates: ["2026-11-05"],
     spoken: "Monday to Friday, 9am to 5pm",
   };

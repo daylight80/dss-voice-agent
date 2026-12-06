@@ -235,6 +235,7 @@ Docs: [SIP Phone Calls](https://docs.x.ai/developers/model-capabilities/audio/sp
   - Plus local SEO, GBP, social, reviews, hosting, AI Voice Receptionist
 - Tools: `save_lead`, `book_callback`, `leave_message`, `transfer_to_grant` → `POST /v1/realtime/calls/{call_id}/refer` with `tel:{GRANT_TRANSFER_NUMBER}`.
 - Opening hours: Monday to Friday, 9am to 5pm, Europe/London. Closed at weekends and on England and Wales bank holidays. `transfer_to_grant` is refused outside those hours. Holiday dates come from [https://www.gov.uk/bank-holidays.json](https://www.gov.uk/bank-holidays.json), cached at `$DATA_DIR/bank-holidays.json`. If the feed and that cache are both unavailable, a list bundled in the image (2026–2028) is used, so a feed outage does not open the office on a bank holiday. Another school can pass its own hours and GOV.UK division later.
+- One-off closures (Christmas and anything added later) live in `src/office-closures.json`. Each entry has a reason, an inclusive local start, an exclusive reopening time, when to start mentioning it, and the sentence Amber should say. During a closure she will not transfer; she offers a message or a callback. The first entry closes the office from 00:00 on 24 December 2026 until 09:00 on 4 January 2027, and she mentions it from 10 December.
 
 Default voice: `eve` (`XAI_VOICE`). Other built-ins include `ara`, `luna`, `iris`, `celeste` (`GET /v1/tts/voices`).
 
@@ -306,6 +307,8 @@ voice-agent/
     ├── transcript.ts     # Caller and Amber transcript
     ├── london-time.ts    # UK clock and zoned date
     ├── opening-hours.ts  # Per-school hours, open/closed line
+    ├── office-closures.ts # One-off closure periods
+    ├── office-closures.json # Christmas and later shutdowns, no code change to add one
     ├── bank-holidays.ts  # GOV.UK feed, disk cache, bundled fallback
     ├── bank-holidays-fallback.ts # England and Wales, Scotland, Northern Ireland, 2026–2028
     ├── webhook-verify.ts # Standard Webhooks / Svix verify
