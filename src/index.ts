@@ -9,6 +9,7 @@ import { hasEmailConfigured } from "./notify.js";
 import { startPersonalDataRetention } from "./retention.js";
 import { createAdiRouter } from "./adi-routes.js";
 import { createMirraRouter, type MirraRuntime } from "./mirra-routes.js";
+import { startBankHolidayRefresh } from "./bank-holidays.js";
 
 export type AppOptions = {
   /** Test hook. Production uses the xAI client and the process-wide limits. */
@@ -113,6 +114,9 @@ function isDirectRun(): boolean {
 }
 
 if (isDirectRun()) {
+  void startBankHolidayRefresh({
+    cacheFile: path.join(config.dataDir, "bank-holidays.json"),
+  });
   const app = createApp();
   app.listen(config.port, "0.0.0.0", () => {
     console.log(

@@ -76,15 +76,18 @@ function useEmailEnv(dataDir: string): () => void {
 }
 
 test("per-call instructions confirm the number and remember a name without editing the base prompt", () => {
-  assert.equal(buildCallInstructions({}), AMBER_INSTRUCTIONS);
+  const at = new Date("2026-11-05T13:03:00.000Z");
+  const instructions = buildCallInstructions({ now: at });
+  assert.ok(instructions.startsWith(AMBER_INSTRUCTIONS));
+  assert.match(instructions, /The office is currently open/);
   assert.equal(AMBER_INSTRUCTIONS.includes("ringing from"), false);
+  assert.equal(AMBER_INSTRUCTIONS.includes("currently open"), false);
 
-  const withNumber = buildCallInstructions({ callerNumber: "+447700900687" });
+  const withNumber = buildCallInstructions({ callerNumber: "+447700900687", now: at });
   assert.ok(withNumber.startsWith(AMBER_INSTRUCTIONS));
   assert.match(withNumber, /ending 687/);
+  assert.match(withNumber, /The office is currently open/);
   assert.equal(AMBER_INSTRUCTIONS.includes("ending 687"), false);
-
-  const at = new Date("2026-11-05T13:03:00.000Z");
   assert.equal(buildGreetingInstructions(undefined, at), AMBER_GREETING_HINT(at));
   const named = buildGreetingInstructions({ name: "Jane Smith", calledAt: "2026-10-02T15:00:00.000Z" }, at);
   assert.match(
@@ -94,6 +97,7 @@ test("per-call instructions confirm the number and remember a name without editi
   assert.match(buildCallInstructions({
     callerNumber: "+447700900687",
     memory: { name: "Jane Smith", calledAt: "2026-10-02T15:00:00.000Z" },
+    now: at,
   }), /Do not reveal details of previous calls/);
 });
 
@@ -175,7 +179,8 @@ test("withheld callers keep the exact greeting and prompt", () => {
   ws.emit("open");
   const sent = sentJson(ws);
   const session = sent[0].session as { instructions: string; voice: string };
-  assert.equal(session.instructions, AMBER_INSTRUCTIONS);
+  assert.equal(session.instructions, buildCallInstructions({ now: at }));
+  assert.match(session.instructions, /The office is currently open/);
   assert.equal(session.voice, config.voice);
   assert.equal((sent[1].response as { instructions: string }).instructions, AMBER_GREETING_HINT(at));
 });
@@ -376,4 +381,101 @@ test("a failed lead email is not reported to the caller as a failed save", async
     restore();
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+async function transferAt(callId: string, at: Date): Promise<{
+  fetches: number;
+  instructions: string;
+  result: { ok: boolean; transferred?: boolean; error?: string; message_for_caller?: string };
+}> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "amber-hours-"));
+  const restore = useEmailEnv(dir);
+  const prevTransfer = process.env.GRANT_TRANSFER_NUMBER;
+  process.env.GRANT_TRANSFER_NUMBER = "+447700900000";
+  const original = globalThis.fetch;
+  let fetches = 0;
+  globalThis.fetch = (async () => {
+    fetches += 1;
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+
+  try {
+    const ws = fakeSocket();
+    joinCall(
+      { callId, from: "<sip:+447700900687@pstn.twilio.com>" },
+      {
+        connect: () => ws as unknown as WebSocket,
+        now: () => at,
+        lookupMemory: async () => undefined,
+      },
+    );
+    ws.emit("open");
+    const opened = sentJson(ws);
+    const instructions = (opened[0].session as { instructions: string }).instructions;
+    ws.emit(
+      "message",
+      Buffer.from(
+        JSON.stringify({
+          type: "response.function_call_arguments.done",
+          call_id: `tool-${callId}`,
+          name: "transfer_to_grant",
+          arguments: JSON.stringify({ reason: "Caller asked to speak to someone" }),
+        }),
+      ),
+    );
+    await waitFor(() =>
+      sentJson(ws).some((m) => (m.item as { type?: string } | undefined)?.type === "function_call_output"),
+    );
+    const out = sentJson(ws).find((m) => (m.item as { type?: string } | undefined)?.type === "function_call_output");
+    const result = JSON.parse((out!.item as { output: string }).output) as {
+      ok: boolean;
+      transferred?: boolean;
+      error?: string;
+      message_for_caller?: string;
+    };
+    return { fetches, instructions, result };
+  } finally {
+    globalThis.fetch = original;
+    if (prevTransfer === undefined) delete process.env.GRANT_TRANSFER_NUMBER;
+    else process.env.GRANT_TRANSFER_NUMBER = prevTransfer;
+    restore();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("transfer_to_grant is refused out of hours and does not call refer", async () => {
+  const saturday = new Date("2026-11-07T14:01:00.000Z");
+  const { fetches, instructions, result } = await transferAt("call-out-of-hours", saturday);
+  assert.match(instructions, /The office is currently closed/);
+  assert.match(instructions, /Saturday 7 November 2026, 14:01/);
+  assert.equal(result.ok, false);
+  assert.equal(result.transferred, false);
+  assert.equal(result.error, "out_of_hours");
+  assert.match(String(result.message_for_caller), /office is closed/);
+  assert.match(String(result.message_for_caller), /message or book a callback/);
+  assert.doesNotMatch(String(result.message_for_caller), /bank holiday/);
+  assert.equal(fetches, 0);
+});
+
+test("transfer_to_grant is refused on an England and Wales bank holiday", async () => {
+  const substituteBoxingDay = new Date("2026-12-28T10:00:00.000Z");
+  const { fetches, instructions, result } = await transferAt("call-bank-holiday", substituteBoxingDay);
+  assert.match(instructions, /Monday 28 December 2026, 10:00/);
+  assert.match(instructions, /closed for a bank holiday/);
+  assert.equal(result.ok, false);
+  assert.equal(result.transferred, false);
+  assert.equal(result.error, "out_of_hours");
+  assert.match(String(result.message_for_caller), /bank holiday/);
+  assert.match(String(result.message_for_caller), /message or book a callback/);
+  assert.equal(fetches, 0);
+});
+
+test("transfer_to_grant still refers on the next working morning", async () => {
+  const tuesday = new Date("2026-12-29T10:00:00.000Z");
+  const { fetches, instructions, result } = await transferAt("call-open-tuesday", tuesday);
+  assert.match(instructions, /Tuesday 29 December 2026, 10:00/);
+  assert.match(instructions, /The office is currently open/);
+  assert.equal(result.ok, true);
+  assert.equal(result.transferred, true);
+  assert.equal(fetches, 1);
 });

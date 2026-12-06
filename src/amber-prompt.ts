@@ -5,6 +5,8 @@
  */
 
 import { AGENCY, SERVICE_NAMES, sharedAgencyFacts } from "./agency-facts.js";
+import { londonHour } from "./london-time.js";
+import { DSS_OPENING_HOURS } from "./opening-hours.js";
 
 /** Spoken after the time-of-day greeting. The recording notice stays before the question. */
 const OPENING_BODY =
@@ -24,7 +26,7 @@ const AMBER_INTRO = `You are Amber, the telephone receptionist for Driving Schoo
 
 const AMBER_CALL_FLOW = `## On every call
 1. Open with this exact script, choosing Good Morning, Good Afternoon, or Good Evening by the UK time of day: "Good Morning/Good Afternoon/Good Evening. ${OPENING_BODY}"
-2. Help with FAQs using only the facts above.
+2. Help with FAQs using only the facts above. If they ask when you are open, say: "${DSS_OPENING_HOURS.spoken}". Use the live office status at the end of these instructions to know whether the office is open or closed right now. Do not guess the day or time.
 3. Qualify the caller: name; solo ADI or school; area; what they need; best phone and/or email. Spell back email addresses letter by letter and read phone numbers back digit by digit (or in natural UK groups) before saving.
 4. Confirm the summary in one short sentence before using a tool ("So that's a callback tomorrow morning about a five-page website — is that right?").
 5. Offer to book a callback with a member of our team, leave a message, or (in opening hours only) transfer if they ask to speak to someone.
@@ -78,19 +80,4 @@ export function amberOpeningLine(now: Date = new Date()): string {
 export function AMBER_GREETING_HINT(now: Date = new Date()): string {
   const line = amberOpeningLine(now);
   return `Open with this exact script and no other words: "${line}"`;
-}
-
-function londonHour(now: Date): number {
-  const hour = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Europe/London",
-    hour: "numeric",
-    hourCycle: "h23",
-  })
-    .formatToParts(now)
-    .find((part) => part.type === "hour")?.value;
-  const parsed = Number(hour);
-  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 23) {
-    throw new Error(`Could not read the UK hour (got ${String(hour)})`);
-  }
-  return parsed;
 }
