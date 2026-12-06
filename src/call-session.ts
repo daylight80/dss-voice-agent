@@ -7,6 +7,7 @@ import { lookupCallerMemory, type CallerMemory } from "./caller-memory.js";
 import { buildCallInstructions, buildGreetingInstructions } from "./call-context.js";
 import { TranscriptLog } from "./transcript.js";
 import { publishCallSummary, type CapturedTool } from "./call-summary.js";
+import { officeAssessment } from "./opening-hours.js";
 
 export type IncomingCallMeta = {
   callId: string;
@@ -148,7 +149,7 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): void {
 
   const sendInstructions = () => {
     if (ws.readyState !== WebSocket.OPEN) return;
-    const instructions = buildCallInstructions({ callerNumber, memory });
+    const instructions = buildCallInstructions({ callerNumber, memory, now: clock() });
     if (!sessionSent) {
       ws.send(JSON.stringify(sessionUpdate(instructions)));
       sessionSent = true;
@@ -214,7 +215,7 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): void {
         (async () => {
           const args = parseArgs(argsRaw);
           try {
-            const result = await handleToolCall(ws, meta, name, toolCallId, args, callerNumber);
+            const result = await handleToolCall(ws, meta, name, toolCallId, args, callerNumber, clock());
             tools.push({ name, args, result: asResult(result), at: new Date().toISOString() });
             return result;
           } catch (err) {
@@ -308,6 +309,7 @@ async function handleToolCall(
   toolCallId: string,
   args: Record<string, unknown>,
   callerNumber: string | undefined,
+  now: Date,
 ): Promise<unknown> {
   if (name === "save_lead" || name === "book_callback" || name === "leave_message") {
     const given = typeof args.phone === "string" ? args.phone : undefined;
@@ -330,7 +332,7 @@ async function handleToolCall(
       result = await saveTyped(meta, "message", args);
       break;
     case "transfer_to_grant":
-      result = await transferToGrant(meta, args);
+      result = await transferToGrant(meta, args, now);
       break;
     default:
       result = { ok: false, error: `Unknown tool: ${name}` };
@@ -404,7 +406,20 @@ async function saveTyped(
 async function transferToGrant(
   meta: IncomingCallMeta,
   args: Record<string, unknown>,
+  now: Date,
 ): Promise<Record<string, unknown>> {
+  const office = officeAssessment(now);
+  if (!office.open) {
+    return {
+      ok: false,
+      transferred: false,
+      error: "out_of_hours",
+      message_for_caller: office.bankHoliday
+        ? "The office is closed for a bank holiday. Do not transfer. Explain that the office is closed and offer to take a message or book a callback."
+        : "The office is closed. Do not transfer. Explain that the office is closed and offer to take a message or book a callback.",
+    };
+  }
+
   let target: string;
   try {
     target = config.grantTransferNumber();

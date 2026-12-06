@@ -5,6 +5,8 @@
  * lines such as transfer. Mirra's own instructions say how to treat those.
  */
 
+import { DSS_OPENING_HOURS } from "./opening-hours.js";
+
 export const AGENCY = {
   name: "Driving School Solutions",
   site: "drivingschoolsolutions.co.uk",
@@ -13,9 +15,8 @@ export const AGENCY = {
   phoneDisplay: "020 8194 1993",
   email: "hello@drivingschoolsolutions.co.uk",
   office: "10 Waterloo Road, Sutton, London SM1 4LS",
-  hours:
-    "Monday to Friday, 9:00 am to 5:00 pm (Europe/London); closed Saturday and Sunday.",
-  hoursConfirmed: "confirmed from the Google Business Profile, 5 Nov 2026",
+  hours: DSS_OPENING_HOURS.spoken,
+  hoursConfirmed: "confirmed 6 December 2026",
   auditUrl: "https://drivingschoolsolutions.co.uk/free-local-seo-audit/",
 } as const;
 

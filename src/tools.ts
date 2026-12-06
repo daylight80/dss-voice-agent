@@ -63,7 +63,7 @@ export const AMBER_TOOLS = [
     type: "function" as const,
     name: "transfer_to_grant",
     description:
-      "Transfer this live call to a member of our team. Tell the caller you are putting them through first, then call this tool.",
+      "Transfer this live call to a member of our team. Only during opening hours (Monday to Friday, 9am to 5pm UK time, not on bank holidays). Tell the caller you are putting them through first, then call this tool. Never use this out of hours; take a message or book a callback instead.",
     parameters: {
       type: "object",
       properties: {

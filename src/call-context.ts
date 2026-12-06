@@ -1,22 +1,23 @@
 import { AMBER_GREETING_HINT, AMBER_INSTRUCTIONS, amberOpeningLine } from "./amber-prompt.js";
 import { callerNumberLine } from "./caller-number.js";
 import { callerMemoryLine, firstName, type CallerMemory } from "./caller-memory.js";
+import { officeStatusLine } from "./opening-hours.js";
 
 /**
- * Base prompt plus optional lines for this call only.
+ * Base prompt plus live lines for this call only.
  * AMBER_INSTRUCTIONS itself is never rewritten.
  */
 export function buildCallInstructions(input: {
   callerNumber?: string;
   memory?: CallerMemory;
+  now?: Date;
 }): string {
-  const extras: string[] = [];
+  const extras: string[] = [officeStatusLine(input.now ?? new Date())];
   if (input.callerNumber) extras.push(callerNumberLine(input.callerNumber));
   if (input.callerNumber && input.memory) {
     const at = new Date(input.memory.calledAt);
     if (!Number.isNaN(at.getTime())) extras.push(callerMemoryLine(input.memory.name, at));
   }
-  if (!extras.length) return AMBER_INSTRUCTIONS;
   return `${AMBER_INSTRUCTIONS}\n\n${extras.join("\n\n")}`;
 }
 
