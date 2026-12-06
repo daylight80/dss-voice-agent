@@ -34,6 +34,29 @@ export function verifyXaiWebhook(
   }
 }
 
+/**
+ * Try each signing secret. Amber's secret is enough on its own. A second
+ * secret is only needed when Formula Jon's number registration returns a
+ * different one. The first success wins.
+ */
+export function verifyXaiWebhookAny(
+  rawBody: string | Buffer,
+  headers: Record<string, string | string[] | undefined>,
+  secrets: readonly string[],
+): unknown {
+  const list = [...new Set(secrets.map((secret) => secret.trim()).filter(Boolean))];
+  if (!list.length) throw new Error("Missing webhook secret");
+  let last: unknown;
+  for (const secret of list) {
+    try {
+      return verifyXaiWebhook(rawBody, headers, secret);
+    } catch (err) {
+      last = err;
+    }
+  }
+  throw last instanceof Error ? last : new Error("Invalid webhook signature");
+}
+
 function header(
   headers: Record<string, string | string[] | undefined>,
   name: string,

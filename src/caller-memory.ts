@@ -22,6 +22,7 @@ const NUMBER_FIELDS = ["callerNumber", "phone", "from"] as const;
 
 const NOT_A_CALLER_NAME = new Set([
   "transfer_to_grant",
+  "transfer_to_jon",
   "unknown",
   "anonymous",
   "withheld",
@@ -118,6 +119,10 @@ type SearchOptions = {
   timeoutMs?: number;
   /** Test hook. Production scans DATA_DIR. */
   search?: () => Promise<CallerMemory | undefined>;
+  /** Override the JSONL names. Amber leaves these unset. */
+  leadsFile?: string;
+  callsFile?: string;
+  namesFile?: string;
 };
 
 /**
@@ -132,7 +137,12 @@ export async function lookupCallerMemory(
   const timeoutMs = options?.timeoutMs ?? 1500;
   const search =
     options?.search ??
-    (() => searchDataDir(e164, options?.dataDir ?? config.dataDir, timeoutMs));
+    (() =>
+      searchDataDir(e164, options?.dataDir ?? config.dataDir, timeoutMs, {
+        leadsFile: options?.leadsFile,
+        callsFile: options?.callsFile,
+        namesFile: options?.namesFile,
+      }));
 
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<undefined>((resolve) => {
@@ -157,13 +167,14 @@ async function searchDataDir(
   e164: string,
   dataDir: string,
   timeoutMs: number,
+  files?: { leadsFile?: string; callsFile?: string; namesFile?: string },
 ): Promise<CallerMemory | undefined> {
   const deadline = Date.now() + timeoutMs;
   const stop = () => Date.now() > deadline;
   const [fromLeads, fromCalls, fromNames] = await Promise.all([
-    latestNamedCall(path.join(dataDir, "leads.jsonl"), e164, stop),
-    latestNamedCall(path.join(dataDir, "calls.jsonl"), e164, stop),
-    nameMemoryFromStore(path.join(dataDir, CALLER_NAMES_FILE), e164, stop),
+    latestNamedCall(path.join(dataDir, files?.leadsFile || "leads.jsonl"), e164, stop),
+    latestNamedCall(path.join(dataDir, files?.callsFile || "calls.jsonl"), e164, stop),
+    nameMemoryFromStore(path.join(dataDir, files?.namesFile || CALLER_NAMES_FILE), e164, stop),
   ]);
   return newer(newer(fromLeads, fromCalls), fromNames);
 }

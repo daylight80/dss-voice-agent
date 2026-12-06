@@ -68,5 +68,17 @@ services:
         sync: false
       - key: LEADS_READ_TOKEN
         sync: false
+      - key: FORMULA_JON_TWILIO_NUMBER
+        sync: false
+      - key: FORMULA_JON_AGENT_NAME
+        value: Amber
+      - key: FORMULA_JON_TRANSFER_NUMBER
+        value: "+447790779687"
+      - key: FORMULA_JON_NOTIFY_TO_EMAIL
+        value: info@formulajondrivingschool.co.uk
+      - key: FORMULA_JON_NOTIFY_BCC_EMAIL
+        sync: false
+      - key: FORMULA_JON_WEBHOOK_SECRET
+        sync: false
       - key: NODE_ENV
         value: production

@@ -1,4 +1,5 @@
 import path from "node:path";
+import { callerNumberFrom } from "./caller-number.js";
 
 function required(name: string, optional = false): string {
   const value = process.env[name]?.trim() ?? "";
@@ -127,6 +128,51 @@ export const config = {
    */
   get adiDualControlFormKey(): string {
     return process.env.ADI_DUALCONTROL_FORM_KEY?.trim() || "";
+  },
+  /**
+   * Formula Jon's Twilio number, in E.164. Empty until the 01737 number is
+   * bought and this variable is set. Calls are not routed there before then.
+   */
+  get formulaJonTwilioNumber(): string {
+    const raw = process.env.FORMULA_JON_TWILIO_NUMBER?.trim() || "";
+    if (!raw) return "";
+    return callerNumberFrom(raw) ?? "";
+  },
+  /**
+   * Name she uses on Formula Jon calls. Default Amber, so she introduces
+   * herself as Amber from Formula Jon Driving School. The DSS receptionist
+   * does not read this.
+   */
+  get formulaJonAgentName(): string {
+    const raw = process.env.FORMULA_JON_AGENT_NAME;
+    const cleaned = (raw === undefined ? "Amber" : raw).replace(/[\r\n"]+/g, " ").trim().slice(0, 40);
+    return cleaned || "Amber";
+  },
+  /** Jon's mobile. The published default is +44 7790 779687. */
+  get formulaJonTransferNumber(): string {
+    const raw = process.env.FORMULA_JON_TRANSFER_NUMBER?.trim() || "+447790779687";
+    return callerNumberFrom(raw) || "+447790779687";
+  },
+  /** Formula Jon call emails. Unset uses the school inbox. */
+  get formulaJonNotifyToEmail(): string {
+    return process.env.FORMULA_JON_NOTIFY_TO_EMAIL?.trim() || "info@formulajondrivingschool.co.uk";
+  },
+  /**
+   * BCC for Formula Jon call emails. Unset uses NOTIFY_TO_EMAIL (Grant).
+   * An empty value sends no BCC.
+   */
+  get formulaJonNotifyBccEmail(): string {
+    const raw = process.env.FORMULA_JON_NOTIFY_BCC_EMAIL;
+    if (raw === undefined) return process.env.NOTIFY_TO_EMAIL?.trim() || "";
+    return raw.trim();
+  },
+  /**
+   * Optional second webhook signing secret, if registering Formula Jon's
+   * number returns a different one. Unset means the shared XAI_WEBHOOK_SECRET
+   * verifies both numbers.
+   */
+  get formulaJonWebhookSecret(): string {
+    return process.env.FORMULA_JON_WEBHOOK_SECRET?.trim() || "";
   },
 };
 

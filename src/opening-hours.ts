@@ -1,7 +1,7 @@
 /**
  * Opening hours for one school or office, in a named IANA time zone.
- * Amber currently serves Driving School Solutions only. Later, each school
- * can pass its own OpeningHours into isOpenNow and the prompt helpers.
+ * Driving School Solutions and Formula Jon each pass their own OpeningHours
+ * into isOpenNow and the prompt helpers. The DSS default is unchanged.
  *
  * Bank holidays come from the school's GOV.UK division. Driving School
  * Solutions observes England and Wales. A school that does not close for
@@ -41,6 +41,21 @@ export const DSS_OPENING_HOURS: OpeningHours = {
   closeMinute: 0,
   spoken: "Monday to Friday, 9am to 5pm; closed at weekends and on bank holidays",
   bankHolidayDivision: "england-and-wales",
+};
+
+/**
+ * Formula Jon Driving School. Seven days, 08:00 to 20:00 UK time, including
+ * bank holidays. Confirmed by Grant on 6 December 2026. Closing time is
+ * exclusive, so 20:00 is closed.
+ */
+export const FORMULA_JON_OPENING_HOURS: OpeningHours = {
+  timeZone: "Europe/London",
+  openWeekdays: [0, 1, 2, 3, 4, 5, 6],
+  openHour: 8,
+  openMinute: 0,
+  closeHour: 20,
+  closeMinute: 0,
+  spoken: "seven days a week, eight in the morning until eight at night, including bank holidays",
 };
 
 export type OfficeAssessment = {
