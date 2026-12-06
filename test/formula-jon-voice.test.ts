@@ -146,7 +146,9 @@ test("the default persona is Amber from Formula Jon, and DSS Amber is untouched"
     assert.match(instructions, /Zahid Bhaya, automatic/);
     assert.match(instructions, /Nadeem Faheem is listed as a driving instructor/);
     assert.match(instructions, /does not say whether he teaches manual or automatic/);
-    assert.match(instructions, /West Wickham/);
+    assert.match(instructions, /West Wickham \(BR4\) is the same price as SM, CR and KT: thirty-nine pounds an hour/);
+    assert.equal(instructions.includes("Do not quote a price for BR"), false);
+    assert.equal(instructions.includes("Jon will confirm the price"), false);
     assert.match(instructions, /The school is currently open/);
     assert.equal(instructions.includes("Driving School Solutions"), false);
     assert.equal(instructions.includes("299.99"), false);

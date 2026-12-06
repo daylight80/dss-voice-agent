@@ -109,7 +109,7 @@ An enquiry asks, when the caller gives them, for name, callback number, pickup p
 
 Email uses the same webhook or SMTP as Amber. The subject starts with `Formula Jon call:`. To is `FORMULA_JON_NOTIFY_TO_EMAIL` (default `info@formulajondrivingschool.co.uk`). BCC is `FORMULA_JON_NOTIFY_BCC_EMAIL` if that variable is set, including empty, which sends no copy. If the variable is unset, BCC is `NOTIFY_TO_EMAIL`.
 
-Facts she may state include the £39 an hour rate for SM, CR and KT, the £40 RH rate, Reigate as head office, the instructor list on the website (Tina Rehal and Zahid Bhaya included; Nadeem Faheem is listed with no manual or automatic label, so she does not guess), and WhatsApp `07342 542 125`. She never gives out `0330 043 6002`. She does not invent a price, a diary slot or a test date. West Wickham (BR) prices are not quoted. The website chat still quotes `0330 043 6002`; this voice change does not alter that chat.
+Facts she may state include the £39 an hour rate for SM, CR, KT and West Wickham (BR4), the £40 RH rate, Reigate as head office, the instructor list on the website (Tina Rehal and Zahid Bhaya included; Nadeem Faheem is listed with no manual or automatic label, so she does not guess), and WhatsApp `07342 542 125`. She never gives out `0330 043 6002`. She does not invent a price, a diary slot or a test date. The website chat still quotes `0330 043 6002`; this voice change does not alter that chat.
 
 ### Point the 01737 number here
 
