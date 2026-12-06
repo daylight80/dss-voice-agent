@@ -410,13 +410,16 @@ async function transferToGrant(
 ): Promise<Record<string, unknown>> {
   const office = officeAssessment(now);
   if (!office.open) {
+    const closedFor = office.closure
+      ? "The office is closed."
+      : office.bankHoliday
+        ? "The office is closed for a bank holiday."
+        : "The office is closed.";
     return {
       ok: false,
       transferred: false,
       error: "out_of_hours",
-      message_for_caller: office.bankHoliday
-        ? "The office is closed for a bank holiday. Do not transfer. Explain that the office is closed and offer to take a message or book a callback."
-        : "The office is closed. Do not transfer. Explain that the office is closed and offer to take a message or book a callback.",
+      message_for_caller: `${closedFor} Do not transfer. Explain that the office is closed and offer to take a message or book a callback.`,
     };
   }
 
