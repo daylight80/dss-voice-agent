@@ -113,10 +113,13 @@ export function renderCallSummaryEmail(input: {
   summary: string;
   details: string;
   transcript: string;
+  /** Defaults keep Amber's subject and sign-off exactly as they are. */
+  subjectPrefix?: string;
+  signOff?: string;
 }): { subject: string; text: string } {
   const when = formatLondonDateTime(input.startedAt);
   const callerLabel = (input.callerNumber ?? "unknown number").replace(/[\r\n]+/g, " ").trim() || "unknown number";
-  const subject = `Amber call summary: ${callerLabel} at ${when.time}`;
+  const subject = `${input.subjectPrefix ?? "Amber call summary"}: ${callerLabel} at ${when.time}`;
   const lines = [`Caller: ${input.callerNumber ?? "Unknown"}`];
   if (input.callerName) lines.push(`Name: ${input.callerName}`);
   if (!input.callerNumber && input.sipFrom?.trim()) lines.push(`SIP From: ${input.sipFrom.trim()}`);
@@ -135,7 +138,7 @@ export function renderCallSummaryEmail(input: {
     "Transcript:",
     input.transcript.trim() || "(no speech captured)",
     "",
-    "— Amber, Driving School Solutions",
+    input.signOff ?? "— Amber, Driving School Solutions",
   );
   return { subject, text: lines.join("\n") };
 }
@@ -145,8 +148,11 @@ type SummariseDeps = {
   apiKey?: string;
 };
 
+const AMBER_SUMMARY_SYSTEM =
+  "You write short call summaries for Grant Robery, who runs Driving School Solutions in the UK. Use British English. No emoji. Two to four sentences of plain English. Mention what the caller wanted and how the call ended. Use only the transcript and the details provided. Do not invent names, numbers, prices, or promises. Do not repeat the transcript verbatim. If the caller said nothing, say so. Reply with the summary only, with no heading.";
+
 export async function summariseTranscript(
-  input: { transcript: string; details: string; outcome: string },
+  input: { transcript: string; details: string; outcome: string; system?: string },
   deps?: SummariseDeps,
 ): Promise<{ summary: string; source: "model" | "fallback" }> {
   if (!input.transcript.trim()) {
@@ -176,7 +182,7 @@ function cleanSummary(text: string): string {
 }
 
 async function requestSummary(
-  input: { transcript: string; details: string; outcome: string },
+  input: { transcript: string; details: string; outcome: string; system?: string },
   deps?: SummariseDeps,
 ): Promise<string> {
   const apiKey = deps?.apiKey ?? config.xaiApiKey();
@@ -189,8 +195,7 @@ async function requestSummary(
   const messages = [
     {
       role: "system",
-      content:
-        "You write short call summaries for Grant Robery, who runs Driving School Solutions in the UK. Use British English. No emoji. Two to four sentences of plain English. Mention what the caller wanted and how the call ended. Use only the transcript and the details provided. Do not invent names, numbers, prices, or promises. Do not repeat the transcript verbatim. If the caller said nothing, say so. Reply with the summary only, with no heading.",
+      content: input.system?.trim() || AMBER_SUMMARY_SYSTEM,
     },
     {
       role: "user",
@@ -294,6 +299,8 @@ export type CallSummaryRecord = {
   }>;
   transcript: string;
   subject: string;
+  /** Absent on Amber's records. Formula Jon sets "formula_jon". */
+  client?: string;
 };
 
 function storedTools(tools: CapturedTool[]): CallSummaryRecord["tools"] {
@@ -309,25 +316,45 @@ function storedTools(tools: CapturedTool[]): CallSummaryRecord["tools"] {
   });
 }
 
+export type CallSummaryOptions = {
+  /** JSONL file under DATA_DIR. Amber uses calls.jsonl. */
+  callsFile?: string;
+  subjectPrefix?: string;
+  signOff?: string;
+  summarySystem?: string;
+  notifyTo?: string;
+  notifyBcc?: string;
+  clientId?: string;
+};
+
 /**
- * Persist the call and email Grant. Never throws: a failure is logged and the call is already over.
+ * Persist the call and email the summary. Never throws: a failure is logged and the call is already over.
+ * Options are omitted for Amber, which keeps the original file, subject and recipient.
  */
-export async function publishCallSummary(input: {
-  callId: string;
-  from?: string;
-  to?: string;
-  callerNumber?: string;
-  startedAt: Date;
-  endedAt: Date;
-  lines: string[];
-  tools: CapturedTool[];
-}): Promise<void> {
+export async function publishCallSummary(
+  input: {
+    callId: string;
+    from?: string;
+    to?: string;
+    callerNumber?: string;
+    startedAt: Date;
+    endedAt: Date;
+    lines: string[];
+    tools: CapturedTool[];
+  },
+  options?: CallSummaryOptions,
+): Promise<void> {
   try {
     const transcript = input.lines.join("\n");
     const details = formatToolDetails(input.tools);
     const outcome = outcomeFor(input.tools);
     const callerName = callerNameFromTools(input.tools);
-    const { summary, source } = await summariseTranscript({ transcript, details, outcome });
+    const { summary, source } = await summariseTranscript({
+      transcript,
+      details,
+      outcome,
+      system: options?.summarySystem,
+    });
     const email = renderCallSummaryEmail({
       callId: input.callId,
       callerNumber: input.callerNumber,
@@ -339,6 +366,8 @@ export async function publishCallSummary(input: {
       summary,
       details,
       transcript,
+      subjectPrefix: options?.subjectPrefix,
+      signOff: options?.signOff,
     });
 
     const record: CallSummaryRecord = {
@@ -357,10 +386,11 @@ export async function publishCallSummary(input: {
       tools: storedTools(input.tools),
       transcript,
       subject: email.subject,
+      ...(options?.clientId ? { client: options.clientId } : {}),
     };
 
     try {
-      const file = await persistCallRecord(record);
+      const file = await persistCallRecord(record, options?.callsFile);
       console.log(`[call ${input.callId}] call summary saved ${file}`);
     } catch (err) {
       console.error(`[call ${input.callId}] could not persist call summary`, err);
@@ -371,7 +401,9 @@ export async function publishCallSummary(input: {
         subject: email.subject,
         text: email.text,
         record,
-        logContext: { type: "call_summary", callId: input.callId, outcome },
+        to: options?.notifyTo,
+        bcc: options?.notifyBcc,
+        logContext: { type: "call_summary", callId: input.callId, outcome, client: options?.clientId },
       });
       console.log(`[call ${input.callId}] call summary email: ${sent.detail}`);
     } catch (err) {

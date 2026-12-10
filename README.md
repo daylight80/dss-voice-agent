@@ -1,6 +1,6 @@
 # Amber — Driving School Solutions voice receptionist
 
-TypeScript service for Driving School Solutions. **Amber** answers **+442081941993** via xAI Speech-to-Speech over SIP: she greets callers, answers FAQs, qualifies leads, books callbacks, takes messages, and can transfer to a member of the team. **Mirra** is the website chat assistant on the same service. She quotes the same facts, and writes to the same lead list.
+TypeScript service for Driving School Solutions. **Amber** answers **+442081941993** via xAI Speech-to-Speech over SIP: she greets callers, answers FAQs, qualifies leads, books callbacks, takes messages, and can transfer to a member of the team. The same service answers Formula Jon Driving School when `FORMULA_JON_TWILIO_NUMBER` is set, with that school's own persona, hours and lead files. **Mirra** is the website chat assistant on the same service. She quotes the same facts, and writes to the same lead list.
 
 Tagline: **Turn local searches into driving students.**
 
@@ -97,6 +97,60 @@ curl -s \
 
 Locally, the same calls work against `http://127.0.0.1:10000` with `Origin: http://localhost:10000`.
 
+## Formula Jon voice
+
+The same deployment answers Formula Jon Driving School when the inbound number is `FORMULA_JON_TWILIO_NUMBER`. Amber on `+442081941993` is unchanged: same greeting, same hours, same tools, same lead file. A call with no To number, or a number that matches neither client, is Amber.
+
+She is also called Amber unless `FORMULA_JON_AGENT_NAME` is set. She introduces herself as Amber, the school's AI assistant, and says calls are transcribed. British English. She says "we".
+
+Hours are seven days a week, 08:00 to 20:00 Europe/London, including bank holidays. In those hours she answers from the Formula Jon facts, takes an enquiry, and can transfer to Jon's mobile (`FORMULA_JON_TRANSFER_NUMBER`, default `+447790779687`) when the caller asks for Jon or it is urgent. The transfer is the same xAI refer Amber uses. There is no call-whisper and no voicemail screen: HTTP 200 means Jon answered, and a timeout or rejection comes back as `no_answer`, after which she takes a message and does not try again. If Jon's voicemail answers the handset, xAI treats that as answered and the caller is connected to the voicemail. Outside 08:00–20:00 she does not transfer. She takes a message for a callback after 08:00 (this morning, if the call is before 08:00, otherwise the next morning).
+
+An enquiry asks, when the caller gives them, for name, callback number, pickup postcode, manual or automatic, lesson days and times, and whether they have passed the theory test. Under-18s are asked for a parent or guardian. Nothing is stored unless they agree. Records go to `$DATA_DIR/formula-jon-leads.jsonl` and call summaries to `$DATA_DIR/formula-jon-calls.jsonl`, not the DSS files. The same 30-day retention applies. Caller-name memory is separate too.
+
+Email uses the same webhook or SMTP as Amber. The subject starts with `Formula Jon call:`. To is `FORMULA_JON_NOTIFY_TO_EMAIL` (default `info@formulajondrivingschool.co.uk`). BCC is `FORMULA_JON_NOTIFY_BCC_EMAIL` if that variable is set, including empty, which sends no copy. If the variable is unset, BCC is `NOTIFY_TO_EMAIL`.
+
+Facts she may state include the £39 an hour rate for SM, CR, KT and West Wickham (BR4), the £40 RH rate, Reigate as head office, the instructor list on the website (Tina Rehal and Zahid Bhaya included; Nadeem Faheem is listed with no manual or automatic label, so she does not guess), and WhatsApp `07342 542 125`. She never gives out `0330 043 6002`. She does not invent a price, a diary slot or a test date. The website chat still quotes `0330 043 6002`; this voice change does not alter that chat.
+
+### Point the 01737 number here
+
+Do this after the number is bought. This service does not buy numbers and does not change the live Render service.
+
+1. Twilio Elastic SIP trunk origination URI, with the number in E.164:
+
+   `sip:+441737XXXXXXX@sip.voice.x.ai;transport=tls`
+
+   Assign the 01737 number to that trunk, and enable call transfer on the trunk.
+
+2. Register it with xAI against the **same** webhook Amber already uses:
+
+   `https://dss-voice-agent.onrender.com/webhooks/xai/incoming`
+
+```bash
+curl -X POST "https://api.x.ai/v2/phone-numbers" \
+  -H "Authorization: Bearer $XAI_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "origin": "byo_trunk",
+    "name": "Formula Jon Driving School — Amber",
+    "phone_number": "+441737XXXXXXX",
+    "webhook": {
+      "name": "Formula Jon incoming",
+      "url": "https://dss-voice-agent.onrender.com/webhooks/xai/incoming"
+    }
+  }'
+```
+
+3. If the response includes a new `webhook.dispatch_signing_secret`, set it as `FORMULA_JON_WEBHOOK_SECRET`. Leave `XAI_WEBHOOK_SECRET` as Amber's. If no new secret is issued, leave `FORMULA_JON_WEBHOOK_SECRET` unset.
+4. Set `FORMULA_JON_TWILIO_NUMBER` to that E.164 number. Until it is set, no call is routed to Formula Jon.
+
+### What it costs on top of Amber
+
+The Render web service and the `/data` disk are shared. Formula Jon does not add a second service. xAI Speech-to-Speech (server VAD, which these calls use) is **$0.08 per minute** of session time, plus **$0.004** per text `conversation.item.create`. Tool results and `response.create` are not charged as text. Source: [Speech to Speech pricing](https://docs.x.ai/developers/models/speech-to-speech), updated 23 November 2026.
+
+Twilio's UK pages do not agree on the monthly fee. The [UK voice pricing page](https://www.twilio.com/en-us/voice/pricing/gb) lists a local number at **$3.50 per month** and **$0.0100 per minute** to receive a call. Twilio's number price CSV lists a GB local number at **$1.15 per month** and inbound trunking at **$0.0060 per minute**. Confirm the price in the Console when the 01737 number is bought. A connected transfer to Jon's mobile is an extra outbound leg; the same voice page lists UK mobile at **$0.0305 per minute**.
+
+A quiet month of 20 calls averaging 4 minutes is about **$6.40** of xAI voice, plus the number fee and a few dollars of Twilio minutes. Eighty such calls is about **$25.60** of xAI voice. The call-summary chat completion is small beside the per-minute voice charge. Both clients share the 10 concurrent xAI sessions.
+
 ## ADI — Formula Jon Driving School
 
 ADI is the same chat as Mirra, with his own persona, facts, colours and embed. Mirra on drivingschoolsolutions.co.uk is unchanged: same opening line, same colours, same `/mirra/widget.js`.
@@ -114,6 +168,7 @@ Email uses the same webhook or SMTP as Amber and Mirra. The subject starts with 
 | Amber | `NOTIFY_TO_EMAIL` | none |
 | Mirra | `MIRRA_NOTIFY_TO_EMAIL`, or `NOTIFY_TO_EMAIL` if that is unset | `MIRRA_NOTIFY_BCC_EMAIL`, or none |
 | ADI | `ADI_NOTIFY_TO_EMAIL`, or `info@formulajondrivingschool.co.uk` | `ADI_NOTIFY_BCC_EMAIL` if that variable is set (including empty, which sends no copy). If the variable is unset, BCC is `NOTIFY_TO_EMAIL` |
+| Formula Jon voice | `FORMULA_JON_NOTIFY_TO_EMAIL`, or `info@formulajondrivingschool.co.uk` | `FORMULA_JON_NOTIFY_BCC_EMAIL` if that variable is set (including empty, which sends no copy). If the variable is unset, BCC is `NOTIFY_TO_EMAIL`. Subjects start with `Formula Jon call:` |
 
 A BCC that is the same address as To is left off. Webhook deliveries include `bcc` in the JSON only when there is a copy. SMTP uses the `bcc` field.
 
@@ -172,6 +227,7 @@ Do **not** point a live Twilio trunk at localhost. Deploy to Render (or use a tu
    - `LEADS_READ_TOKEN` if a follow-up assistant should call `GET /mirra/leads`
    - Optional: `XAI_CHAT_MODEL`, `MIRRA_REASONING_EFFORT`, `MIRRA_ALLOWED_ORIGINS`
    - Optional, for ADI: `ADI_NOTIFY_TO_EMAIL` (default `info@formulajondrivingschool.co.uk`), `ADI_NOTIFY_BCC_EMAIL` (default `NOTIFY_TO_EMAIL`), `ADI_ALLOWED_ORIGINS`, `ADI_ALLOW_LOCALHOST`, `ADI_DUALCONTROL_FORM_KEY` (secret; unset skips the DualControl copy), `ADI_DUALCONTROL_API_BASE` (default `https://adiapp-backend.onrender.com/api`)
+   - Formula Jon voice, when the 01737 number exists: `FORMULA_JON_TWILIO_NUMBER`. Optional: `FORMULA_JON_AGENT_NAME` (default Amber), `FORMULA_JON_TRANSFER_NUMBER` (default `+447790779687`), `FORMULA_JON_NOTIFY_TO_EMAIL`, `FORMULA_JON_NOTIFY_BCC_EMAIL`, `FORMULA_JON_WEBHOOK_SECRET` (only if registration returns a second signing secret)
    - Optional, for Mirra only: `MIRRA_NOTIFY_TO_EMAIL`, `MIRRA_NOTIFY_BCC_EMAIL`
 4. Confirm `GET https://<service>.onrender.com/health` returns `ok: true`.
 
@@ -306,6 +362,11 @@ voice-agent/
     ├── transcript.ts     # Caller and Amber transcript
     ├── london-time.ts    # UK clock and zoned date
     ├── opening-hours.ts  # Per-school hours, open/closed line
+    ├── voice-client.ts   # Pick Amber or Formula Jon from the SIP To number
+    ├── formula-jon-prompt.ts # Formula Jon voice instructions and greeting
+    ├── formula-jon-tools.ts  # save_enquiry, transfer_to_jon, end_call
+    ├── formula-jon-call.ts   # Enquiry save, refer, hangup
+    ├── formula-jon-store.ts  # Separate lead, call and name files
     ├── bank-holidays.ts  # GOV.UK feed, disk cache, bundled fallback
     ├── bank-holidays-fallback.ts # England and Wales, Scotland, Northern Ireland, 2026–2028
     ├── webhook-verify.ts # Standard Webhooks / Svix verify

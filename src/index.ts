@@ -2,7 +2,7 @@ import express from "express";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { config } from "./config.js";
-import { verifyXaiWebhook } from "./webhook-verify.js";
+import { verifyXaiWebhookAny } from "./webhook-verify.js";
 import { joinCall } from "./call-session.js";
 import { callerNumberFrom } from "./caller-number.js";
 import { hasEmailConfigured } from "./notify.js";
@@ -52,8 +52,14 @@ export function createApp(options?: AppOptions): express.Express {
     };
 
     try {
-      const secret = config.xaiWebhookSecret();
-      event = verifyXaiWebhook(rawBody, req.headers as Record<string, string | string[] | undefined>, secret) as typeof event;
+      const secrets = [config.xaiWebhookSecret()];
+      const formulaJonSecret = config.formulaJonWebhookSecret;
+      if (formulaJonSecret && formulaJonSecret !== secrets[0]) secrets.push(formulaJonSecret);
+      event = verifyXaiWebhookAny(
+        rawBody,
+        req.headers as Record<string, string | string[] | undefined>,
+        secrets,
+      ) as typeof event;
     } catch (err) {
       console.error("[webhook] signature verification failed", err);
       res.status(401).json({ error: "invalid signature" });
@@ -121,6 +127,12 @@ if (isDirectRun()) {
   app.listen(config.port, "0.0.0.0", () => {
     console.log(
       `Amber voice agent listening on 0.0.0.0:${config.port} (DSS ${config.dssPhoneNumber}, voice=${config.voice})`,
+    );
+    const formulaJonNumber = config.formulaJonTwilioNumber;
+    console.log(
+      formulaJonNumber
+        ? `Formula Jon voice receptionist is on ${formulaJonNumber} (${config.formulaJonAgentName})`
+        : "Formula Jon voice receptionist is waiting for FORMULA_JON_TWILIO_NUMBER.",
     );
     console.log("Mirra website chat is available at /mirra/widget.js and POST /mirra/chat");
     console.log("ADI website chat is available at /adi/widget.js, POST /adi/chat, and GET /adi/preview");
