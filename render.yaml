@@ -80,5 +80,7 @@ services:
         sync: false
       - key: FORMULA_JON_WEBHOOK_SECRET
         sync: false
+      - key: FORMULA_JON_DUALCONTROL_FORM_KEY
+        sync: false
       - key: NODE_ENV
         value: production

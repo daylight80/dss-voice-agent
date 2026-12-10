@@ -47,6 +47,11 @@ export type LeadRecord = {
    * Absent on Amber and Mirra records.
    */
   details?: Array<{ key: string; label: string; value: string }>;
+  /**
+   * Formula Jon phone lesson enquiries only. Absent on Amber, Mirra, ADI,
+   * and on Formula Jon messages that are not copied.
+   */
+  dualcontrol?: "sent" | "skipped" | "failed";
 };
 
 export function leadTypeLabel(type: string | undefined): string {
@@ -281,6 +286,13 @@ function oneLine(value: string | undefined): string {
   return value.replace(/\s+/g, " ").trim().slice(0, 80);
 }
 
+function dualControlLine(status: LeadRecord["dualcontrol"]): string | null {
+  if (status === "sent") return "DualControl: copied";
+  if (status === "skipped") return "DualControl: not copied";
+  if (status === "failed") return "DualControl: could not be reached";
+  return null;
+}
+
 function bodyFor(record: LeadRecord): string {
   const website = record.source === "website_chat";
   const lines = [
@@ -304,6 +316,7 @@ function bodyFor(record: LeadRecord): string {
     record.message ? `Message: ${record.message}` : null,
     record.notes ? `Notes: ${record.notes}` : null,
     record.reason ? `Transfer reason: ${record.reason}` : null,
+    dualControlLine(record.dualcontrol),
     "",
     record.client === "formula_jon"
       ? `— ${config.formulaJonAgentName}, Formula Jon Driving School`
