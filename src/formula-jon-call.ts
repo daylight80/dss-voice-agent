@@ -5,12 +5,16 @@
  * or rejection comes back as no_answer so the assistant can take a message.
  */
 
+import { sendAdiEnquiryToDualControl, type AdiEnquirySource, type DualControlSendResult } from "./adi-dualcontrol.js";
 import { config } from "./config.js";
 import { formulaJonCallbackPhrase } from "./formula-jon-prompt.js";
 import { FORMULA_JON_CLIENT_ID, FORMULA_JON_LEADS_FILE } from "./formula-jon-store.js";
 import { FORMULA_JON_OPENING_HOURS, officeAssessment } from "./opening-hours.js";
 import { notifyGrant, persistRecord, type LeadRecord, type LeadType } from "./notify.js";
 import { resolveToolPhone } from "./caller-number.js";
+
+const PHONE_SOURCE = "Phone (AI receptionist)";
+const MESSAGE_ENQUIRY_TYPES = new Set(["reschedule", "cancellation", "complaint", "urgent_lesson_day", "other"]);
 
 export type FormulaJonToolInput = {
   callId: string;
@@ -78,6 +82,10 @@ async function saveEnquiry(input: FormulaJonToolInput): Promise<Record<string, u
     notes: enquiryType,
     details,
   };
+
+  if (isLessonEnquiry(enquiryType)) {
+    record.dualcontrol = await copyLessonEnquiry(input.callId, lessonEnquirySource(input.args, phone));
+  }
 
   const file = await persistRecord(record, FORMULA_JON_LEADS_FILE);
   let notify: { emailed: boolean; detail: string };
@@ -173,6 +181,59 @@ function noAnswer(detail: string): Record<string, unknown> {
     detail,
     message_for_caller:
       "Sorry, Jon can't pick up just now. Take their details and say he will ring them back as soon as he can. Do not try the transfer again on this call.",
+  };
+}
+
+/** New lesson interest is copied. Operational messages stay on email only. */
+function isLessonEnquiry(enquiryType: string | undefined): boolean {
+  if (!enquiryType) return true;
+  return !MESSAGE_ENQUIRY_TYPES.has(enquiryType);
+}
+
+async function copyLessonEnquiry(callId: string, source: AdiEnquirySource): Promise<DualControlSendResult> {
+  try {
+    const result = await sendAdiEnquiryToDualControl(source, {
+      formKey: config.formulaJonDualControlFormKey,
+      via: PHONE_SOURCE,
+      logTag: "formula-jon",
+    });
+    if (result === "sent") console.log(`[call ${callId}] DualControl enquiry copied`);
+    return result;
+  } catch (err) {
+    console.error(`[call ${callId}] DualControl enquiry failed`, err instanceof Error ? err.name : "error");
+    return "failed";
+  }
+}
+
+const UK_POSTCODE = /^[A-Z]{1,2}\d[A-Z\d]?(?:\s?\d[A-Z]{2})?$/;
+
+function lessonEnquirySource(args: Record<string, unknown>, phone: string | undefined): AdiEnquirySource {
+  const area = str(args.postcode_or_area);
+  const postcode = area && UK_POSTCODE.test(area.toUpperCase()) ? area : undefined;
+  const theory = str(args.theory_passed);
+  const notes = [
+    postcode ? undefined : area ? `Pickup area: ${area}` : undefined,
+    args.age_under_18 === true ? "Under 18" : undefined,
+    str(args.parent_name) ? `Parent or guardian: ${str(args.parent_name)}` : undefined,
+    str(args.parent_number) ? `Parent or guardian number: ${str(args.parent_number)}` : undefined,
+    str(args.experience) ? `Experience: ${str(args.experience)?.replaceAll("_", " ")}` : undefined,
+    str(args.provisional_licence) ? `Provisional licence: ${str(args.provisional_licence)}` : undefined,
+    str(args.test_booked) && str(args.test_booked) !== "not_asked"
+      ? `Practical test: ${str(args.test_booked)}`
+      : undefined,
+    str(args.message),
+  ]
+    .filter((line): line is string => Boolean(line))
+    .join(". ");
+  const transmission = str(args.transmission)?.replaceAll("_", " ");
+  return {
+    name: str(args.name),
+    phone,
+    lesson_type: transmission,
+    pickup_postcode: postcode,
+    lesson_availability: str(args.preferred_times),
+    theory_passed: theory && theory !== "not_asked" ? theory : undefined,
+    notes: notes || undefined,
   };
 }
 

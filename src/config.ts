@@ -130,6 +130,16 @@ export const config = {
     return process.env.ADI_DUALCONTROL_FORM_KEY?.trim() || "";
   },
   /**
+   * DualControl form for Formula Jon phone enquiries. Unset uses the ADI chat
+   * key, which is Formula Jon's public enquiry form. An empty value turns the
+   * voice copy off and leaves the website chat on that same key.
+   */
+  get formulaJonDualControlFormKey(): string {
+    const raw = process.env.FORMULA_JON_DUALCONTROL_FORM_KEY;
+    if (raw === undefined) return this.adiDualControlFormKey;
+    return raw.trim();
+  },
+  /**
    * Formula Jon's Twilio number, in E.164. Empty until the 01737 number is
    * bought and this variable is set. Calls are not routed there before then.
    */
