@@ -23,7 +23,7 @@ import { buildXaiBody, readModelOutput, type Completer } from "../src/mirra-xai.
 import { listLeads, notifyGrant, type LeadRecord } from "../src/notify.js";
 
 const APPROVED_AMBER_SCRIPT =
-  "533c6e5f6be143e9b6cf560970aa8302c9dd47b5bbbfff733858eb9c128fd5d1";
+  "0403b38a4e1d969593897f95c0ac9651f790c22f8cb1e0ea850f86ea6500497d";
 
 test("Amber's approved script is unchanged and Mirra quotes the same facts", () => {
   const hash = crypto.createHash("sha256").update(AMBER_INSTRUCTIONS).digest("hex");
@@ -42,6 +42,35 @@ test("Amber's approved script is unchanged and Mirra quotes the same facts", () 
   assert.equal(mentionsUnknownPrice("That would be £1,500."), true);
   assert.equal(mentionsUnknownPrice("It is $299."), true);
   assert.equal(mentionsUnknownPrice(`Franchise is ${PRICES.franchise}.`), false);
+  assert.match(facts, /Turn local searches into driving students/);
+  assert.match(facts, /5 or more instructors/);
+  assert.match(facts, /franchises/);
+  assert.match(facts, /up to three areas/);
+  assert.match(AMBER_INSTRUCTIONS, /not "pupils"/);
+  assert.match(mirra, /not "pupils"/);
+  assert.doesNotMatch(facts, /pupils/);
+  assert.doesNotMatch(facts, /page is coming/i);
+  assert.match(facts, /ChatGPT Business Hub/);
+  assert.match(facts, /AI Chat Bot \(Mirra\)/);
+  assert.match(facts, /answers calls 24\/7, takes enquiries and emails a summary after every call/);
+  assert.match(facts, /There is no published price/);
+  assert.match(mirra, /You may quote the published AI Voice Receptionist prices/);
+  assert.doesNotMatch(mirra, /Do not quote a price for AI Voice Receptionist/);
+  assert.equal(
+    mentionsUnknownPrice(
+      `Entry is ${PRICES.voiceEntry} a month for 100 minutes, then ${PRICES.voiceMinuteEntry} a minute. ` +
+        `200 minutes is ${PRICES.voice200}, then ${PRICES.voiceMinute200} a minute. ` +
+        `300 minutes is ${PRICES.voice300}, then ${PRICES.voiceMinute300} a minute. ` +
+        `Set-up is ${PRICES.voiceSetup}. ChatGPT Business Hub is ${PRICES.chatgptHub}. ` +
+        `An extra Starter area is ${PRICES.seoExtraArea} a month.`,
+    ),
+    false,
+  );
+  assert.equal(mentionsUnknownPrice("Set-up is £49, or £49.00. An extra area is £30 a month."), false);
+  assert.equal(mentionsUnknownPrice("After the included minutes it is £0.30, £0.25 or £0.20 a minute."), false);
+  assert.equal(mentionsUnknownPrice("It is 30 pence a minute after that."), false);
+  assert.equal(mentionsUnknownPrice("That overage is 15p a minute."), true);
+  assert.equal(mentionsUnknownPrice("The chat bot is £19.99 a month."), true);
 });
 
 test("chat requests stay on the agency facts and do not enable web search", () => {
@@ -255,6 +284,11 @@ test("conversation length and invented prices never reach the visitor as fact", 
     finalReply("The five-page website is £299.99 at the moment. 😊", []),
     "The five-page website is £299.99 at the moment.",
   );
+  const quoted =
+    `Amber is ${PRICES.voiceEntry} a month, then ${PRICES.voiceMinuteEntry} a minute, with a ${PRICES.voiceSetup} set-up. ` +
+    `ChatGPT Business Hub is ${PRICES.chatgptHub}. An extra area is ${PRICES.seoExtraArea}.`;
+  assert.equal(finalReply(quoted, []), quoted);
+  assert.match(finalReply("The chat bot is £19.99 a month, then 15p.", []), /only quote the prices published/);
 });
 
 test("the widget is one script, scoped, and the chat endpoint enforces origin and the lead read", async () => {

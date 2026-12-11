@@ -22,7 +22,7 @@ export const AGENCY = {
 
 /** Service names Amber is told to prefer, in the approved order. */
 export const SERVICE_NAMES =
-  "Local SEO Strategy, Industry Link Building, Technical SEO & Audits, Website Design for Driving Schools, Google Maps, Social Media Management, Review Management, Google Business Profile, Website Hosting, Content Marketing, Generative Engine Optimisation, ADI Review Pack";
+  "Local SEO Strategy, Industry Link Building, Technical SEO & Audits, Website Design for Driving Schools, Google Maps, Social Media Management, Review Management, Google Business Profile, Website Hosting, Content Marketing, Generative Engine Optimisation, ADI Review Pack, ChatGPT Business Hub, AI Chat Bot (Mirra)";
 
 /** Prices either assistant may quote. Nothing else. */
 export const PRICES = {
@@ -36,18 +36,37 @@ export const PRICES = {
   seoStarter: "£129.99",
   seoGrowth: "£179.99",
   seoScale: "£249.99",
+  seoExtraArea: "£30.00",
   dcPro: "£11.99",
   dcFranchise: "£13.99",
   dcExtra: "£9.99",
+  voiceEntry: "£24.99",
+  voice200: "£44.99",
+  voice300: "£59.99",
+  voiceSetup: "£49",
+  voiceMinuteEntry: "30p",
+  voiceMinute200: "25p",
+  voiceMinute300: "20p",
+  chatgptHub: "£49",
 } as const;
 
-/** Canonical pound amounts derived from PRICES, for checking a reply did not invent one. */
+/**
+ * Canonical amounts derived from PRICES, for checking a reply did not invent one.
+ * Pound prices are stored as "pounds.pence" (a whole-pound price such as £49 is "49.00").
+ * A per-minute rate such as 30p is stored as "30p" and as "0.30", so £0.30 is the same rate.
+ */
 export function knownPriceAmounts(): Set<string> {
   const amounts = new Set<string>();
   for (const value of Object.values(PRICES)) {
-    const match = /^£(\d{1,3}(?:,\d{3})*|\d+)\.(\d{2})$/.exec(value);
-    if (!match) continue;
-    amounts.add(`${match[1].replace(/,/g, "")}.${match[2]}`);
+    const pounds = /^£(\d{1,3}(?:,\d{3})*|\d+)(?:\.(\d{2}))?$/.exec(value);
+    if (pounds) {
+      amounts.add(`${pounds[1].replace(/,/g, "")}.${pounds[2] ?? "00"}`);
+      continue;
+    }
+    const pence = /^(\d{1,3})p$/.exec(value);
+    if (!pence) continue;
+    amounts.add(`${pence[1]}p`);
+    amounts.add(`0.${pence[1].padStart(2, "0")}`);
   }
   return amounts;
 }
@@ -55,17 +74,26 @@ export function knownPriceAmounts(): Set<string> {
 const KNOWN_PRICES = knownPriceAmounts();
 
 /**
- * True when text states a pound amount that is not one of PRICES.
+ * True when text states a price that is not one of PRICES.
+ * A whole-pound quote such as £49 is allowed when the published price is £49 or £49.00.
+ * A per-minute rate is allowed as 30p, 30 pence, or £0.30 when that rate is in PRICES.
  * A dollar amount is treated the same way: the agency quotes pounds only.
  */
 export function mentionsUnknownPrice(text: string): boolean {
   if (/\$\s?\d/.test(text)) return true;
-  const re = /£\s?(\d{1,3}(?:,\d{3})*|\d+)(?:\.(\d{1,2}))?/g;
-  for (const match of text.matchAll(re)) {
+  const pounds = /£\s?(\d{1,3}(?:,\d{3})*|\d+)(?:\.(\d{1,2}))?/g;
+  for (const match of text.matchAll(pounds)) {
     const whole = match[1].replace(/,/g, "");
     const decimals = match[2];
     const canonical = decimals === undefined ? whole : `${whole}.${(decimals + "00").slice(0, 2)}`;
-    if (!KNOWN_PRICES.has(canonical)) return true;
+    const allowed =
+      KNOWN_PRICES.has(canonical) ||
+      (decimals === undefined && KNOWN_PRICES.has(`${whole}.00`));
+    if (!allowed) return true;
+  }
+  const pence = /(?<![\d.])(\d{1,3})(?:p\b|\s+pence\b)/gi;
+  for (const match of text.matchAll(pence)) {
+    if (!KNOWN_PRICES.has(`${match[1]}p`)) return true;
   }
   return false;
 }
@@ -112,9 +140,9 @@ Only quote these. Do not invent others. If a price or package is not listed, say
 - Franchise: ${PRICES.franchise} — larger set-up; offer a callback with a member of our team for detail.
 
 ### Monthly local SEO plans
-- Starter: ${PRICES.seoStarter} per month (solo instructors; includes Google Business Profile optimisation, local keyword research, ADI Review Pack, one Google Business update per month, and related items as on the website).
-- Growth: ${PRICES.seoGrowth} per month (small schools; two areas/locations and related extras as on the website).
-- Scale: ${PRICES.seoScale} per month — for driving schools with 5 or more instructors (three areas/locations and related extras as on the website).
+- Starter: ${PRICES.seoStarter} per month (solo instructors; includes Google Business Profile optimisation, local keyword research, ADI Review Pack, one Google Business update per month, and related items as on the website). Extra areas can be added for ${PRICES.seoExtraArea} a month.
+- Growth: ${PRICES.seoGrowth} per month (small schools; covers two areas, with exclusivity so we will not work with another driving school within a 1 mile radius, and related extras as on the website).
+- Scale: ${PRICES.seoScale} per month — for driving schools with 5 or more instructors and for franchises, covering up to three areas, with exclusivity so we will not work with another driving school within a 2 mile radius, and related extras as on the website.
 - Monthly plans can be cancelled with 30 days' written notice.
 - Do not guarantee rankings; explain ethical, best-practice work over time.
 
@@ -125,8 +153,21 @@ Only quote these. Do not invent others. If a price or package is not listed, say
 - Brief description only beyond that; offer a callback for a walkthrough.
 
 ### AI Voice Receptionist
-- The same kind of phone agent you are, for driving schools.
-- A web page with full details is coming. Do not quote a price. Offer a callback with a member of our team.
+- The same kind of phone agent you are, for driving schools. She answers calls 24/7, takes enquiries and emails a summary after every call.
+- Entry: ${PRICES.voiceEntry} a month for 100 minutes, then ${PRICES.voiceMinuteEntry} a minute.
+- 200 minutes: ${PRICES.voice200} a month, then ${PRICES.voiceMinute200} a minute.
+- 300 minutes: ${PRICES.voice300} a month, then ${PRICES.voiceMinute300} a minute.
+- One-off ${PRICES.voiceSetup} set-up, done within 48 hours.
+- Rolling monthly plan, with 30 days' notice to cancel. No VAT is added.
+- Calls are recorded and transcribed, held for 30 days, then deleted.
+- For more detail, offer a callback with a member of the team.
+
+### ChatGPT Business Hub
+- We claim and set up your driving school's ChatGPT Business Hub profile so it shows accurate details. ${PRICES.chatgptHub} one-off set-up.
+
+### AI Chat Bot (Mirra)
+- An AI chat assistant set up on the driving school's website. She answers questions while the instructor is teaching and passes every enquiry to them.
+- There is no published price. Do not quote one. Offer a callback with a member of the team.
 
 ### Also offered (brief description; exact package detail → callback)
 - Local SEO Strategy and Google Business Profile management
