@@ -1,0 +1,157 @@
+# Amber automated set-up: runbook
+
+This is the groundwork checklist for the AI voice receptionist sold to UK driving schools. Nothing in this list has been bought, created or changed in a live account. Grant does every task below. The service on Render is unchanged until he merges the pull request, and even then the new module stays off until `RECEPTIONIST_ENABLED` is set.
+
+Say "pupils" in Driving School Solutions copy. Amber's own call script on the existing DSS number still says "driving students". Do not change that number.
+
+## Do not do these
+
+- Do not push or merge to `main`. Render deploys from `main`.
+- Do not buy a Twilio number, create a Stripe product, create a Supabase project, or change Render, xAI, DNS or WordPress from this work.
+- Do not touch `+442081941993`, its trunk, its xAI registration, or `XAI_WEBHOOK_SECRET`.
+- Do not put a secret in git, in this file, or in WordPress. Environment variables are named only.
+
+## Baseline before this branch
+
+On commit `cb8caa7` (main, before any change on this branch): `npm ci`, `npm run typecheck` and `npm test` passed. 83 tests, 0 failed.
+
+## 1. Twilio (Grant)
+
+Use the Driving School Solutions Limited business account. The individual account's approved bundle cannot be moved, and new client numbers do not go on it.
+
+- [ ] Confirm the business account is funded.
+- [ ] Create an API key (SID and secret). Prefer the API key to the auth token. Store it only in Render, as `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID` and `TWILIO_API_KEY_SECRET`.
+- [ ] Submit a UK **local** regulatory bundle, flagged as an independent software vendor, with "assigning numbers to end customers" set to Yes. The code never creates or edits a bundle. Approval can take up to 3 business days. Put the approved bundle SID in `TWILIO_LOCAL_BUNDLE_SID`.
+- [ ] Submit a UK **mobile** bundle the same way, for the fallback when local stock runs short. Put it in `TWILIO_MOBILE_BUNDLE_SID`.
+- [ ] Add the address the number type needs. Put it in `TWILIO_ADDRESS_SID`.
+- [ ] Choose a test caller number on the business account. Put it in `TWILIO_TEST_CALLER_NUMBER` (E.164). Add any extra numbers that may call a client before go-live, comma-separated, in `TEST_ALLOWED_NUMBERS`.
+- [ ] Confirm with Twilio which local area codes accept any UK address, and that the business-account bundle can be reused across client numbers. The default area code in code is `01737` (Reigate) until that list is confirmed. Set `LOCAL_AREA_CODES` if the list is different.
+- [ ] Leave `PROVISIONING_DRY_RUN` unset or `true` until a pilot is explicitly approved. Real purchases happen only when Grant sets it to `false`.
+
+## 2. Stripe, test mode first (Grant)
+
+Live keys are set only by Grant in Render, and only when he is ready. Development uses test mode.
+
+- [ ] Create three recurring monthly GBP prices, with tax behaviour left unset and Stripe Tax off. There is no set-up fee and no metered price.
+  - Entry, £24.99, 100 minutes, price id in `STRIPE_PRICE_ENTRY`
+  - 200 Minutes, £44.99, 200 minutes, price id in `STRIPE_PRICE_PLAN200`
+  - 300 Minutes, £59.99, 300 minutes, price id in `STRIPE_PRICE_PLAN300`
+- [ ] Set the terms of service URL in the Stripe dashboard (Checkout asks the customer to accept it).
+- [ ] Turn on Stripe smart retries and Stripe's dunning emails. The product decision is a 7-day grace, then Amber pauses on day 8.
+- [ ] Create a Customer Portal configuration that allows cancellation at the end of the billing period, with one optional exit-reason question. Put the configuration id in `STRIPE_PORTAL_CONFIGURATION_ID`.
+- [ ] For a trial Checkout Session, confirm the current parameter for "if there is no payment method at the end of the trial, pause the subscription" (`trial_settings.end_behavior.missing_payment_method` = `pause`). Do not assume an older parameter name.
+- [ ] Put the secret key in `STRIPE_SECRET_KEY` and the webhook signing secret in `STRIPE_WEBHOOK_SECRET`.
+- [ ] Leave `STRIPE_ALLOW_PROMO_CODES` unset (default false) unless Formula Jon's pilot needs a discount code.
+- [ ] Top-up packs do not need Stripe Prices. The code sends an inline price. Decided prices, in pounds: 50 minutes £15.00 / £12.50 / £10.00 and 100 minutes £30.00 / £25.00 / £20.00 for Entry / 200 Minutes / 300 Minutes.
+
+Overage (30p, 25p and 20p a minute) is recorded in the database. Do not create Stripe charges for overage until Grant confirms how it is billed (a line on the next invoice, or a separate invoice). That charging step is not in this pull request.
+
+## 3. Supabase (Grant)
+
+Create a **new** project in the existing Driving School Solutions organisation (the same organisation as DualControl's ADI-PRO). Do not use the ADI-PRO project. Do not upgrade the plan. Free is £0 while building. An upgrade to Pro, which is what adds backups, needs a separate yes before go-live.
+
+- [ ] Region: London, or another EU region if London is not offered.
+- [ ] Free projects pause after a week without use. Open the project occasionally while it is on the free plan, or plan the Pro upgrade before go-live.
+- [ ] The free plan does not include daily backups. Pro includes 7 days of daily backups. Point-in-time recovery is a paid add-on and is not assumed.
+- [ ] Copy the **session-mode pooler** connection string (port 5432 on the pooler host), not the direct host. The direct host may be IPv6-only. Put it in `DATABASE_URL`. It should request TLS (`sslmode=require` is fine; the service still verifies the certificate).
+- [ ] Do not put the Supabase service role key on the Amber service.
+- [ ] After the first migration has run, create a dedicated login role for the service, not the `postgres` superuser. Choose the password in the Supabase dashboard and keep it only inside `DATABASE_URL`.
+
+```sql
+create role amber_service login password '<chosen in the dashboard, never in git>';
+grant connect on database postgres to amber_service;
+grant usage, create on schema public to amber_service;
+grant all privileges on all tables in schema public to amber_service;
+grant all privileges on all sequences in schema public to amber_service;
+alter default privileges in schema public grant all on tables to amber_service;
+alter default privileges in schema public grant all on sequences to amber_service;
+alter role amber_service bypassrls;
+```
+
+Row level security is enabled on every table, with no policies for `anon` or `authenticated`, so the Data API cannot read client data. `amber_service` needs `BYPASSRLS` (or must own the tables) because there is deliberately no policy for it. The companion app's access rules are designed with that app, not here.
+
+`DATABASE_POOLER_MODE` defaults to `session`. Do not set `transaction`. The `pg` driver sends parameters with prepared statements, which Supabase's transaction-mode pooler rejects.
+
+## 4. Render (Grant)
+
+The blueprint lists the new variable names with `sync: false`. Merging to `main` is a production deploy. Do that only when you mean to. Leave `RECEPTIONIST_ENABLED` unset or `false` until you want the module. While it is off, the service does not need `DATABASE_URL` and does not run migrations.
+
+Set values in the Render dashboard for the Frankfurt service. Do not commit them.
+
+Before any real client email, set SPF, DKIM and DMARC for `NOTIFY_FROM_EMAIL`. That is a DNS change for Grant. This work does not change DNS.
+
+`PUBLIC_BASE_URL` stays the Render address until a hostname such as `app.drivingschoolsolutions.co.uk` is decided. Do not change DNS for that here.
+
+## 5. xAI (Grant)
+
+No change in this pull request. Do not call the live xAI or Twilio APIs for the existing DSS number.
+
+When a later milestone registers a client number, the webhook URL is:
+
+`${PUBLIC_BASE_URL}/webhooks/xai/incoming/<client id>`
+
+The existing route `POST /webhooks/xai/incoming` stays as it is.
+
+## 6. What is already decided
+
+Prices £24.99 / £44.99 / £59.99, allowances 100 / 200 / 300 minutes, no VAT, no set-up fee. Paid plans keep answering past the allowance and bill overage at 30p / 25p / 20p, with an optional monthly spending limit. Top-up minutes last 90 days. Trial is 7 days, no card, Entry features, 30 minutes, one per school and email. Numbers are local first (areas that accept any UK address), mobile as fallback, and return to a pool rather than to Twilio. Cancellation is self-serve in the Stripe Customer Portal; the plan runs to the end of the paid month. DualControl posts are for Pro and Franchise schools only. The website scan is in version one. Google Business Profile is stored as a link only.
+
+## 7. Still open (defaults are in code)
+
+| Item | Default until you decide |
+| --- | --- |
+| Transfer-number ownership check | Off. Format rules only. `VERIFY_TRANSFER_NUMBER` |
+| Bank holidays for a school's transfers | Off. `BANK_HOLIDAYS_ENABLED` |
+| Promotion codes | Off. `STRIPE_ALLOW_PROMO_CODES` |
+| Copy of a school's call data to Grant | Off. `CLIENTS_COPY_DSS` |
+| How overage is charged in Stripe | Ledger only. No Stripe charge until you confirm |
+| Bounds a school may set on the spending limit | Not built yet |
+| Whether `+44118` should also refuse Reading 0118 numbers | The spec's directory rule refuses that prefix. Say if Reading numbers must be allowed |
+| Reserved receptionist names | Mirra, Alexa, Siri, Cortana, Google Assistant. Amber is allowed. `RESERVED_ASSISTANT_NAMES` |
+| Per-client webhook rate | 60 a minute. `CLIENT_WEBHOOK_RATE_PER_MINUTE` |
+| Pool size | 5 connections. `DATABASE_POOL_MAX` |
+| Hostname for the hosted pages | The Render address |
+| Sub-processors' international transfer terms, and xAI retention and training terms | Not verified. Do not state them as facts in customer copy |
+| REFER transfer cost, bundle approval time, Business Profile API pricing | Not verified |
+
+## 8. Data we will hold (once the module is on)
+
+For each school: contact and school details, the receptionist settings, plan and status. For callers: numbers, names, enquiry details, call metadata, transcripts and summaries, for `retention_days` (default 30). Stripe customer ids only; card data never touches this service. Twilio and xAI identifiers. Webhook secrets and DualControl form keys are encrypted at rest.
+
+DSS remains the controller for its own Amber and Mirra enquiries. For a client school, the school is the controller and DSS is the processor. Do not use call content to train or market.
+
+## 9. If client data is at risk
+
+1. Stop the bleeding: pause the affected school in the admin area (once that exists), or set `RECEPTIONIST_ENABLED` false if the whole service is affected. Do not delete the database.
+2. List affected `client_id` values from `audit_log` and `calls` for the window. Record counts, not transcripts, in the notes you keep.
+3. Tell the affected schools without undue delay, as their processor. Tell the ICO if the incident meets the threshold. Grant decides; this file is not legal advice.
+4. Rotate `APP_ENCRYPTION_KEY` only with a plan to re-encrypt stored secrets. Rotating it without a migration makes stored secrets unreadable.
+5. Write an `audit_log` note of what was done, with counts only.
+
+## 10. How to test this branch
+
+Database tests skip, with a clear message, when `TEST_DATABASE_URL` is unset. `npm test` still runs the existing suite.
+
+With Docker:
+
+```bash
+docker compose -f docker-compose.test.yml up -d
+TEST_DATABASE_URL=postgresql://amber@127.0.0.1:54329/amber_test npm test
+```
+
+That URL has no password. The database is only on your machine.
+
+Also run `npm run typecheck` and `npm run check-secrets`.
+
+## 11. Before milestone M3
+
+M3 is usage, overage and the spending limit. It should not start until Grant has reviewed this pull request. He does not need to merge it, and he should not merge it to `main` just to continue the build.
+
+Before M3, Grant should:
+
+1. Read the pull request, including the open items above, and say whether the defaults stand.
+2. Confirm that overage stays as a ledger only until he chooses the Stripe charging method. M3 must not create Stripe charges.
+3. Say if the directory-enquiry rule should stop refusing Reading 0118 numbers.
+4. Start the Twilio bundles and the Supabase project when he is ready. They are not required to write M3 against the local database. They are required before `RECEPTIONIST_ENABLED` is turned on in production, and the Stripe test prices are required before Checkout (M4).
+
+M3 is not started in this pull request.
