@@ -98,15 +98,15 @@ Prices £24.99 / £44.99 / £59.99, allowances 100 / 200 / 300 minutes, no VAT, 
 
 ## 7. Still open (defaults are in code)
 
-| Item | Default until you decide |
+| Item | Where it stands |
 | --- | --- |
-| Transfer-number ownership check | Off. Format rules only. `VERIFY_TRANSFER_NUMBER` |
-| Bank holidays for a school's transfers | Off. `BANK_HOLIDAYS_ENABLED` |
-| Promotion codes | Off. `STRIPE_ALLOW_PROMO_CODES` |
-| Copy of a school's call data to Grant | Off. `CLIENTS_COPY_DSS` |
-| How overage is charged in Stripe | Ledger only. No Stripe charge until you confirm |
+| Transfer-number ownership check | Confirmed 14 December 2026. Off. Format rules only. `VERIFY_TRANSFER_NUMBER` |
+| Bank holidays for a school's transfers | Confirmed. Off. `BANK_HOLIDAYS_ENABLED` |
+| Promotion codes | Confirmed. Off. `STRIPE_ALLOW_PROMO_CODES` |
+| Copy of a school's call data to Grant | Confirmed. Off. `CLIENTS_COPY_DSS` |
+| How overage is charged in Stripe | Confirmed for now: ledger only. The recorded shape is one item on the next monthly subscription invoice. No Stripe charge until you say to send it. |
 | Bounds a school may set on the spending limit | Not built yet |
-| Whether `+44118` should also refuse Reading 0118 numbers | The spec's directory rule refuses that prefix. Say if Reading numbers must be allowed |
+| Reading 0118 numbers | Confirmed. Allowed. Directory enquiries are 118 plus 3 digits only (`+44118XXX`). |
 | Reserved receptionist names | Mirra, Alexa, Siri, Cortana, Google Assistant. Amber is allowed. `RESERVED_ASSISTANT_NAMES` |
 | Per-client webhook rate | 60 a minute. `CLIENT_WEBHOOK_RATE_PER_MINUTE` |
 | Pool size | 5 connections. `DATABASE_POOL_MAX` |
@@ -143,15 +143,14 @@ That URL has no password. The database is only on your machine.
 
 Also run `npm run typecheck` and `npm run check-secrets`.
 
-## 11. Before milestone M3
+## 11. Before milestone M4
 
-M3 is usage, overage and the spending limit. It should not start until Grant has reviewed this pull request. He does not need to merge it, and he should not merge it to `main` just to continue the build.
+Grant answered the M3 questions on 14 December 2026. The defaults above stand. Overage is ledger-only. Reading 0118 numbers are allowed.
 
-Before M3, Grant should:
+M4 is Stripe Checkout and webhooks. It should not start until you have read the M3 notes on the pull request. Do not merge to `main` just to continue the build.
 
-1. Read the pull request, including the open items above, and say whether the defaults stand.
-2. Confirm that overage stays as a ledger only until he chooses the Stripe charging method. M3 must not create Stripe charges.
-3. Say if the directory-enquiry rule should stop refusing Reading 0118 numbers.
-4. Start the Twilio bundles and the Supabase project when he is ready. They are not required to write M3 against the local database. They are required before `RECEPTIONIST_ENABLED` is turned on in production, and the Stripe test prices are required before Checkout (M4).
+Before M4, the Stripe test prices, the terms URL and the Customer Portal configuration in section 2 are the account tasks. The trial card link in the minutes email points at `/amber/checkout?plan=entry` on `PUBLIC_BASE_URL` when that address is set. Checkout itself is M4. The top-up link in the 80% and 100% emails points at `/amber/topup`, which is also not served until Checkout.
 
-M3 is not started in this pull request.
+`prepareOverageCharge` records the unbilled total for a later invoice item on the next monthly subscription invoice. M4 must not turn that into a Stripe charge unless you confirm the leaning.
+
+The Twilio bundles and the Supabase project are still required before `RECEPTIONIST_ENABLED` is turned on. They are not required to write M4 against test keys and a local database.

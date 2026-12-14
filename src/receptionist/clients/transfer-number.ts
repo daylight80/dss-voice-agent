@@ -27,8 +27,8 @@ const SERVICE_PREFIXES = ["+44843", "+44844", "+44845", "+44870", "+44871", "+44
  * VERIFY_TRANSFER_NUMBER does not call Twilio. Ownership checks are not
  * built yet, so a valid number is still accepted and marked not_available.
  *
- * The directory rule follows the spec and refuses every number starting
- * +44118, which includes Reading 0118 numbers. See the pull request.
+ * Directory enquiries are 118 plus 3 digits (+44118XXX). Reading geographic
+ * numbers are +44118 plus 7 digits, and those are allowed.
  */
 export function checkTransferNumber(
   raw: string,
@@ -38,8 +38,8 @@ export function checkTransferNumber(
   if (!trimmed) return { ok: false, reason: "empty" };
   const e164 = toE164(trimmed);
   if (!e164 || !e164.startsWith("+44")) return { ok: false, reason: "not_uk" };
-  const digits = e164.slice(1);
-  if (digits.length !== 12) return { ok: false, reason: "not_uk" };
+  if (isDirectoryEnquiry(e164)) return { ok: false, reason: "directory" };
+  if (e164.slice(1).length !== 12) return { ok: false, reason: "not_uk" };
 
   const reason = classify(e164);
   if (reason) return { ok: false, reason };
@@ -79,9 +79,13 @@ export function transferRejectionMessage(reason: TransferRejectReason): string {
   }
 }
 
+/** 118 plus exactly 3 digits, such as 118500. Not a Reading 0118 number. */
+function isDirectoryEnquiry(e164: string): boolean {
+  return /^\+44118\d{3}$/.test(e164);
+}
+
 function classify(e164: string): TransferRejectReason | undefined {
   if (e164.startsWith("+449")) return "premium";
-  if (e164.startsWith("+44118")) return "directory";
   if (e164.startsWith("+4470")) return "personal";
   if (e164.startsWith("+4476")) return "pager";
   if (e164.startsWith("+44800") || e164.startsWith("+44808")) return "freephone";

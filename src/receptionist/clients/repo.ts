@@ -240,7 +240,7 @@ export async function insertCallRow(
 }
 
 export async function finishCall(
-  pool: pg.Pool,
+  pool: pg.Pool | pg.PoolClient,
   input: {
     xaiCallId: string;
     endedAt: Date;

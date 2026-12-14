@@ -7,6 +7,7 @@ import { parseFacts } from "../clients/facts.js";
 import { activeNumberForClient, getClient, latestApprovedScript } from "../clients/repo.js";
 import type { ReceptionistRuntime } from "../runtime.js";
 import { acquireClientSlot, releaseClientSlot } from "./concurrency.js";
+import { answerModeForClient } from "./usage.js";
 import { hangupXaiCall } from "./hangup.js";
 import { joinClientCall } from "./session.js";
 
@@ -123,6 +124,10 @@ export async function handleClientIncoming(
     return;
   }
 
+  const limited =
+    client.status === "active" && (await answerModeForClient(runtime.pool, client, runtime.now?.() ?? new Date())) === "limited";
+  if (limited) console.log("[receptionist] short script", clientId);
+
   if (!acquireClientSlot(clientId, receptionistConfig.maxConcurrentCallsPerClient)) {
     console.error("[receptionist] concurrent call limit", clientId);
     acknowledge(res, callId);
@@ -142,6 +147,7 @@ export async function handleClientIncoming(
           script,
           toE164: activeNumber.e164,
           isTest: client.status !== "active",
+          limited,
           connect: runtime.connect,
           now: runtime.now,
           fetchImpl: runtime.fetchImpl,

@@ -17,10 +17,13 @@ import {
 } from "../clients/repo.js";
 import type { ApprovedScript } from "../clients/repo.js";
 import type { ClientFacts } from "../clients/facts.js";
+import { withTransaction } from "../db/pool.js";
 import { clientOfficeOpen, CLIENT_REPLACE, greetingForCall, instructionsForCall } from "../script/render.js";
+import { LIMITED_CALL_SECONDS, limitedGreetingHint, limitedInstructions } from "../script/limited.js";
 import { redactUnknownPrices } from "../script/guard.js";
 import { billableMinutes } from "./billing.js";
 import { releaseClientSlot } from "./concurrency.js";
+import { applyCallUsage, dispatchUsageAlerts, isOnTrial } from "./usage.js";
 import { hangupXaiCall } from "./hangup.js";
 import { CLIENT_TOOLS } from "./tools.js";
 
@@ -31,6 +34,8 @@ export type ClientSessionDeps = {
   script: ApprovedScript;
   toE164: string;
   isTest: boolean;
+  /** Trial minutes or the spending limit are already used. Message only, not billed. */
+  limited?: boolean;
   connect?: JoinOptions["connect"];
   now?: () => Date;
   fetchImpl?: typeof fetch;
@@ -62,17 +67,20 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
 
   const allowedPence = deps.facts.prices.map((price) => price.amount_pence);
   const fetchImpl = deps.fetchImpl ?? fetch;
+  const limited = deps.limited === true;
+  const schoolName = deps.facts.school_name;
+  const assistantName = deps.facts.assistant_name;
 
   return joinCall(meta, {
     connect: deps.connect,
     now: deps.now,
     profile: {
-      speakerLabel: deps.facts.assistant_name,
+      speakerLabel: assistantName,
       voice: deps.client.voice || "eve",
-      tools: CLIENT_TOOLS,
+      tools: limited ? CLIENT_TOOLS.filter((tool) => tool.name === "leave_message") : CLIENT_TOOLS,
       keyterms: deps.script.keyterms,
       replace: CLIENT_REPLACE,
-      maxCallSeconds: receptionistConfig.maxCallSeconds,
+      maxCallSeconds: limited ? LIMITED_CALL_SECONDS : receptionistConfig.maxCallSeconds,
       hangup: (callId) => hangupXaiCall(callId, fetchImpl),
       start: () => {
         void ensureCall().catch((err: unknown) => {
@@ -85,15 +93,18 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
         return lookupMemory(deps.pool, deps.client.id, e164);
       },
       buildInstructions: ({ callerNumber, memory, now }) =>
-        instructionsForCall({
-          base: deps.script.instructions,
-          facts: deps.facts,
-          now,
-          callerNumber,
-          memory,
-          bankHolidays: receptionistConfig.bankHolidaysEnabled,
-        }),
-      buildGreeting: (memory, now) => greetingForCall({ facts: deps.facts, now, memory }),
+        limited
+          ? limitedInstructions(schoolName, assistantName)
+          : instructionsForCall({
+              base: deps.script.instructions,
+              facts: deps.facts,
+              now,
+              callerNumber,
+              memory,
+              bankHolidays: receptionistConfig.bankHolidaysEnabled,
+            }),
+      buildGreeting: (memory, now) =>
+        limited ? limitedGreetingHint(schoolName, assistantName) : greetingForCall({ facts: deps.facts, now, memory }),
       handleTool: async ({ name, args, callerNumber, now }) => {
         if (name === "transfer_call") {
           return transferToSchool(meta.callId, deps, args, now, fetchImpl);
@@ -190,16 +201,40 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
               return { ...summarised, summary: redactUnknownPrices(summarised.summary, allowedPence) };
             },
             persist: async (record) => {
-              await finishCall(deps.pool, {
-                xaiCallId: meta.callId,
-                endedAt,
-                durationSeconds: record.durationSeconds,
-                billableMinutes: billableMinutes(record.durationSeconds, deps.isTest),
-                outcome: record.outcome,
-                summary: record.summary,
-                transcript: { lines: redactedLines, tools: record.tools },
+              const minutes = billableMinutes(record.durationSeconds, deps.isTest || limited);
+              const now = endedAt;
+              const alerts = await withTransaction(deps.pool, async (client) => {
+                await finishCall(client, {
+                  xaiCallId: meta.callId,
+                  endedAt,
+                  durationSeconds: record.durationSeconds,
+                  billableMinutes: minutes,
+                  outcome: record.outcome,
+                  summary: record.summary,
+                  transcript: { lines: redactedLines, tools: record.tools },
+                });
+                if (minutes <= 0) return null;
+                return applyCallUsage(client, {
+                  clientId: deps.client.id,
+                  plan: deps.client.plan,
+                  minutes,
+                  now,
+                  trial: isOnTrial(deps.client, now),
+                  spendingLimitPence: deps.client.spending_limit_pence,
+                });
               });
-              if (deps.isTest || !callerNumber) return;
+              if (alerts?.applied) {
+                await dispatchUsageAlerts(alerts, {
+                  schoolName,
+                  schoolEmails: deps.facts.notify_emails,
+                  now,
+                  clientId: deps.client.id,
+                  pool: deps.pool,
+                }).catch((err: unknown) => {
+                  console.error(`[call ${meta.callId}] usage email failed`, err instanceof Error ? err.message : "error");
+                });
+              }
+              if (deps.isTest || limited || !callerNumber) return;
               const name = callerNameFromTools(tools);
               if (!name) return;
               await rememberCaller(deps.pool, {

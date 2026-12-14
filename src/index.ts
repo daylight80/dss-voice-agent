@@ -14,6 +14,7 @@ import { createReceptionistRouter } from "./receptionist/routes.js";
 import { assertReceptionistReady, receptionistConfig } from "./receptionist/config.js";
 import { createPool } from "./receptionist/db/pool.js";
 import { runStartupMigrations } from "./receptionist/db/migrate.js";
+import { sendTopupExpiryReminders } from "./receptionist/calls/usage.js";
 import type { ReceptionistRuntime } from "./receptionist/runtime.js";
 
 export type AppOptions = {
@@ -148,6 +149,14 @@ async function start(): Promise<void> {
       pool,
       encryptionKey: receptionistConfig.encryptionKey(),
     };
+    const remind = () => {
+      void sendTopupExpiryReminders(pool).catch((err: unknown) => {
+        console.error("[usage] top-up reminder failed", err instanceof Error ? err.message : "error");
+      });
+    };
+    remind();
+    const reminder = setInterval(remind, 24 * 60 * 60 * 1000);
+    reminder.unref?.();
   }
 
   void startBankHolidayRefresh({
