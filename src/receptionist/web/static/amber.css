@@ -1,0 +1,10 @@
+/* Hosted Amber pages. Flat brand colours. No gradients, no shadows. */
+:root {
+  --blue: #4786ee;
+  --coral: #ff7851;
+  --violet: #8559e6;
+  --navy: #0b3665;
+  color: var(--navy);
+  background: #ffffff;
+  font-family: Urbanist, sans-serif;
+}

@@ -10,12 +10,19 @@ import { startPersonalDataRetention } from "./retention.js";
 import { createAdiRouter } from "./adi-routes.js";
 import { createMirraRouter, type MirraRuntime } from "./mirra-routes.js";
 import { startBankHolidayRefresh } from "./bank-holidays.js";
+import { createReceptionistRouter } from "./receptionist/routes.js";
+import { assertReceptionistReady, receptionistConfig } from "./receptionist/config.js";
+import { createPool } from "./receptionist/db/pool.js";
+import { runStartupMigrations } from "./receptionist/db/migrate.js";
+import type { ReceptionistRuntime } from "./receptionist/runtime.js";
 
 export type AppOptions = {
   /** Test hook. Production uses the xAI client and the process-wide limits. */
   mirra?: MirraRuntime;
   /** Test hook for ADI. Production uses the xAI client and ADI's own store. */
   adi?: MirraRuntime;
+  /** Per-school receptionist. Omitted, the new routes stay closed. */
+  receptionist?: ReceptionistRuntime;
 };
 
 export function createApp(options?: AppOptions): express.Express {
@@ -100,6 +107,7 @@ export function createApp(options?: AppOptions): express.Express {
 
   app.use("/mirra", createMirraRouter(options?.mirra));
   app.use("/adi", createAdiRouter(options?.adi));
+  app.use(createReceptionistRouter(options?.receptionist));
 
   app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     console.error("[http] unhandled error", err);
@@ -120,10 +128,32 @@ function isDirectRun(): boolean {
 }
 
 if (isDirectRun()) {
+  void start();
+}
+
+async function start(): Promise<void> {
+  let receptionist: ReceptionistRuntime | undefined;
+  if (receptionistConfig.enabled) {
+    try {
+      assertReceptionistReady();
+    } catch (err) {
+      console.error("[startup]", err instanceof Error ? err.message : "configuration error");
+      process.exit(1);
+    }
+    const pool = createPool(receptionistConfig.databaseUrl);
+    const migrated = await runStartupMigrations(pool);
+    if (!migrated) return;
+    receptionist = {
+      enabled: true,
+      pool,
+      encryptionKey: receptionistConfig.encryptionKey(),
+    };
+  }
+
   void startBankHolidayRefresh({
     cacheFile: path.join(config.dataDir, "bank-holidays.json"),
   });
-  const app = createApp();
+  const app = createApp({ receptionist });
   app.listen(config.port, "0.0.0.0", () => {
     console.log(
       `Amber voice agent listening on 0.0.0.0:${config.port} (DSS ${config.dssPhoneNumber}, voice=${config.voice})`,
