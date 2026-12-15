@@ -1,6 +1,7 @@
 import type pg from "pg";
 import { withTransaction } from "../db/pool.js";
 import type { ReceptionistMail } from "../runtime.js";
+import { expireFailedPayments } from "./billing.js";
 import { defaultStripeMail } from "./handle.js";
 import { expireTrials, remindTrials } from "./trial.js";
 
@@ -17,4 +18,6 @@ export async function runBillingMaintenance(
   for (const notice of reminders) await send(notice);
   const notices = await withTransaction(pool, (db) => expireTrials(db, now));
   for (const notice of notices) await send(notice);
+  const payments = await withTransaction(pool, (db) => expireFailedPayments(db, now));
+  for (const notice of payments) await send(notice);
 }

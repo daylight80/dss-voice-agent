@@ -37,14 +37,16 @@ Live keys are set only by Grant in Render, and only when he is ready. Developmen
   - 200 Minutes, £44.99, 200 minutes, price id in `STRIPE_PRICE_PLAN200`
   - 300 Minutes, £59.99, 300 minutes, price id in `STRIPE_PRICE_PLAN300`
 - [ ] Set the terms of service URL in the Stripe dashboard (Checkout asks the customer to accept it).
-- [ ] Turn on Stripe smart retries and Stripe's dunning emails. The product decision is a 7-day grace, then Amber pauses on day 8.
-- [ ] Create a Customer Portal configuration that allows cancellation at the end of the billing period, with one optional exit-reason question. Put the configuration id in `STRIPE_PORTAL_CONFIGURATION_ID`.
-- [ ] For a trial Checkout Session, confirm the current parameter for "if there is no payment method at the end of the trial, pause the subscription" (`trial_settings.end_behavior.missing_payment_method` = `pause`). Do not assume an older parameter name.
-- [ ] Put the secret key in `STRIPE_SECRET_KEY` and the webhook signing secret in `STRIPE_WEBHOOK_SECRET`.
+- [ ] For a trial Checkout Session, the code sets `payment_method_collection` to `if_required` and `subscription_data.trial_settings.end_behavior.missing_payment_method` to `pause`. That matches Stripe's current Checkout guide (checked 15 December 2026): a trial with no card pauses the subscription instead of cancelling it. No extra dashboard product is required for that behaviour. Stripe's own trial-ending reminder emails are optional; Amber sends its own.
+- [ ] Turn on Stripe smart retries and Stripe's dunning emails for a 7-day retry window. Amber keeps answering for those 7 days, then pauses on day 8. The number is held 30 days.
+- [ ] In Settings → Billing → Customer portal, allow customers to cancel at the end of the billing period. Add one optional cancellation-reason question. Copy the configuration id into `STRIPE_PORTAL_CONFIGURATION_ID`. If you leave it unset, Amber uses the account's default portal configuration.
+- [ ] Add a webhook endpoint pointing at `https://<the Render host>/amber/stripe/webhook`, listening for `checkout.session.completed`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated` and `customer.subscription.deleted`. Put the signing secret in `STRIPE_WEBHOOK_SECRET`.
+- [ ] Put the secret key in `STRIPE_SECRET_KEY` (test mode until you are ready for live). The price ids go in `STRIPE_PRICE_ENTRY`, `STRIPE_PRICE_PLAN200` and `STRIPE_PRICE_PLAN300`.
+- [ ] Set `PUBLIC_BASE_URL` to the service address and `WP_PRODUCT_URL` to the product page, so Checkout can send people back to the pricing section.
 - [ ] Leave `STRIPE_ALLOW_PROMO_CODES` unset (default false) unless Formula Jon's pilot needs a discount code.
 - [ ] Top-up packs do not need Stripe Prices. The code sends an inline price. Decided prices, in pounds: 50 minutes £15.00 / £12.50 / £10.00 and 100 minutes £30.00 / £25.00 / £20.00 for Entry / 200 Minutes / 300 Minutes.
 
-Overage (30p, 25p and 20p a minute) is recorded in the database. Do not create Stripe charges for overage until Grant confirms how it is billed (a line on the next invoice, or a separate invoice). That charging step is not in this pull request.
+Overage (30p, 25p and 20p a minute) is recorded in the database only. M4 does not create a Stripe charge or invoice item for it. The recorded shape, in `prepareOverageCharge`, is still one unbilled item for a later invoice. A spending limit, when a school sets one, is a whole number of pounds from £0 to £100, stored as pence. £0 means Amber takes no overage. No limit (the column left null) means Amber keeps answering and recording overage.
 
 ## 3. Supabase (Grant)
 
@@ -104,8 +106,8 @@ Prices £24.99 / £44.99 / £59.99, allowances 100 / 200 / 300 minutes, no VAT, 
 | Bank holidays for a school's transfers | Confirmed. Off. `BANK_HOLIDAYS_ENABLED` |
 | Promotion codes | Confirmed. Off. `STRIPE_ALLOW_PROMO_CODES` |
 | Copy of a school's call data to Grant | Confirmed. Off. `CLIENTS_COPY_DSS` |
-| How overage is charged in Stripe | Confirmed for now: ledger only. The recorded shape is one item on the next monthly subscription invoice. No Stripe charge until you say to send it. |
-| Bounds a school may set on the spending limit | Not built yet |
+| How overage is charged in Stripe | Confirmed. Ledger only. No Stripe charge. |
+| Bounds a school may set on the spending limit | Confirmed. Whole pounds from £0 to £100, stored as pence. £0 means no overage. |
 | Reading 0118 numbers | Confirmed. Allowed. Directory enquiries are 118 plus 3 digits only (`+44118XXX`). |
 | Reserved receptionist names | Mirra, Alexa, Siri, Cortana, Google Assistant. Amber is allowed. `RESERVED_ASSISTANT_NAMES` |
 | Per-client webhook rate | 60 a minute. `CLIENT_WEBHOOK_RATE_PER_MINUTE` |
@@ -143,14 +145,18 @@ That URL has no password. The database is only on your machine.
 
 Also run `npm run typecheck` and `npm run check-secrets`.
 
-## 11. Before milestone M4
+## 11. Milestone M4 (Stripe)
 
-Grant answered the M3 questions on 14 December 2026. The defaults above stand. Overage is ledger-only. Reading 0118 numbers are allowed.
+M4 is on this branch. Checkout, webhooks, the welcome page, top-ups, the 7-day trial, Customer Portal cancellation and the failed-payment timeline are in the code. Nothing has been created in a Stripe account.
 
-M4 is Stripe Checkout and webhooks. It should not start until you have read the M3 notes on the pull request. Do not merge to `main` just to continue the build.
+To try it end to end in Stripe test mode, after the checklist in section 2:
 
-Before M4, the Stripe test prices, the terms URL and the Customer Portal configuration in section 2 are the account tasks. The trial card link in the minutes email points at `/amber/checkout?plan=entry` on `PUBLIC_BASE_URL` when that address is set. Checkout itself is M4. The top-up link in the 80% and 100% emails points at `/amber/topup`, which is also not served until Checkout.
+1. Set `RECEPTIONIST_ENABLED=true` only on a non-production service, with `DATABASE_URL` pointing at the Supabase project and `APP_ENCRYPTION_KEY` set. Do not do this by merging to `main`.
+2. Open `/amber/checkout?plan=entry` for a paid plan, `/amber/checkout?plan=entry&trial=1` for the free trial, and `/amber/topup?t=<token>&pack=50` for a top-up. The trial card link in Amber's emails is `/amber/checkout?plan=entry`. The top-up link is `/amber/topup`.
+3. Use Stripe's CLI to forward test webhooks to `/amber/stripe/webhook`, or the dashboard endpoint from section 2. A successful payment lands on `/amber/welcome`. A trial with no card completes with Stripe's `payment_status` of `no_payment_required` (not `paid`); the welcome page accepts that.
+4. Cancel from the Customer Portal link (`/amber/billing/portal?t=...`). The plan runs to the end of the paid month. The optional exit reason is stored when Stripe sends it.
+5. A failed payment keeps Amber answering for 7 days. On day 8 Amber pauses and the number is held 30 days. Paying within those 30 days resumes the same number.
 
-`prepareOverageCharge` records the unbilled total for a later invoice item on the next monthly subscription invoice. M4 must not turn that into a Stripe charge unless you confirm the leaning.
+Overage is still not sent to Stripe.
 
-The Twilio bundles and the Supabase project are still required before `RECEPTIONIST_ENABLED` is turned on. They are not required to write M4 against test keys and a local database.
+The Twilio bundles and the Supabase project are still required before `RECEPTIONIST_ENABLED` is turned on for a real school. They are not required to run the automated tests.

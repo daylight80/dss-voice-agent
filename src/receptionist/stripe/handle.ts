@@ -9,6 +9,7 @@ import type { ReceptionistMail } from "../runtime.js";
 import { newToken } from "../tokens.js";
 import { planForPriceId } from "./checkout.js";
 import type { StripeGateway } from "./gateway.js";
+import { closeSubscription, expireFailedPayments, noteCancellation, recordPaymentFailed, resumePaidClient } from "./billing.js";
 import { clearTrialHold, findTrialBlock, lapseTrial, recordTrial, trialIdentity } from "./trial.js";
 
 export type StripeHandlerDeps = {
@@ -58,7 +59,9 @@ async function dispatchEvent(db: pg.PoolClient, event: Stripe.Event, deps: Strip
   const object = asRecord(event.data?.object) ?? {};
   if (event.type === "checkout.session.completed") return checkoutCompleted(db, object, deps);
   if (event.type === "invoice.paid") return invoicePaid(db, object);
+  if (event.type === "invoice.payment_failed") return paymentFailed(db, object, deps.now());
   if (event.type === "customer.subscription.updated") return subscriptionUpdated(db, object, deps.now());
+  if (event.type === "customer.subscription.deleted") return subscriptionDeleted(db, object, deps.now());
   return [];
 }
 
@@ -230,8 +233,62 @@ async function subscriptionUpdated(
   const metadata = asRecord(subscription.metadata);
   const trial = metadata?.trial === "true" || row.trial_ends_at != null || trialEnd != null;
   if (status === "paused" && trial) return lapseTrial(db, row.id, now);
-  if (status === "active") await clearTrialHold(db, row.id);
+  const details = asRecord(subscription.cancellation_details);
+  const cancelAtPeriodEnd = subscription.cancel_at_period_end === true;
+  if (cancelAtPeriodEnd || subscription.cancel_at_period_end === false) {
+    await noteCancellation(db, row.id, {
+      cancelAtPeriodEnd,
+      feedback: textOrNull(details?.feedback),
+      comment: textOrNull(details?.comment),
+    });
+  }
+  if (status === "active" && !cancelAtPeriodEnd) await clearTrialHold(db, row.id);
   return [];
+}
+
+async function paymentFailed(
+  db: pg.PoolClient,
+  invoice: Record<string, unknown>,
+  now: Date,
+): Promise<ReceptionistMail[]> {
+  const customerId = idOf(invoice.customer);
+  const subscriptionId = subscriptionIdOf(invoice);
+  const found = await findClient(db, customerId, subscriptionId);
+  if (!found) throw new Error("Invoice client is not ready");
+  return recordPaymentFailed(db, found, now);
+}
+
+async function subscriptionDeleted(
+  db: pg.PoolClient,
+  subscription: Record<string, unknown>,
+  now: Date,
+): Promise<ReceptionistMail[]> {
+  const subscriptionId = stringOf(subscription.id);
+  const customerId = idOf(subscription.customer);
+  const found = await findClient(db, customerId, subscriptionId);
+  if (!found) return [];
+  const details = asRecord(subscription.cancellation_details);
+  await closeSubscription(db, found, subscriptionId, now, {
+    feedback: textOrNull(details?.feedback),
+    comment: textOrNull(details?.comment),
+  });
+  return [];
+}
+
+async function findClient(db: pg.PoolClient, customerId: string | null, subscriptionId: string): Promise<string | undefined> {
+  if (!customerId && !subscriptionId) return undefined;
+  const found = await db.query<{ id: string }>(
+    `select id from clients
+     where ($1 <> '' and stripe_subscription_id = $1) or ($2 <> '' and stripe_customer_id = $2)
+     limit 1`,
+    [subscriptionId, customerId ?? ""],
+  );
+  return found.rows[0]?.id;
+}
+
+function textOrNull(value: unknown): string | null {
+  const text = stringOf(value).replace(/\s+/g, " ").trim().slice(0, 500);
+  return text || null;
 }
 
 function subscriptionPriceId(subscription: Record<string, unknown>): string {
@@ -325,6 +382,7 @@ async function invoicePaid(db: pg.PoolClient, invoice: Record<string, unknown>):
     [row.id, line.start],
   );
   if (previous.rows[0]) await prepareOverageCharge(db, previous.rows[0].id);
+  await resumePaidClient(db, row.id);
   return [];
 }
 

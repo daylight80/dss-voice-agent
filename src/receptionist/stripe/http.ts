@@ -5,7 +5,7 @@ import { receptionistConfig } from "../config.js";
 import { isPlanKey, topupPricePence, type PlanKey, type TopupMinutes } from "../plans.js";
 import type { ReceptionistRuntime } from "../runtime.js";
 import { hashToken, newToken } from "../tokens.js";
-import { sendParagraphs } from "../web/html.js";
+import { escapeHtml, sendPage, sendParagraphs } from "../web/html.js";
 import { planCheckout, priceIdFor, topupCheckout } from "./checkout.js";
 import { defaultStripeMail, receiveStripeEvent } from "./handle.js";
 import { constructStripeEvent } from "./verify.js";
@@ -211,6 +211,63 @@ export async function handleTopup(req: express.Request, res: express.Response, r
 
 export function handleTopupThanks(_req: express.Request, res: express.Response): void {
   sendParagraphs(res, 200, "Thanks", ["Thanks. Your top-up minutes will be added shortly."]);
+}
+
+/** GET has no side effect. POST opens the Stripe Customer Portal, where the school can cancel. */
+export async function handleBillingPortal(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
+  if (!allowPage(req, res)) return;
+  const token = typeof req.query.t === "string" ? req.query.t : "";
+  const now = runtime.now?.() ?? new Date();
+  const link = await runtime.pool.query<{ client_id: string; expires_at: Date }>(
+    `select client_id, expires_at from magic_links
+     where token_hash = $1 and purpose = 'billing' and client_id is not null`,
+    [hashToken(token)],
+  );
+  const row = link.rows[0];
+  if (!row || new Date(row.expires_at).getTime() <= now.getTime()) {
+    sendParagraphs(res, 400, "This link has expired", ["Use the latest billing link in your Amber email."]);
+    return;
+  }
+  if (req.method === "GET") {
+    const action = `/amber/billing/portal?t=${encodeURIComponent(token)}`;
+    sendPage(
+      res,
+      200,
+      "Manage billing",
+      `<p>You can update your card or cancel. The plan runs to the end of the paid month. There is no refund for a part month.</p>
+<form method="post" action="${escapeHtml(action)}">
+<button type="submit">Manage billing</button>
+</form>`,
+    );
+    return;
+  }
+  const client = await runtime.pool.query<{ stripe_customer_id: string | null }>(
+    "select stripe_customer_id from clients where id = $1",
+    [row.client_id],
+  );
+  const customerId = client.rows[0]?.stripe_customer_id;
+  const base = receptionistConfig.publicBaseUrl;
+  if (!runtime.stripe || !customerId || !base) {
+    sendParagraphs(res, 503, "Billing is not available yet", ["Please try again later."]);
+    return;
+  }
+  try {
+    const session = await runtime.stripe.createPortalSession({
+      customerId,
+      returnUrl: `${base}/amber/billing/return`,
+      ...(receptionistConfig.stripePortalConfigurationId
+        ? { configurationId: receptionistConfig.stripePortalConfigurationId }
+        : {}),
+    });
+    res.redirect(303, session.url);
+  } catch (err) {
+    console.error("[stripe] portal session failed", err instanceof Error ? err.message : "error");
+    sendParagraphs(res, 502, "Billing is not available yet", ["Please try again later."]);
+  }
+}
+
+export function handleBillingReturn(_req: express.Request, res: express.Response): void {
+  sendParagraphs(res, 200, "Billing", ["You can close this page and return to your email."]);
 }
 
 function allowPage(req: express.Request, res: express.Response): boolean {

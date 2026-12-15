@@ -1,7 +1,7 @@
 import express from "express";
 import { handleClientIncoming } from "./calls/handle-incoming.js";
 import type { ReceptionistRuntime } from "./runtime.js";
-import { handleCheckout, handleStripeWebhook, handleTopup, handleTopupThanks, handleWelcome } from "./stripe/http.js";
+import { handleBillingPortal, handleBillingReturn, handleCheckout, handleStripeWebhook, handleTopup, handleTopupThanks, handleWelcome } from "./stripe/http.js";
 
 /**
  * Routes under /amber, plus the per-client xAI webhook.
@@ -49,6 +49,36 @@ export function createReceptionistRouter(runtime?: ReceptionistRuntime): express
       return;
     }
     handleTopupThanks(_req, res);
+  });
+
+  router.get("/amber/billing/portal", (req, res) => {
+    if (!runtime?.enabled) {
+      res.status(404).type("text/plain").send("Not available");
+      return;
+    }
+    void handleBillingPortal(req, res, runtime).catch((err: unknown) => {
+      console.error("[stripe] billing portal failed", err instanceof Error ? err.message : "error");
+      if (!res.headersSent) res.status(500).type("text/plain").send("Billing failed");
+    });
+  });
+
+  router.post("/amber/billing/portal", (req, res) => {
+    if (!runtime?.enabled) {
+      res.status(404).type("text/plain").send("Not available");
+      return;
+    }
+    void handleBillingPortal(req, res, runtime).catch((err: unknown) => {
+      console.error("[stripe] billing portal failed", err instanceof Error ? err.message : "error");
+      if (!res.headersSent) res.status(500).type("text/plain").send("Billing failed");
+    });
+  });
+
+  router.get("/amber/billing/return", (_req, res) => {
+    if (!runtime?.enabled) {
+      res.status(404).type("text/plain").send("Not available");
+      return;
+    }
+    handleBillingReturn(_req, res);
   });
 
   router.post("/amber/stripe/webhook", (req, res) => {
