@@ -30,6 +30,7 @@ export function extractPage(html: string, pageUrl: string): ExtractedPage {
     }
   });
   $("script, style, noscript, template, svg, iframe").remove();
+  $("h1, h2, h3, h4, p, li, div, td, th, br").append(" ");
   const tel = new Set<string>();
   const mailto = new Set<string>();
   const links: PageLink[] = [];
