@@ -20,6 +20,7 @@ export type ClientRow = {
   retention_days: number;
   spending_limit_pence: number | null;
   trial_ends_at: Date | null;
+  trial_lapsed_at: Date | null;
 };
 
 export type ActiveNumber = {
@@ -74,7 +75,7 @@ export async function getClient(pool: pg.Pool, clientId: string): Promise<Client
   const result = await pool.query<ClientRow>(
     `select id, status, plan, school_name, contact_name, contact_email, assistant_name, voice,
             transfer_number, notify_emails, facts, dualcontrol_linked, retention_days,
-            spending_limit_pence, trial_ends_at
+            spending_limit_pence, trial_ends_at, trial_lapsed_at
      from clients where id = $1`,
     [clientId],
   );

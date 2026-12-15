@@ -8,10 +8,13 @@ import { formatMonthlyPrice, isPlanKey, planByKey, type PlanKey, type TopupMinut
 import type { ReceptionistMail } from "../runtime.js";
 import { newToken } from "../tokens.js";
 import { planForPriceId } from "./checkout.js";
+import type { StripeGateway } from "./gateway.js";
+import { clearTrialHold, findTrialBlock, lapseTrial, recordTrial, trialIdentity } from "./trial.js";
 
 export type StripeHandlerDeps = {
   sendMail: (message: ReceptionistMail) => Promise<void>;
   now: () => Date;
+  gateway?: StripeGateway;
 };
 
 /**
@@ -53,12 +56,18 @@ export async function receiveStripeEvent(pool: pg.Pool, event: Stripe.Event, dep
 
 async function dispatchEvent(db: pg.PoolClient, event: Stripe.Event, deps: StripeHandlerDeps): Promise<ReceptionistMail[]> {
   const object = asRecord(event.data?.object) ?? {};
-  if (event.type === "checkout.session.completed") return checkoutCompleted(db, object, deps.now());
+  if (event.type === "checkout.session.completed") return checkoutCompleted(db, object, deps);
   if (event.type === "invoice.paid") return invoicePaid(db, object);
+  if (event.type === "customer.subscription.updated") return subscriptionUpdated(db, object, deps.now());
   return [];
 }
 
-async function checkoutCompleted(db: pg.PoolClient, session: Record<string, unknown>, now: Date): Promise<ReceptionistMail[]> {
+async function checkoutCompleted(
+  db: pg.PoolClient,
+  session: Record<string, unknown>,
+  deps: StripeHandlerDeps,
+): Promise<ReceptionistMail[]> {
+  const now = deps.now();
   const mode = stringOf(session.mode);
   if (mode === "payment") return topupPaid(db, session, now);
   if (mode !== "subscription") return [];
@@ -68,24 +77,81 @@ async function checkoutCompleted(db: pg.PoolClient, session: Record<string, unkn
   const details = asRecord(session.customer_details);
   const email = normaliseEmail(stringOf(details?.email));
   const metadata = asRecord(session.metadata) ?? {};
-  const plan = isPlanKey(stringOf(metadata.plan)) ? (stringOf(metadata.plan) as PlanKey) : undefined;
+  const trial = metadata.trial === "true";
+  const plan = trial ? "entry" : isPlanKey(stringOf(metadata.plan)) ? (stringOf(metadata.plan) as PlanKey) : undefined;
   if (!customerId || !subscriptionId || !email || !plan) {
     await audit(db, null, "stripe_checkout_ignored", { reason: "incomplete session" });
     return [];
   }
 
+  const address = asRecord(details?.address);
+  const identity = trialIdentity({
+    email,
+    name: stringOf(details?.name),
+    postcode: stringOf(address?.postal_code),
+    website: stringOf(metadata.website),
+  });
+  const existing = await db.query<{ id: string; stripe_subscription_id: string | null }>(
+    `select id, stripe_subscription_id from clients where lower(contact_email) = $1 order by created_at limit 1 for update`,
+    [email],
+  );
   const consent = asRecord(session.consent);
   const termsAt = consent?.terms_of_service === "accepted" ? now : null;
+
+  if (trial && ((await findTrialBlock(db, identity)) || existing.rows[0])) {
+    if (!deps.gateway) throw new Error("Duplicate trial cannot be cancelled");
+    await deps.gateway.cancelSubscription(subscriptionId);
+    return [
+      {
+        to: email,
+        subject: "Amber free trial",
+        text: "This email address, or this school, has already had an Amber free trial. A trial is one per school and one per email. You can take a paid plan from the pricing page.",
+      },
+    ];
+  }
+
+  if (!trial && existing.rows[0]) {
+    const previous = existing.rows[0].stripe_subscription_id;
+    await db.query(
+      `update clients
+       set stripe_customer_id = $2, stripe_subscription_id = $3, plan = $4,
+           terms_accepted_at = coalesce(terms_accepted_at, $5),
+           contact_name = coalesce(contact_name, $6), updated_at = now()
+       where id = $1`,
+      [existing.rows[0].id, customerId, subscriptionId, plan, termsAt, cleanName(stringOf(details?.name))],
+    );
+    await clearTrialHold(db, existing.rows[0].id);
+    if (previous && previous !== subscriptionId && deps.gateway) await deps.gateway.cancelSubscription(previous);
+    const price = formatMonthlyPrice(planByKey(plan)?.pricePence ?? 0);
+    return [
+      {
+        to: email,
+        subject: "Your Amber card has been added",
+        text: `Your plan is ${planByKey(plan)?.label ?? plan}, ${price}. There is no set-up fee, and no VAT is added. Amber will keep answering on the same number.`,
+      },
+    ];
+  }
+
+  let trialEnd: Date | null = null;
+  let subscriptionStatus = trial ? "trialing" : "active";
+  if (trial) {
+    const snapshot = deps.gateway ? await deps.gateway.retrieveSubscription(subscriptionId) : undefined;
+    trialEnd = snapshot?.trialEnd ?? addDays(now, receptionistConfig.trialDays);
+    if (snapshot?.status) subscriptionStatus = snapshot.status;
+  }
+
   const inserted = await db.query<{ id: string }>(
     `insert into clients (
-       plan, contact_email, contact_name, stripe_customer_id, stripe_subscription_id, terms_accepted_at, subscription_status
-     ) values ($1, $2, $3, $4, $5, $6, 'active')
+       plan, contact_email, contact_name, stripe_customer_id, stripe_subscription_id,
+       terms_accepted_at, subscription_status, trial_ends_at
+     ) values ($1, $2, $3, $4, $5, $6, $7, $8)
      on conflict (stripe_customer_id) do nothing
      returning id`,
-    [plan, email, cleanName(stringOf(details?.name)), customerId, subscriptionId, termsAt],
+    [plan, email, cleanName(stringOf(details?.name)), customerId, subscriptionId, termsAt, subscriptionStatus, trialEnd],
   );
   const created = inserted.rows[0];
   if (!created) return [];
+  if (trial) await recordTrial(db, identity, created.id);
 
   const { token, hash } = newToken();
   await db.query(
@@ -95,17 +161,22 @@ async function checkoutCompleted(db: pg.PoolClient, session: Record<string, unkn
   const base = receptionistConfig.publicBaseUrl;
   const link = base ? `${base}/amber/magic?t=${encodeURIComponent(token)}` : "";
   const price = formatMonthlyPrice(planByKey(plan)?.pricePence ?? 0);
+  const intro = trial
+    ? `You are on a ${receptionistConfig.trialDays}-day free trial of Entry. No card has been taken. The trial includes 30 minutes.`
+    : `Your plan is ${planByKey(plan)?.label ?? plan}, ${price}. There is no set-up fee, and no VAT is added.`;
   const notices: ReceptionistMail[] = [
     {
       to: email,
-      subject: "Set up your Amber receptionist",
+      subject: trial ? "Your Amber free trial" : "Set up your Amber receptionist",
       text: [
-        "Thanks for choosing Amber.",
+        trial ? "Thanks for starting an Amber free trial." : "Thanks for choosing Amber.",
         link
           ? `Use this link to set up your receptionist. It works for 7 days.\n\n${link}`
           : "Reply to this email and we will send your set-up link.",
-        `Your plan is ${planByKey(plan)?.label ?? plan}, ${price}. There is no set-up fee, and no VAT is added.`,
-        "You can cancel any time. The plan runs to the end of the paid month.",
+        intro,
+        trial
+          ? "Your number is assigned once set-up is approved. Add a card before the trial ends to keep it."
+          : "You can cancel any time. The plan runs to the end of the paid month.",
       ].join("\n\n"),
     },
   ];
@@ -113,11 +184,63 @@ async function checkoutCompleted(db: pg.PoolClient, session: Record<string, unkn
   if (grant) {
     notices.push({
       to: grant,
-      subject: "New Amber school",
-      text: `A school has paid for Amber.\n\nPlan: ${planByKey(plan)?.label ?? plan}\nClient: ${created.id}`,
+      subject: trial ? "New Amber free trial" : "New Amber school",
+      text: `A school has ${trial ? "started an Amber free trial" : "paid for Amber"}.\n\nPlan: ${planByKey(plan)?.label ?? plan}\nClient: ${created.id}`,
     });
   }
   return notices;
+}
+
+async function subscriptionUpdated(
+  db: pg.PoolClient,
+  subscription: Record<string, unknown>,
+  now: Date,
+): Promise<ReceptionistMail[]> {
+  const subscriptionId = stringOf(subscription.id);
+  const customerId = idOf(subscription.customer);
+  if (!subscriptionId && !customerId) return [];
+  const found = await db.query<{ id: string; trial_ends_at: Date | null }>(
+    `select id, trial_ends_at from clients
+     where ($1 <> '' and stripe_subscription_id = $1) or ($2 <> '' and stripe_customer_id = $2)
+     limit 1`,
+    [subscriptionId, customerId ?? ""],
+  );
+  const row = found.rows[0];
+  if (!row) throw new Error("Subscription client is not ready");
+  const status = stringOf(subscription.status);
+  const trialEnd = unixDate(subscription.trial_end);
+  const priceId = subscriptionPriceId(subscription);
+  const plan = planForPriceId(priceId);
+  await db.query(
+    `update clients
+     set subscription_status = $2,
+         trial_ends_at = coalesce($3, trial_ends_at),
+         plan = coalesce($4, plan),
+         updated_at = now()
+     where id = $1`,
+    [row.id, status || null, trialEnd ?? null, plan ?? null],
+  );
+  if (plan) {
+    await db.query(
+      `update usage_periods set allowance_minutes = $2
+       where client_id = $1 and period_start <= $3 and period_end > $3`,
+      [row.id, planByKey(plan)?.allowanceMinutes ?? 0, now],
+    );
+  }
+  const metadata = asRecord(subscription.metadata);
+  const trial = metadata?.trial === "true" || row.trial_ends_at != null || trialEnd != null;
+  if (status === "paused" && trial) return lapseTrial(db, row.id, now);
+  if (status === "active") await clearTrialHold(db, row.id);
+  return [];
+}
+
+function subscriptionPriceId(subscription: Record<string, unknown>): string {
+  const items = asRecord(subscription.items);
+  const data = items?.data;
+  if (!Array.isArray(data)) return "";
+  const first = asRecord(data[0]);
+  const price = asRecord(first?.price);
+  return typeof price?.id === "string" ? price.id : "";
 }
 
 async function topupPaid(db: pg.PoolClient, session: Record<string, unknown>, now: Date): Promise<ReceptionistMail[]> {

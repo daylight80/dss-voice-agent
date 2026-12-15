@@ -1,0 +1,20 @@
+import type pg from "pg";
+import { withTransaction } from "../db/pool.js";
+import type { ReceptionistMail } from "../runtime.js";
+import { defaultStripeMail } from "./handle.js";
+import { expireTrials, remindTrials } from "./trial.js";
+
+/**
+ * Daily, and once at start. Safe to run twice: reminders, the trial lapse and
+ * the hold each record that they have already happened.
+ */
+export async function runBillingMaintenance(
+  pool: pg.Pool,
+  now = new Date(),
+  send: (message: ReceptionistMail) => Promise<void> = defaultStripeMail,
+): Promise<void> {
+  const reminders = await remindTrials(pool, now);
+  for (const notice of reminders) await send(notice);
+  const notices = await withTransaction(pool, (db) => expireTrials(db, now));
+  for (const notice of notices) await send(notice);
+}

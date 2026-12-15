@@ -102,6 +102,7 @@ export async function handleStripeWebhook(
     await receiveStripeEvent(runtime.pool, event, {
       sendMail: runtime.sendMail ?? defaultStripeMail,
       now: runtime.now ?? (() => new Date()),
+      gateway: runtime.stripe,
     });
     res.status(200).json({ received: true });
   } catch (err) {
@@ -129,7 +130,12 @@ export async function handleWelcome(req: express.Request, res: express.Response,
     sendParagraphs(res, 502, "We could not confirm the payment", ["Check your email for your set-up link."]);
     return;
   }
-  if (!session || session.status !== "complete" || session.paymentStatus !== "paid" || !session.customerId) {
+  if (!session || session.status !== "complete" || !session.customerId) {
+    sendParagraphs(res, 200, "This payment is not complete", ["You can return to the pricing page and try again."]);
+    return;
+  }
+  const trialComplete = session.metadata.trial === "true" && session.paymentStatus === "no_payment_required";
+  if (session.paymentStatus !== "paid" && !trialComplete) {
     sendParagraphs(res, 200, "This payment is not complete", ["You can return to the pricing page and try again."]);
     return;
   }

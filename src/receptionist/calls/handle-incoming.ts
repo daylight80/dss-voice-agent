@@ -8,11 +8,11 @@ import { activeNumberForClient, getClient, latestApprovedScript } from "../clien
 import type { ReceptionistRuntime } from "../runtime.js";
 import { acquireClientSlot, releaseClientSlot } from "./concurrency.js";
 import { answerModeForClient } from "./usage.js";
+import { shouldAnswerCaller } from "./answer.js";
 import { hangupXaiCall } from "./hangup.js";
 import { joinClientCall } from "./session.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ANSWER_TEST_ONLY = new Set(["provisioning", "testing", "awaiting_approval"]);
 
 let limiter: ReturnType<typeof createRateLimiter> | undefined;
 
@@ -97,9 +97,8 @@ export async function handleClientIncoming(
 
   const caller = callerNumberFrom(from);
   const testCaller = isTestCaller(caller);
-  const answer =
-    client.status === "active" || (ANSWER_TEST_ONLY.has(client.status) && testCaller);
-  if (!answer) {
+  const now = runtime.now?.() ?? new Date();
+  if (!shouldAnswerCaller(client, testCaller, now)) {
     acknowledge(res, callId);
     scheduleHangup(callId, runtime);
     return;
@@ -124,8 +123,8 @@ export async function handleClientIncoming(
     return;
   }
 
-  const limited =
-    client.status === "active" && (await answerModeForClient(runtime.pool, client, runtime.now?.() ?? new Date())) === "limited";
+  const live = client.status === "active" || client.status === "payment_failed" || client.status === "cancelling";
+  const limited = live && (await answerModeForClient(runtime.pool, client, now)) === "limited";
   if (limited) console.log("[receptionist] short script", clientId);
 
   if (!acquireClientSlot(clientId, receptionistConfig.maxConcurrentCallsPerClient)) {
@@ -146,7 +145,7 @@ export async function handleClientIncoming(
           facts: parsed.facts,
           script,
           toE164: activeNumber.e164,
-          isTest: client.status !== "active",
+          isTest: !live,
           limited,
           connect: runtime.connect,
           now: runtime.now,

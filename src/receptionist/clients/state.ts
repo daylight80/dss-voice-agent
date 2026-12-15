@@ -23,16 +23,16 @@ export type ClientStatus = (typeof CLIENT_STATUSES)[number];
  * later admin action and is intentionally not allowed here.
  */
 const TRANSITIONS: Record<ClientStatus, readonly ClientStatus[]> = {
-  onboarding: ["details_submitted"],
-  details_submitted: ["provisioning"],
-  provisioning: ["provisioning_blocked", "testing"],
-  provisioning_blocked: ["provisioning"],
-  testing: ["awaiting_approval"],
-  awaiting_approval: ["active", "provisioning", "rejected"],
+  onboarding: ["details_submitted", "closed"],
+  details_submitted: ["provisioning", "closed"],
+  provisioning: ["provisioning_blocked", "testing", "closed"],
+  provisioning_blocked: ["provisioning", "closed"],
+  testing: ["awaiting_approval", "closed"],
+  awaiting_approval: ["active", "provisioning", "rejected", "closed"],
   active: ["paused", "payment_failed", "cancelling"],
-  paused: ["active"],
-  payment_failed: ["active", "paused"],
-  cancelling: ["closed"],
+  paused: ["active", "closed"],
+  payment_failed: ["active", "paused", "cancelling"],
+  cancelling: ["closed", "active"],
   rejected: [],
   closed: [],
 };
@@ -55,65 +55,50 @@ export function canTransition(from: ClientStatus, to: ClientStatus): boolean {
 
 /**
  * Move a client and write audit_log. An illegal move is written to audit_log
- * in its own statement, then thrown, so the status does not change and the
- * audit row is kept.
+ * after the attempt is rolled back, so the status does not change and the
+ * audit row is kept. applyTransition is for a transaction the caller owns.
  */
+export async function applyTransition(
+  db: pg.Pool | pg.PoolClient,
+  input: { clientId: string; to: ClientStatus; actor: string; meta?: Record<string, unknown> },
+): Promise<void> {
+  const found = await db.query<{ status: ClientStatus }>(
+    "select status from clients where id = $1 for update",
+    [input.clientId],
+  );
+  const row = found.rows[0];
+  if (!row) throw new Error("Client not found");
+  if (!canTransition(row.status, input.to)) throw new InvalidTransitionError(row.status, input.to);
+  await db.query("update clients set status = $2, updated_at = now() where id = $1", [input.clientId, input.to]);
+  await db.query(
+    `insert into audit_log (actor, action, client_id, meta) values ($1, 'status_transition', $2, $3::jsonb)`,
+    [input.actor, input.clientId, JSON.stringify({ from: row.status, to: input.to, ...(input.meta ?? {}) })],
+  );
+}
+
 export async function transitionClient(
   pool: pg.Pool,
   input: { clientId: string; to: ClientStatus; actor: string; meta?: Record<string, unknown> },
 ): Promise<void> {
   const client = await pool.connect();
-  let released = false;
-  const release = () => {
-    if (released) return;
-    released = true;
-    client.release();
-  };
   try {
     await client.query("begin");
-    const found = await client.query<{ status: ClientStatus }>(
-      "select status from clients where id = $1 for update",
-      [input.clientId],
-    );
-    const row = found.rows[0];
-    if (!row) {
-      await client.query("rollback");
-      throw new Error("Client not found");
-    }
-    if (!canTransition(row.status, input.to)) {
-      await client.query("rollback");
-      release();
-      await pool.query(
-        `insert into audit_log (actor, action, client_id, meta)
-         values ($1, 'invalid_status_transition', $2, $3::jsonb)`,
-        [input.actor, input.clientId, JSON.stringify({ from: row.status, to: input.to })],
-      );
-      throw new InvalidTransitionError(row.status, input.to);
-    }
-    await client.query("update clients set status = $2, updated_at = now() where id = $1", [
-      input.clientId,
-      input.to,
-    ]);
-    await client.query(
-      `insert into audit_log (actor, action, client_id, meta)
-       values ($1, 'status_transition', $2, $3::jsonb)`,
-      [
-        input.actor,
-        input.clientId,
-        JSON.stringify({ from: row.status, to: input.to, ...(input.meta ?? {}) }),
-      ],
-    );
+    await applyTransition(client, input);
     await client.query("commit");
   } catch (err) {
-    if (!(err instanceof InvalidTransitionError) && !(err instanceof Error && err.message === "Client not found")) {
-      try {
-        await client.query("rollback");
-      } catch {
-        // Already finished.
-      }
+    try {
+      await client.query("rollback");
+    } catch {
+      // Already finished.
+    }
+    if (err instanceof InvalidTransitionError) {
+      await pool.query(
+        `insert into audit_log (actor, action, client_id, meta) values ($1, 'invalid_status_transition', $2, $3::jsonb)`,
+        [input.actor, input.clientId, JSON.stringify({ from: err.from, to: err.to })],
+      );
     }
     throw err;
   } finally {
-    release();
+    client.release();
   }
 }

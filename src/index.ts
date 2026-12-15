@@ -16,6 +16,7 @@ import { createPool } from "./receptionist/db/pool.js";
 import { runStartupMigrations } from "./receptionist/db/migrate.js";
 import { sendTopupExpiryReminders } from "./receptionist/calls/usage.js";
 import { createLiveStripeGateway } from "./receptionist/stripe/gateway.js";
+import { runBillingMaintenance } from "./receptionist/stripe/maintenance.js";
 import type { ReceptionistRuntime } from "./receptionist/runtime.js";
 
 export type AppOptions = {
@@ -161,6 +162,14 @@ async function start(): Promise<void> {
     remind();
     const reminder = setInterval(remind, 24 * 60 * 60 * 1000);
     reminder.unref?.();
+    const maintain = () => {
+      void runBillingMaintenance(pool).catch((err: unknown) => {
+        console.error("[billing] daily check failed", err instanceof Error ? err.message : "error");
+      });
+    };
+    maintain();
+    const billing = setInterval(maintain, 24 * 60 * 60 * 1000);
+    billing.unref?.();
   }
 
   void startBankHolidayRefresh({
