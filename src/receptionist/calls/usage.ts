@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import pg from "pg";
 import { config } from "../../config.js";
 import { deliverEmail } from "../../notify.js";
@@ -6,6 +5,7 @@ import type { ClientRow } from "../clients/repo.js";
 import { receptionistConfig } from "../config.js";
 import type { PlanKey } from "../plans.js";
 import { formatPence, overagePence, topupPricePence, type TopupMinutes } from "../plans.js";
+import { newToken } from "../tokens.js";
 
 export type AnswerMode = "full" | "limited";
 
@@ -70,13 +70,15 @@ const EMPTY: UsageAlerts = {
 export async function openUsagePeriod(
   db: pg.Pool | pg.PoolClient,
   input: { clientId: string; periodStart: Date; periodEnd: Date; allowanceMinutes: number },
-): Promise<void> {
-  await db.query(
+): Promise<boolean> {
+  const result = await db.query(
     `insert into usage_periods (client_id, period_start, period_end, allowance_minutes)
      values ($1, $2, $3, $4)
-     on conflict (client_id, period_start) do nothing`,
+     on conflict (client_id, period_start) do nothing
+     returning id`,
     [input.clientId, input.periodStart, input.periodEnd, input.allowanceMinutes],
   );
+  return (result.rowCount ?? 0) > 0;
 }
 
 /**
@@ -416,8 +418,7 @@ async function overageBlocked(
 async function buildTopupLink(pool: pg.Pool, clientId: string, now: Date): Promise<string> {
   const base = receptionistConfig.publicBaseUrl;
   if (!base) return "";
-  const token = crypto.randomBytes(32).toString("base64url");
-  const hash = crypto.createHash("sha256").update(token).digest("hex");
+  const { token, hash } = newToken();
   await pool.query(
     `insert into magic_links (client_id, purpose, token_hash, expires_at) values ($1, 'topup', $2, $3)`,
     [clientId, hash, addDays(now, 14)],

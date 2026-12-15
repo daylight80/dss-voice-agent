@@ -1,17 +1,23 @@
 import type express from "express";
 import { createRateLimiter } from "../../mirra-guard.js";
+import { getClient } from "../clients/repo.js";
 import { receptionistConfig } from "../config.js";
-import { isPlanKey, planByKey, type PlanKey } from "../plans.js";
+import { isPlanKey, topupPricePence, type PlanKey, type TopupMinutes } from "../plans.js";
 import type { ReceptionistRuntime } from "../runtime.js";
+import { hashToken, newToken } from "../tokens.js";
 import { sendParagraphs } from "../web/html.js";
-import { planCheckout } from "./checkout.js";
+import { planCheckout, priceIdFor, topupCheckout } from "./checkout.js";
+import { defaultStripeMail, receiveStripeEvent } from "./handle.js";
+import { constructStripeEvent } from "./verify.js";
 
 let checkoutLimiter = createRateLimiter([{ windowMs: 60_000, max: 30 }]);
 let trialLimiter = createRateLimiter([{ windowMs: 60 * 60_000, max: 5 }]);
+let pageLimiter = createRateLimiter([{ windowMs: 60_000, max: 30 }]);
 
 export function resetCheckoutLimitsForTests(): void {
   checkoutLimiter = createRateLimiter([{ windowMs: 60_000, max: 30 }]);
   trialLimiter = createRateLimiter([{ windowMs: 60 * 60_000, max: 5 }]);
+  pageLimiter = createRateLimiter([{ windowMs: 60_000, max: 30 }]);
 }
 
 /**
@@ -66,27 +72,163 @@ export async function handleCheckout(req: express.Request, res: express.Response
   }
 }
 
-export function priceIdFor(plan: PlanKey): string {
-  if (plan === "entry") return receptionistConfig.stripePriceEntry;
-  if (plan === "plan200") return receptionistConfig.stripePricePlan200;
-  return receptionistConfig.stripePricePlan300;
-}
-
-export function planForPriceId(priceId: string): PlanKey | undefined {
-  if (!priceId) return undefined;
-  if (priceId === receptionistConfig.stripePriceEntry) return "entry";
-  if (priceId === receptionistConfig.stripePricePlan200) return "plan200";
-  if (priceId === receptionistConfig.stripePricePlan300) return "plan300";
-  return undefined;
-}
-
-export function monthlyLabel(plan: PlanKey): string {
-  const found = planByKey(plan);
-  return found ? `${found.label}` : plan;
-}
-
 function cancelTarget(): string {
   const product = receptionistConfig.wpProductUrl;
   if (!product) return "";
   return product.includes("#") ? product : `${product}#pricing`;
+}
+
+/** POST /amber/stripe/webhook. A bad signature is 400. A handler failure is 500 so Stripe retries. */
+export async function handleStripeWebhook(
+  req: express.Request,
+  res: express.Response,
+  runtime: ReceptionistRuntime,
+): Promise<void> {
+  const secret = receptionistConfig.stripeWebhookSecret;
+  if (!secret) {
+    res.status(503).json({ error: "webhook not configured" });
+    return;
+  }
+  const header = req.header("stripe-signature") ?? undefined;
+  const raw = (req as express.Request & { rawBody?: Buffer }).rawBody ?? Buffer.from("");
+  let event;
+  try {
+    event = constructStripeEvent(raw, header, secret);
+  } catch {
+    res.status(400).json({ error: "invalid signature" });
+    return;
+  }
+  try {
+    await receiveStripeEvent(runtime.pool, event, {
+      sendMail: runtime.sendMail ?? defaultStripeMail,
+      now: runtime.now ?? (() => new Date()),
+    });
+    res.status(200).json({ received: true });
+  } catch (err) {
+    console.error("[stripe] webhook failed", event.type, err instanceof Error ? err.message : "error");
+    res.status(500).json({ error: "webhook failed" });
+  }
+}
+
+/**
+ * GET /amber/welcome?cs=...
+ * The session id is never written into the page or the log.
+ */
+export async function handleWelcome(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
+  if (!allowPage(req, res)) return;
+  const sessionId = typeof req.query.cs === "string" ? req.query.cs : "";
+  if (!sessionId || !runtime.stripe) {
+    sendParagraphs(res, 400, "This link is not complete", ["Open the link from the payment page again."]);
+    return;
+  }
+  let session;
+  try {
+    session = await runtime.stripe.retrieveCheckoutSession(sessionId);
+  } catch (err) {
+    console.error("[stripe] welcome lookup failed", err instanceof Error ? err.message : "error");
+    sendParagraphs(res, 502, "We could not confirm the payment", ["Check your email for your set-up link."]);
+    return;
+  }
+  if (!session || session.status !== "complete" || session.paymentStatus !== "paid" || !session.customerId) {
+    sendParagraphs(res, 200, "This payment is not complete", ["You can return to the pricing page and try again."]);
+    return;
+  }
+  const poll = runtime.welcomePoll ?? { attempts: 20, delayMs: 500 };
+  const clientId = await waitForClient(runtime, session.customerId, poll);
+  if (!clientId) {
+    sendParagraphs(res, 200, "Thanks", ["Thanks. Check your email for your set-up link."]);
+    return;
+  }
+  const now = runtime.now?.() ?? new Date();
+  const { token: csrf } = newToken();
+  const created = await runtime.pool.query<{ id: string }>(
+    `insert into sessions (client_id, role, csrf_secret, expires_at) values ($1, 'client', $2, $3) returning id`,
+    [clientId, csrf, new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)],
+  );
+  res.cookie("amber_session", created.rows[0].id, {
+    httpOnly: true,
+    secure: true,
+    sameSite: "lax",
+    path: "/amber",
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  });
+  res.redirect(302, "/amber/onboarding");
+}
+
+/** GET /amber/topup?t=...&pack=50|100 */
+export async function handleTopup(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
+  if (!receptionistConfig.topupPricesConfirmed) {
+    sendParagraphs(res, 200, "Top-ups are not available yet", ["Top-up packs are not on sale at the moment."]);
+    return;
+  }
+  if (!allowPage(req, res)) return;
+  const pack = typeof req.query.pack === "string" ? req.query.pack : "";
+  const token = typeof req.query.t === "string" ? req.query.t : "";
+  if (pack !== "50" && pack !== "100") {
+    sendParagraphs(res, 400, "That top-up is not available", ["Choose 50 or 100 minutes."]);
+    return;
+  }
+  const minutes = Number(pack) as TopupMinutes;
+  const now = runtime.now?.() ?? new Date();
+  const link = await runtime.pool.query<{ client_id: string; expires_at: Date }>(
+    `select client_id, expires_at from magic_links
+     where token_hash = $1 and purpose = 'topup' and client_id is not null`,
+    [hashToken(token)],
+  );
+  const row = link.rows[0];
+  if (!row || new Date(row.expires_at).getTime() <= now.getTime()) {
+    sendParagraphs(res, 400, "This link has expired", ["Use the latest top-up link in your Amber email."]);
+    return;
+  }
+  const client = await getClient(runtime.pool, row.client_id);
+  const base = receptionistConfig.publicBaseUrl;
+  const cancelUrl = cancelTarget();
+  if (!client || !runtime.stripe || !base || !cancelUrl) {
+    sendParagraphs(res, 503, "Top-ups are not available yet", ["Please try again later."]);
+    return;
+  }
+  const built = topupCheckout({
+    clientId: client.id,
+    minutes,
+    unitAmount: topupPricePence(client.plan, minutes),
+    successUrl: `${base}/amber/topup/thanks`,
+    cancelUrl,
+  });
+  try {
+    const session = await runtime.stripe.createCheckoutSession(built);
+    res.redirect(303, session.url);
+  } catch (err) {
+    console.error("[stripe] top-up session failed", err instanceof Error ? err.message : "error");
+    sendParagraphs(res, 502, "Top-ups are not available yet", ["Please try again later."]);
+  }
+}
+
+export function handleTopupThanks(_req: express.Request, res: express.Response): void {
+  sendParagraphs(res, 200, "Thanks", ["Thanks. Your top-up minutes will be added shortly."]);
+}
+
+function allowPage(req: express.Request, res: express.Response): boolean {
+  const decision = pageLimiter.allow(`page:${req.ip || "unknown"}`);
+  if (decision.ok) return true;
+  res.setHeader("Retry-After", String(decision.retryAfterSeconds));
+  sendParagraphs(res, 429, "Please wait a moment", ["Too many attempts. Try again shortly."]);
+  return false;
+}
+
+async function waitForClient(
+  runtime: ReceptionistRuntime,
+  customerId: string,
+  poll: { attempts: number; delayMs: number },
+): Promise<string | undefined> {
+  for (let attempt = 0; attempt < poll.attempts; attempt += 1) {
+    const found = await runtime.pool.query<{ id: string }>(
+      "select id from clients where stripe_customer_id = $1",
+      [customerId],
+    );
+    if (found.rows[0]) return found.rows[0].id;
+    if (attempt < poll.attempts - 1) {
+      await new Promise((resolve) => setTimeout(resolve, poll.delayMs));
+    }
+  }
+  return undefined;
 }

@@ -1,4 +1,19 @@
 import type { PlanKey } from "../plans.js";
+import { receptionistConfig } from "../config.js";
+
+export function priceIdFor(plan: PlanKey): string {
+  if (plan === "entry") return receptionistConfig.stripePriceEntry;
+  if (plan === "plan200") return receptionistConfig.stripePricePlan200;
+  return receptionistConfig.stripePricePlan300;
+}
+
+export function planForPriceId(priceId: string): PlanKey | undefined {
+  if (!priceId) return undefined;
+  if (priceId === receptionistConfig.stripePriceEntry) return "entry";
+  if (priceId === receptionistConfig.stripePricePlan200) return "plan200";
+  if (priceId === receptionistConfig.stripePricePlan300) return "plan300";
+  return undefined;
+}
 
 /** Shown on the Stripe payment page. No VAT is added, and there is no set-up fee. */
 export const CHECKOUT_SUBMIT_MESSAGE =

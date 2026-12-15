@@ -1,7 +1,7 @@
 import express from "express";
 import { handleClientIncoming } from "./calls/handle-incoming.js";
 import type { ReceptionistRuntime } from "./runtime.js";
-import { handleCheckout } from "./stripe/http.js";
+import { handleCheckout, handleStripeWebhook, handleTopup, handleTopupThanks, handleWelcome } from "./stripe/http.js";
 
 /**
  * Routes under /amber, plus the per-client xAI webhook.
@@ -18,6 +18,47 @@ export function createReceptionistRouter(runtime?: ReceptionistRuntime): express
     void handleCheckout(req, res, runtime).catch((err: unknown) => {
       console.error("[stripe] checkout failed", err instanceof Error ? err.message : "error");
       if (!res.headersSent) res.status(500).type("text/plain").send("Checkout failed");
+    });
+  });
+
+  router.get("/amber/welcome", (req, res) => {
+    if (!runtime?.enabled) {
+      res.status(404).type("text/plain").send("Not available");
+      return;
+    }
+    void handleWelcome(req, res, runtime).catch((err: unknown) => {
+      console.error("[stripe] welcome failed", err instanceof Error ? err.message : "error");
+      if (!res.headersSent) res.status(500).type("text/plain").send("Welcome failed");
+    });
+  });
+
+  router.get("/amber/topup", (req, res) => {
+    if (!runtime?.enabled) {
+      res.status(404).type("text/plain").send("Not available");
+      return;
+    }
+    void handleTopup(req, res, runtime).catch((err: unknown) => {
+      console.error("[stripe] top-up failed", err instanceof Error ? err.message : "error");
+      if (!res.headersSent) res.status(500).type("text/plain").send("Top-up failed");
+    });
+  });
+
+  router.get("/amber/topup/thanks", (_req, res) => {
+    if (!runtime?.enabled) {
+      res.status(404).type("text/plain").send("Not available");
+      return;
+    }
+    handleTopupThanks(_req, res);
+  });
+
+  router.post("/amber/stripe/webhook", (req, res) => {
+    if (!runtime?.enabled) {
+      res.status(404).json({ error: "not found" });
+      return;
+    }
+    void handleStripeWebhook(req, res, runtime).catch((err: unknown) => {
+      console.error("[stripe] webhook failed", err instanceof Error ? err.message : "error");
+      if (!res.headersSent) res.status(500).json({ error: "webhook failed" });
     });
   });
 

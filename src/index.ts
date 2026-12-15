@@ -15,6 +15,7 @@ import { assertReceptionistReady, receptionistConfig } from "./receptionist/conf
 import { createPool } from "./receptionist/db/pool.js";
 import { runStartupMigrations } from "./receptionist/db/migrate.js";
 import { sendTopupExpiryReminders } from "./receptionist/calls/usage.js";
+import { createLiveStripeGateway } from "./receptionist/stripe/gateway.js";
 import type { ReceptionistRuntime } from "./receptionist/runtime.js";
 
 export type AppOptions = {
@@ -148,6 +149,9 @@ async function start(): Promise<void> {
       enabled: true,
       pool,
       encryptionKey: receptionistConfig.encryptionKey(),
+      ...(receptionistConfig.stripeSecretKey
+        ? { stripe: createLiveStripeGateway(receptionistConfig.stripeSecretKey) }
+        : {}),
     };
     const remind = () => {
       void sendTopupExpiryReminders(pool).catch((err: unknown) => {
