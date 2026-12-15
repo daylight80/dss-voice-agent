@@ -1,0 +1,99 @@
+import type pg from "pg";
+import { receptionistConfig } from "../config.js";
+import { crawlSite, type CrawlDeps, type CrawlResult } from "./crawler.js";
+
+export type ScanStatus = {
+  id: string;
+  status: string;
+  failureReason: string | null;
+  pagesFetched: number;
+  startUrl: string;
+};
+
+const running = new Set<Promise<void>>();
+let active = 0;
+
+/** Queue a scan. The request returns before the crawl finishes. At most two run at once. */
+export async function enqueueScan(
+  pool: pg.Pool,
+  input: { clientId: string; startUrl: string; now?: Date },
+  deps: CrawlDeps = {},
+): Promise<{ id: string; started: boolean; reason?: string }> {
+  const now = input.now ?? new Date();
+  const count = await pool.query<{ n: number }>(
+    "select count(*)::int as n from scan_runs where client_id = $1",
+    [input.clientId],
+  );
+  if ((count.rows[0]?.n ?? 0) >= receptionistConfig.scanMaxRunsPerClient) {
+    return { id: "", started: false, reason: "limit" };
+  }
+  const purge = new Date(now.getTime() + receptionistConfig.defaultRetentionDays * 24 * 60 * 60 * 1000);
+  const created = await pool.query<{ id: string }>(
+    `insert into scan_runs (client_id, start_url, status, purge_after) values ($1, $2, 'queued', $3) returning id`,
+    [input.clientId, input.startUrl, purge],
+  );
+  const id = created.rows[0].id;
+  const job = runWhenFree(pool, id, input.startUrl, deps);
+  running.add(job);
+  void job.finally(() => running.delete(job));
+  return { id, started: true };
+}
+
+export async function scanStatus(pool: pg.Pool, clientId: string, scanId: string): Promise<ScanStatus | undefined> {
+  const row = await pool.query<{
+    id: string;
+    status: string;
+    failure_reason: string | null;
+    pages_fetched: number;
+    start_url: string;
+  }>(
+    `select id, status, failure_reason, pages_fetched, start_url from scan_runs where id = $1 and client_id = $2`,
+    [scanId, clientId],
+  );
+  const found = row.rows[0];
+  if (!found) return undefined;
+  return {
+    id: found.id,
+    status: found.status,
+    failureReason: found.failure_reason,
+    pagesFetched: found.pages_fetched,
+    startUrl: found.start_url,
+  };
+}
+
+/** Wait for scans started in this process. Tests use this instead of sleeping on a timer. */
+export async function settleScans(): Promise<void> {
+  while (running.size > 0 || active > 0) {
+    await Promise.all([...running]);
+  }
+}
+
+async function runWhenFree(pool: pg.Pool, id: string, startUrl: string, deps: CrawlDeps): Promise<void> {
+  while (active >= 2) await new Promise((resolve) => setTimeout(resolve, 10));
+  active += 1;
+  try {
+    await executeScan(pool, id, startUrl, deps);
+  } finally {
+    active -= 1;
+  }
+}
+
+export async function executeScan(pool: pg.Pool, id: string, startUrl: string, deps: CrawlDeps = {}): Promise<CrawlResult> {
+  await pool.query("update scan_runs set status = 'running' where id = $1", [id]);
+  const result = await crawlSite(startUrl, deps);
+  for (const page of result.pages) {
+    await pool.query(
+      `insert into scan_pages (scan_run_id, url, http_status, content_type, bytes)
+       values ($1, $2, $3, $4, $5)
+       on conflict (scan_run_id, url) do nothing`,
+      [id, page.url, page.status || null, page.contentType || null, page.bytes],
+    );
+  }
+  await pool.query(
+    `update scan_runs
+     set status = $2, failure_reason = $3, pages_fetched = $4, finished_at = now()
+     where id = $1`,
+    [id, result.status, result.failureReason ?? null, result.pages.length],
+  );
+  return result;
+}
