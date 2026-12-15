@@ -1,5 +1,13 @@
 import type pg from "pg";
 import type { JoinOptions } from "../call-session.js";
+import type { StripeGateway } from "./stripe/gateway.js";
+
+export type ReceptionistMail = {
+  to: string;
+  bcc?: string;
+  subject: string;
+  text: string;
+};
 
 export type ReceptionistRuntime = {
   enabled: boolean;
@@ -15,4 +23,9 @@ export type ReceptionistRuntime = {
     outcome: string;
     system?: string;
   }) => Promise<{ summary: string; source: "model" | "fallback" }>;
+  /** Absent in tests that do not exercise Checkout. Production sets it when the secret key is present. */
+  stripe?: StripeGateway;
+  sendMail?: (message: ReceptionistMail) => Promise<void>;
+  /** How long /amber/welcome waits for the webhook. Production waits 10 seconds. */
+  welcomePoll?: { attempts: number; delayMs: number };
 };

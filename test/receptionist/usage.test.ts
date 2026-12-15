@@ -148,7 +148,7 @@ test("overage is priced by plan, and a spending limit stops the next full script
       assert.equal(row.rows[0].overage_pence, 2 * PLANS[plan].overagePence, plan);
     }
 
-    const limited = await school(pool, "entry", { spendingLimitPence: 30 });
+    const limited = await school(pool, "entry", { spendingLimitPence: 100 });
     await openUsagePeriod(pool, {
       clientId: limited,
       periodStart: new Date("2026-03-01T00:00:00.000Z"),
@@ -159,7 +159,7 @@ test("overage is priced by plan, and a spending limit stops the next full script
     assert.ok(client);
     assert.equal(await answerModeForClient(pool, client, new Date("2026-03-02T00:00:00.000Z")), "full");
     const mails: UsageMail[] = [];
-    const alerts = await draw(pool, limited, 1, new Date("2026-03-02T00:00:00.000Z"));
+    const alerts = await draw(pool, limited, 4, new Date("2026-03-02T00:00:00.000Z"));
     await dispatchUsageAlerts(alerts, {
       schoolName: "Alpha Driving School",
       schoolEmails: ["sam@alpha.test"],
@@ -192,6 +192,40 @@ test("overage is priced by plan, and a spending limit stops the next full script
     );
     assert.equal(charge.method, "unbilled_next_invoice");
     assert.equal(charge.overagePence, 4 * 30);
+  });
+});
+
+test("£0 means no overage, and a limit that is not a whole pound is rejected", { skip: databaseSkip }, async () => {
+  await withSchema(async (pool) => {
+    const capped = await school(pool, "entry", { spendingLimitPence: 0 });
+    await openUsagePeriod(pool, {
+      clientId: capped,
+      periodStart: new Date("2026-05-01T00:00:00.000Z"),
+      periodEnd: new Date("2026-06-01T00:00:00.000Z"),
+      allowanceMinutes: 2,
+    });
+    const before = await getClient(pool, capped);
+    assert.ok(before);
+    assert.equal(await answerModeForClient(pool, before, new Date("2026-05-02T00:00:00.000Z")), "full");
+    const within = await draw(pool, capped, 2, new Date("2026-05-02T00:00:00.000Z"));
+    assert.equal(within.spendingLimit, false);
+    assert.equal(within.overagePence, 0);
+    const crossed = await draw(pool, capped, 3, new Date("2026-05-03T00:00:00.000Z"));
+    assert.equal(crossed.spendingLimit, true);
+    assert.equal(crossed.overageMinutes, 0);
+    assert.equal(crossed.overagePence, 0);
+    const after = await getClient(pool, capped);
+    assert.ok(after);
+    assert.equal(await answerModeForClient(pool, after, new Date("2026-05-04T00:00:00.000Z")), "limited");
+
+    await assert.rejects(
+      () => school(pool, "entry", { spendingLimitPence: 150 }),
+      /whole number of pounds/,
+    );
+    await assert.rejects(
+      () => school(pool, "entry", { spendingLimitPence: 10_100 }),
+      /whole number of pounds/,
+    );
   });
 });
 
@@ -343,7 +377,7 @@ test("a school at its spending limit is answered with the short script and is no
       assistantName: facts.assistant_name,
       notifyEmails: facts.notify_emails,
       facts,
-      spendingLimitPence: 30,
+      spendingLimitPence: 100,
     });
     for (const status of ["details_submitted", "provisioning", "testing", "awaiting_approval", "active"] as const) {
       await transitionClient(pool, { clientId: id, to: status, actor: "system" });
@@ -369,7 +403,7 @@ test("a school at its spending limit is answered with the short script and is no
       periodEnd: new Date("2026-04-01T00:00:00.000Z"),
       allowanceMinutes: 10,
     });
-    await pool.query("update usage_periods set overage_pence = 30, overage_minutes = 1 where client_id = $1", [id]);
+    await pool.query("update usage_periods set overage_pence = 100, overage_minutes = 4 where client_id = $1", [id]);
     const sockets: FakeSocket[] = [];
     let current = new Date("2026-03-10T10:00:00.000Z");
     const app = createApp({
@@ -430,7 +464,7 @@ test("a school at its spending limit is answered with the short script and is no
       }
       assert.equal(billable, 0);
       const over = await pool.query<{ overage_minutes: number }>("select overage_minutes from usage_periods");
-      assert.equal(over.rows[0].overage_minutes, 1);
+      assert.equal(over.rows[0].overage_minutes, 4);
     } finally {
       await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
     }

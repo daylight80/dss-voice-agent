@@ -112,3 +112,26 @@ function penceValue(value: unknown): number {
   }
   return value;
 }
+
+/** A school may set £0 to £100, in whole pounds. Stored as pence. */
+export const SPENDING_LIMIT_MAX_PENCE = 10_000;
+
+export class SpendingLimitError extends Error {
+  constructor(message = "Enter a whole number of pounds from £0 to £100.") {
+    super(message);
+    this.name = "SpendingLimitError";
+  }
+}
+
+/**
+ * Null means the school has not set a limit, so overage can continue.
+ * £0 is stored as 0 and means no overage at all.
+ * Rejects pence that are not a whole number of pounds, and anything outside £0 to £100.
+ */
+export function assertSpendingLimitPence(pence: number | null | undefined): number | null {
+  if (pence == null) return null;
+  if (!Number.isInteger(pence) || pence < 0 || pence > SPENDING_LIMIT_MAX_PENCE || pence % 100 !== 0) {
+    throw new SpendingLimitError();
+  }
+  return pence;
+}

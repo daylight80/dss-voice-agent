@@ -115,7 +115,7 @@ export async function answerModeForClient(pool: pg.Pool, client: ClientRow, now 
   const period = await loadPeriod(pool, client.id, now, false);
   if (!period) return "full";
   if (isOnTrial(client, now) && period.used_minutes >= receptionistConfig.trialMinutes) return "limited";
-  if (limitReached(client.spending_limit_pence, period.overage_pence)) return "limited";
+  if (await overageBlocked(pool, client, period, now)) return "limited";
   return "full";
 }
 
@@ -157,7 +157,7 @@ export async function applyCallUsage(
     await db.query("update topups set minutes_remaining = $2 where id = $1", [topup.id, topup.minutes_remaining]);
   }
 
-  const addedOverage = input.trial ? 0 : remaining;
+  const addedOverage = input.trial || input.spendingLimitPence === 0 ? 0 : remaining;
   const rate = overagePence(input.plan);
   const usedMinutes = period.used_minutes + fromAllowance;
   const overageMinutes = period.overage_minutes + addedOverage;
@@ -172,8 +172,10 @@ export async function applyCallUsage(
   const trialCard = input.trial && atCap && !period.alert_cap_sent_at;
   const spendingLimit =
     !input.trial &&
-    limitReached(input.spendingLimitPence, overagePenceTotal) &&
-    !period.spending_limit_hit_at;
+    !period.spending_limit_hit_at &&
+    (input.spendingLimitPence === 0
+      ? remaining > 0
+      : limitReached(input.spendingLimitPence, overagePenceTotal));
 
   await db.query(
     `update usage_periods
@@ -387,7 +389,28 @@ async function loadTopups(db: pg.PoolClient, clientId: string, now: Date): Promi
 }
 
 function limitReached(limit: number | null, overagePenceTotal: number): boolean {
-  return limit != null && overagePenceTotal >= limit;
+  return limit != null && limit > 0 && overagePenceTotal >= limit;
+}
+
+/** £0 means the allowance and in-date top-ups can be used, and then no overage. */
+async function overageBlocked(
+  pool: pg.Pool,
+  client: ClientRow,
+  period: PeriodRow,
+  now: Date,
+): Promise<boolean> {
+  const limit = client.spending_limit_pence;
+  if (limit == null) return false;
+  if (limit === 0) {
+    if (period.allowance_minutes - period.used_minutes > 0) return false;
+    const topups = await pool.query<{ minutes: number }>(
+      `select coalesce(sum(minutes_remaining), 0)::int as minutes
+       from topups where client_id = $1 and expires_at > $2`,
+      [client.id, now],
+    );
+    return (topups.rows[0]?.minutes ?? 0) <= 0;
+  }
+  return limitReached(limit, period.overage_pence);
 }
 
 async function buildTopupLink(pool: pg.Pool, clientId: string, now: Date): Promise<string> {

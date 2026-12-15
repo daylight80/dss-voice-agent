@@ -52,6 +52,9 @@ export const receptionistConfig = {
   get stripeAllowPromoCodes(): boolean {
     return boolEnv("STRIPE_ALLOW_PROMO_CODES", false);
   },
+  get stripePortalConfigurationId(): string {
+    return process.env.STRIPE_PORTAL_CONFIGURATION_ID?.trim() ?? "";
+  },
   get topupPricesConfirmed(): boolean {
     return boolEnv("TOPUP_PRICES_CONFIRMED", true);
   },

@@ -1,5 +1,5 @@
 import pg from "pg";
-import type { PlanKey } from "../plans.js";
+import { assertSpendingLimitPence, type PlanKey } from "../plans.js";
 import { decryptSecret, encryptSecret } from "../db/crypto.js";
 import type { ClientFacts } from "./facts.js";
 import type { ClientStatus } from "./state.js";
@@ -64,7 +64,7 @@ export async function insertClient(
       input.notifyEmails ?? [],
       JSON.stringify(input.facts ?? {}),
       input.retentionDays ?? 30,
-      input.spendingLimitPence ?? null,
+      assertSpendingLimitPence(input.spendingLimitPence ?? null),
     ],
   );
   return result.rows[0].id;

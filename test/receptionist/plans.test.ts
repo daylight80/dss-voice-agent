@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   DEFAULT_TOPUP_PRICES,
   PLANS,
+  SpendingLimitError,
+  assertSpendingLimitPence,
   formatMonthlyPrice,
   overagePence,
   topupPricePence,
@@ -27,6 +29,18 @@ test("plan prices, allowances and overage match the decided table, with no VAT a
   assert.equal(topupPricePence("plan200", 100), 2500);
   assert.equal(topupPricePence("plan300", 50), 1000);
   assert.equal(topupPricePence("plan300", 100), 2000);
+});
+
+test("a spending limit is whole pounds from £0 to £100, stored as pence", () => {
+  assert.equal(assertSpendingLimitPence(null), null);
+  assert.equal(assertSpendingLimitPence(undefined), null);
+  assert.equal(assertSpendingLimitPence(0), 0);
+  assert.equal(assertSpendingLimitPence(100), 100);
+  assert.equal(assertSpendingLimitPence(2500), 2500);
+  assert.equal(assertSpendingLimitPence(10_000), 10_000);
+  for (const value of [1, 50, 99, 150, 10_001, -100, 1.5]) {
+    assert.throws(() => assertSpendingLimitPence(value), SpendingLimitError);
+  }
 });
 
 test("billable minutes round up, and a test call is free", () => {
