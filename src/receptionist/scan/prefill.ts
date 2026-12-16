@@ -19,8 +19,12 @@ export type OnboardingDraft = {
 export function prefillFromFacts(facts: KeptFact[], websiteUrl?: string, gbpUrl?: string): OnboardingDraft {
   const draft: OnboardingDraft = { checks: [], ...(websiteUrl ? { website_url: websiteUrl } : {}), ...(gbpUrl ? { gbp_url: gbpUrl } : {}) };
   for (const fact of facts) {
-    const mustCheck = fact.confidence === "low" || Boolean(fact.flag);
-    const note = fact.flag === "transfer_not_allowed" ? "Found, but not allowed as a transfer number." : mustCheck ? "Please check" : "Found on your website";
+    const mustBlock = fact.confidence === "low" || Boolean(fact.flag);
+    const note = fact.flag === "transfer_not_allowed"
+      ? "Found, but not allowed as a transfer number."
+      : mustBlock || fact.confidence === "medium"
+        ? "Please check"
+        : "Found on your website";
     draft.checks.push({
       field: fact.field,
       sourceUrl: fact.sourceUrl,

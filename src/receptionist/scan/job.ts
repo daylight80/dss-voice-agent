@@ -1,6 +1,12 @@
 import type pg from "pg";
 import { receptionistConfig } from "../config.js";
 import { crawlSite, type CrawlDeps, type CrawlResult } from "./crawler.js";
+import type { ScanModel } from "./schema.js";
+import { EXTRACTION_INSTRUCTION } from "./schema.js";
+import { checkModelFacts, proposeFromPages, type PageRecord } from "./rules.js";
+import { saveScanFacts } from "./store.js";
+
+export type ScanDeps = CrawlDeps & { model?: ScanModel };
 
 export type ScanStatus = {
   id: string;
@@ -17,7 +23,7 @@ let active = 0;
 export async function enqueueScan(
   pool: pg.Pool,
   input: { clientId: string; startUrl: string; now?: Date },
-  deps: CrawlDeps = {},
+  deps: ScanDeps = {},
 ): Promise<{ id: string; started: boolean; reason?: string }> {
   const now = input.now ?? new Date();
   const count = await pool.query<{ n: number }>(
@@ -78,9 +84,11 @@ async function runWhenFree(pool: pg.Pool, id: string, startUrl: string, deps: Cr
   }
 }
 
-export async function executeScan(pool: pg.Pool, id: string, startUrl: string, deps: CrawlDeps = {}): Promise<CrawlResult> {
+export async function executeScan(pool: pg.Pool, id: string, startUrl: string, deps: ScanDeps = {}): Promise<CrawlResult> {
   await pool.query("update scan_runs set status = 'running' where id = $1", [id]);
   const result = await crawlSite(startUrl, deps);
+  const client = await pool.query<{ client_id: string }>("select client_id from scan_runs where id = $1", [id]);
+  const records: PageRecord[] = [];
   for (const page of result.pages) {
     await pool.query(
       `insert into scan_pages (scan_run_id, url, http_status, content_type, bytes)
@@ -88,12 +96,35 @@ export async function executeScan(pool: pg.Pool, id: string, startUrl: string, d
        on conflict (scan_run_id, url) do nothing`,
       [id, page.url, page.status || null, page.contentType || null, page.bytes],
     );
+    if (page.extracted && !page.skipped) {
+      records.push({ url: page.url, text: page.extracted.text, extracted: page.extracted });
+    }
+  }
+  let inputTokens: number | null = null;
+  let outputTokens: number | null = null;
+  if (records.length && client.rows[0]) {
+    let raw: unknown = proposeFromPages(records);
+    if (deps.model) {
+      try {
+        const answer = await deps.model.extract({
+          instruction: EXTRACTION_INSTRUCTION,
+          pages: records.map((page) => ({ url: page.url, text: page.text.slice(0, 8000) })),
+        });
+        raw = answer.facts;
+        inputTokens = answer.inputTokens;
+        outputTokens = answer.outputTokens;
+      } catch {
+        raw = proposeFromPages(records);
+      }
+    }
+    await saveScanFacts(pool, id, client.rows[0].client_id, checkModelFacts(raw, records));
   }
   await pool.query(
     `update scan_runs
-     set status = $2, failure_reason = $3, pages_fetched = $4, finished_at = now()
+     set status = $2, failure_reason = $3, pages_fetched = $4, input_tokens = $5, output_tokens = $6,
+         model = $7, finished_at = now()
      where id = $1`,
-    [id, result.status, result.failureReason ?? null, result.pages.length],
+    [id, result.status, result.failureReason ?? null, result.pages.length, inputTokens, outputTokens, deps.model ? receptionistConfig.scanModel : null],
   );
   return result;
 }

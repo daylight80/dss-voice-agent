@@ -110,6 +110,7 @@ export function createApp(options?: AppOptions): express.Express {
 
   app.use("/mirra", createMirraRouter(options?.mirra));
   app.use("/adi", createAdiRouter(options?.adi));
+  app.use(express.urlencoded({ extended: false, limit: "100kb" }));
   app.use(createReceptionistRouter(options?.receptionist));
 
   app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

@@ -2,6 +2,7 @@ import express from "express";
 import { handleClientIncoming } from "./calls/handle-incoming.js";
 import type { ReceptionistRuntime } from "./runtime.js";
 import { handleBillingPortal, handleBillingReturn, handleCheckout, handleStripeWebhook, handleTopup, handleTopupThanks, handleWelcome } from "./stripe/http.js";
+import { handleMagicLink, handleOnboarding } from "./onboarding/pages.js";
 
 /**
  * Routes under /amber, plus the per-client xAI webhook.
@@ -9,6 +10,25 @@ import { handleBillingPortal, handleBillingReturn, handleCheckout, handleStripeW
  */
 export function createReceptionistRouter(runtime?: ReceptionistRuntime): express.Router {
   const router = express.Router();
+  const guard = (res: express.Response, run: () => Promise<void>) => {
+    if (!runtime?.enabled) {
+      res.status(404).type("text/plain").send("Not available");
+      return;
+    }
+    void run().catch((err: unknown) => {
+      console.error("[onboarding] failed", err instanceof Error ? err.message : "error");
+      if (!res.headersSent) res.status(500).type("text/plain").send("Something went wrong");
+    });
+  };
+
+  router.get("/amber/magic", (req, res) => guard(res, () => handleMagicLink(req, res, runtime!)));
+  router.get("/amber/onboarding/website", (req, res) => guard(res, () => handleOnboarding(req, res, runtime!)));
+  router.post("/amber/onboarding/website", (req, res) => guard(res, () => handleOnboarding(req, res, runtime!)));
+  router.get("/amber/onboarding/scan", (req, res) => guard(res, () => handleOnboarding(req, res, runtime!)));
+  router.get("/amber/onboarding", (req, res) => guard(res, () => handleOnboarding(req, res, runtime!)));
+  router.post("/amber/onboarding", (req, res) => guard(res, () => handleOnboarding(req, res, runtime!)));
+  router.get("/amber/onboarding/review", (req, res) => guard(res, () => handleOnboarding(req, res, runtime!)));
+  router.post("/amber/onboarding/submit", (req, res) => guard(res, () => handleOnboarding(req, res, runtime!)));
 
   router.get("/amber/checkout", (req, res) => {
     if (!runtime?.enabled) {

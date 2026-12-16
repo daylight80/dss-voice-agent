@@ -28,4 +28,6 @@ export type ReceptionistRuntime = {
   sendMail?: (message: ReceptionistMail) => Promise<void>;
   /** How long /amber/welcome waits for the webhook. Production waits 10 seconds. */
   welcomePoll?: { attempts: number; delayMs: number };
+  /** How the website scan reaches the network. Tests pass a fixture fetcher. */
+  scan?: import("./scan/job.js").ScanDeps;
 };

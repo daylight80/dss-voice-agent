@@ -1,0 +1,464 @@
+import type express from "express";
+import { encryptSecret } from "../db/crypto.js";
+import { parseFacts, WEEKDAYS, type Weekday } from "../clients/facts.js";
+import { insertScriptVersion } from "../clients/repo.js";
+import { transitionClient } from "../clients/state.js";
+import { receptionistConfig } from "../config.js";
+import { formatMonthlyPrice, planByKey } from "../plans.js";
+import type { ReceptionistRuntime } from "../runtime.js";
+import { renderClientScript, renderGreeting } from "../script/render.js";
+import { enqueueScan, scanStatus } from "../scan/job.js";
+import { blockingChecks, prefillFromFacts, type OnboardingDraft } from "../scan/prefill.js";
+import type { KeptFact } from "../scan/rules.js";
+import { checkScanUrl } from "../scan/url-safety.js";
+import { escapeHtml } from "../web/html.js";
+import { consumeMagicLink, csrfMatches, csrfToken, readClientSession, writeSessionCookie, type ClientSession } from "./session.js";
+
+const END = (tag: string) => "<" + "/" + tag + ">";
+const LESSONS = [
+  ["manual", "Manual"],
+  ["automatic", "Automatic"],
+  ["intensive", "Intensive"],
+  ["refresher", "Refresher"],
+  ["pass_plus", "Pass Plus"],
+  ["motorway", "Motorway"],
+] as const;
+
+type Draft = OnboardingDraft & {
+  no_website?: boolean;
+  contact_name?: string;
+  contact_email?: string;
+  assistant_name?: string;
+  uses_dualcontrol?: boolean;
+  dualcontrol_key?: string;
+  confirmed?: string[];
+};
+
+export async function handleMagicLink(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
+  const token = typeof req.query.t === "string" ? req.query.t : "";
+  const opened = await consumeMagicLink(runtime.pool, token, runtime.now?.() ?? new Date());
+  if (!opened.ok) {
+    send(res, 400, "This link has expired", "<p>This set-up link has already been used or has expired. Use the latest link in your email.</p>");
+    return;
+  }
+  writeSessionCookie(res, opened.sessionId);
+  res.redirect(302, "/amber/onboarding/website");
+}
+
+export async function handleOnboarding(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
+  const session = await readClientSession(runtime.pool, req, runtime.now?.() ?? new Date());
+  if (!session) {
+    send(res, 401, "Use your set-up link", "<p>Open the set-up link in your email.</p>");
+    return;
+  }
+  const path = req.path;
+  if (path.endsWith("/website")) return website(req, res, runtime, session);
+  if (path.endsWith("/scan")) return progress(req, res, runtime, session);
+  if (path.endsWith("/review")) return review(req, res, runtime, session);
+  if (path.endsWith("/submit")) return submit(req, res, runtime, session);
+  return details(req, res, runtime, session);
+}
+
+async function website(req: express.Request, res: express.Response, runtime: ReceptionistRuntime, session: ClientSession): Promise<void> {
+  const draft = await loadDraft(runtime, session.clientId);
+  let error = "";
+  if (req.method === "POST") {
+    if (!csrfMatches(session.csrfSecret, String(req.body?.csrf ?? ""))) {
+      send(res, 400, "Please try again", "<p>The form expired. Go back and try again.</p>");
+      return;
+    }
+    const gbp = String(req.body?.gbp_url ?? "").trim();
+    if (req.body?.choice === "skip") {
+      draft.no_website = true;
+      if (gbp) draft.gbp_url = gbp;
+      await saveDraft(runtime, session.clientId, draft);
+      res.redirect(303, "/amber/onboarding");
+      return;
+    }
+    const checked = await checkScanUrl(String(req.body?.website_url ?? ""));
+    if (!checked.ok) error = "Enter a public website address, starting with https.";
+    else {
+      draft.website_url = checked.url.href;
+      if (gbp) draft.gbp_url = gbp;
+      await saveDraft(runtime, session.clientId, draft);
+      await runtime.pool.query(
+        "update clients set website_url = $2, gbp_url = coalesce($3, gbp_url), updated_at = now() where id = $1",
+        [session.clientId, checked.url.href, gbp || null],
+      );
+      const queued = await enqueueScan(
+        runtime.pool,
+        { clientId: session.clientId, startUrl: checked.url.href, now: runtime.now?.() },
+        runtime.scan,
+      );
+      if (!queued.started) error = "This school has already used its scans. You can type your details instead.";
+      else {
+        res.redirect(303, `/amber/onboarding/scan?id=${encodeURIComponent(queued.id)}`);
+        return;
+      }
+    }
+  }
+  const token = csrfToken(session.csrfSecret);
+  send(res, 200, "Your school's website", [
+    "<p>Amber can read your public website and fill in the form. You still check every detail. Nothing is used until you confirm it. Your receptionist answers your pupils. DualControl copying, if you use it, needs a Pro or Franchise plan.</p>",
+    error ? `<p class="error">${escapeHtml(error)}</p>` : "",
+    formOpen("/amber/onboarding/website", token),
+    labelled("website_url", "What is your driving school's website address?", "url", draft.website_url ?? ""),
+    labelled("gbp_url", "Google Business Profile link, if you have one", "url", draft.gbp_url ?? ""),
+    "<p>We store that link for our records. We do not read Google pages.</p>",
+    `<button type="submit" name="choice" value="scan">Scan my website</button>${END("form")}`,
+    formOpen("/amber/onboarding/website", token),
+    `<button type="submit" name="choice" value="skip">I don't have a website, I'll type my details</button>${END("form")}`,
+  ].join(""));
+}
+
+async function progress(req: express.Request, res: express.Response, runtime: ReceptionistRuntime, session: ClientSession): Promise<void> {
+  const id = typeof req.query.id === "string" ? req.query.id : "";
+  const status = id ? await scanStatus(runtime.pool, session.clientId, id) : undefined;
+  if (!status) {
+    send(res, 404, "Scan", "<p>That scan was not found.</p>");
+    return;
+  }
+  const finished = ["done", "partial", "failed", "blocked"].includes(status.status);
+  if (finished) await fillDraftFromScan(runtime, session.clientId, id);
+  const message = finished
+    ? status.status === "done"
+      ? "We read your website. Please check the details."
+      : "We couldn't read enough from your website, so please fill in your details below."
+    : "This usually takes one to three minutes.";
+  send(res, 200, "Reading your website", [
+    finished ? "" : `<meta http-equiv="refresh" content="3">`,
+    `<p>${escapeHtml(message)}</p>`,
+    `<p><a href="/amber/onboarding">Skip and type my details</a></p>`,
+    finished ? `<p><a href="/amber/onboarding">Continue to your details</a></p>` : `<p><a href="/amber/onboarding/scan?id=${escapeHtml(id)}">Refresh</a></p>`,
+  ].join(""));
+}
+
+async function details(req: express.Request, res: express.Response, runtime: ReceptionistRuntime, session: ClientSession): Promise<void> {
+  const draft = await loadDraft(runtime, session.clientId);
+  if (!draft.website_url && !draft.no_website) {
+    res.redirect(302, "/amber/onboarding/website");
+    return;
+  }
+  let errors: Record<string, string> = {};
+  if (req.method === "POST") {
+    if (!csrfMatches(session.csrfSecret, String(req.body?.csrf ?? ""))) {
+      send(res, 400, "Please try again", "<p>The form expired. Go back and try again.</p>");
+      return;
+    }
+    applyBody(draft, req.body ?? {});
+    draft.confirmed = [...confirmed(req.body)];
+    if (draft.dualcontrol_key) {
+      await runtime.pool.query(
+        "update clients set dualcontrol_form_key_enc = $2, dualcontrol_linked = $3, updated_at = now() where id = $1",
+        [session.clientId, encryptSecret(draft.dualcontrol_key, runtime.encryptionKey), Boolean(draft.uses_dualcontrol)],
+      );
+    }
+    await saveDraft(runtime, session.clientId, draft);
+    if (req.body?.go === "review") {
+      const parsed = parseFacts(buildFacts(draft), { reservedNames: receptionistConfig.reservedAssistantNames });
+      if (!parsed.ok) errors = parsed.errors;
+      if (blockingChecks(draft, confirmed(req.body)).length) errors.checks = "Please check the details we found on your website.";
+      if (Object.keys(errors).length === 0) {
+        res.redirect(303, "/amber/onboarding/review");
+        return;
+      }
+    }
+  }
+  send(res, 200, "Your details", formHtml(draft, errors, csrfToken(session.csrfSecret), runtime.now?.() ?? new Date()));
+}
+
+async function review(req: express.Request, res: express.Response, runtime: ReceptionistRuntime, session: ClientSession): Promise<void> {
+  const draft = await loadDraft(runtime, session.clientId);
+  const client = await runtime.pool.query<{ plan: string }>("select plan from clients where id = $1", [session.clientId]);
+  const plan = planByKey(client.rows[0]?.plan ?? "");
+  const greeting = renderGreeting({
+    schoolName: draft.school_name || "your school",
+    assistantName: draft.assistant_name || "Amber",
+    now: runtime.now?.() ?? new Date(),
+  });
+  const prices = (draft.prices ?? []).map((price) => `<li>${escapeHtml(price.label)}: £${(price.amount_pence / 100).toFixed(2)}</li>`).join("");
+  const sources = draft.checks
+    .map((check) => `<li>${escapeHtml(check.field)}: ${escapeHtml(check.note)}${check.sourceUrl ? ` <a href="${escapeHtml(check.sourceUrl)}">Source</a>` : ""}</li>`)
+    .join("");
+  const dual = draft.uses_dualcontrol
+    ? "You asked to copy enquiries to DualControl. That needs a DualControl Pro or Franchise plan."
+    : "Email is always used. DualControl is optional and needs a Pro or Franchise plan. A Starter plan does not stop the email.";
+  send(res, 200, "Check these details", [
+    `<p>${escapeHtml(greeting.line)}</p>`,
+    `<p>Plan: ${escapeHtml(plan?.label ?? "")}, ${escapeHtml(plan ? formatMonthlyPrice(plan.pricePence) : "")}. There is no set-up fee, and no VAT is added.</p>`,
+    `<p>Enquiries go to ${escapeHtml((draft.notify_emails ?? []).join(", "))}. ${escapeHtml(dual)}</p>`,
+    `<p>Transfer number: ${escapeHtml(draft.transfer_number || "None")}</p>`,
+    `<ul>${prices || "<li>No prices confirmed. The receptionist will not quote a price.</li>"}</ul>`,
+    `<ul>${sources}</ul>`,
+    `<p><a href="/amber/onboarding">Change something</a></p>`,
+    formOpen("/amber/onboarding/submit", csrfToken(session.csrfSecret)),
+    `<label for="prices_confirmed"><input id="prices_confirmed" type="checkbox" name="prices_confirmed" value="yes"> I confirm these prices</label>`,
+    `<label for="terms_accepted"><input id="terms_accepted" type="checkbox" name="terms_accepted" value="yes"> I accept the terms</label>`,
+    `<button type="submit">Confirm and submit</button>${END("form")}`,
+  ].join(""));
+}
+
+async function submit(req: express.Request, res: express.Response, runtime: ReceptionistRuntime, session: ClientSession): Promise<void> {
+  if (!csrfMatches(session.csrfSecret, String(req.body?.csrf ?? ""))) {
+    send(res, 400, "Please try again", "<p>The form expired. Go back and try again.</p>");
+    return;
+  }
+  const draft = await loadDraft(runtime, session.clientId);
+  if (req.body?.prices_confirmed !== "yes" || req.body?.terms_accepted !== "yes") {
+    send(res, 400, "Check these details", `<p>Tick to confirm the prices and the terms.</p><p><a href="/amber/onboarding/review">Back</a></p>`);
+    return;
+  }
+  const parsed = parseFacts(buildFacts(draft), { reservedNames: receptionistConfig.reservedAssistantNames });
+  if (!parsed.ok || blockingChecks(draft, new Set(draft.confirmed ?? [])).length > 0) {
+    send(res, 400, "Check these details", `<p>Some details still need attention.</p><p><a href="/amber/onboarding">Change something</a></p>`);
+    return;
+  }
+  const key = draft.dualcontrol_key?.trim() ?? "";
+  await runtime.pool.query(
+    `update clients set school_name = $2, contact_name = $3, contact_email = $4, assistant_name = $5,
+       notify_emails = $6, facts = $7::jsonb, website_url = $8, gbp_url = $9, no_website = $10,
+       transfer_number = $11, dualcontrol_linked = $12, dualcontrol_form_key_enc = $13, updated_at = now()
+     where id = $1`,
+    [
+      session.clientId,
+      parsed.facts.school_name,
+      parsed.facts.contact_name,
+      parsed.facts.contact_email,
+      parsed.facts.assistant_name,
+      parsed.facts.notify_emails,
+      JSON.stringify(parsed.facts),
+      parsed.facts.website_url ?? null,
+      parsed.facts.gbp_url ?? null,
+      Boolean(draft.no_website),
+      parsed.facts.transfer_number ?? null,
+      parsed.facts.uses_dualcontrol,
+      key ? encryptSecret(key, runtime.encryptionKey) : null,
+    ],
+  );
+  const script = renderClientScript(parsed.facts, runtime.now?.() ?? new Date());
+  await insertScriptVersion(runtime.pool, {
+    clientId: session.clientId,
+    greeting: script.greeting,
+    instructions: script.instructions,
+    keyterms: script.keyterms,
+    facts: parsed.facts,
+  });
+  await markScanActions(runtime, session.clientId, draft);
+  await transitionClient(runtime.pool, { clientId: session.clientId, to: "details_submitted", actor: `adi:${session.clientId}` });
+  const thanks = receptionistConfig.wpThankYouUrl;
+  if (!thanks) {
+    send(res, 200, "Thank you", `<p>Your details are saved. ${escapeHtml(receptionistConfig.onboardingEtaText)}.</p>`);
+    return;
+  }
+  res.redirect(303, thanks);
+}
+
+function formHtml(draft: Draft, errors: Record<string, string>, token: string, now: Date): string {
+  const greeting = renderGreeting({
+    schoolName: draft.school_name || "your school",
+    assistantName: draft.assistant_name || "your receptionist",
+    now,
+  });
+  const lessons = LESSONS.map(([key, label]) => {
+    const on = draft.lesson_types?.[key] ? " checked" : "";
+    return `<label><input type="checkbox" name="lesson_${key}" value="yes"${on}> ${label}</label>`;
+  }).join("");
+  const hours = WEEKDAYS.map((day) => {
+    const value = hoursOf(draft, day);
+    const closed = value?.closed !== false ? " checked" : "";
+    return `<fieldset><legend>${day}</legend><label>Closed <input type="checkbox" name="closed_${day}" value="yes"${closed}></label>
+<label for="open_${day}">Opens</label><input id="open_${day}" name="open_${day}" value="${escapeHtml(value?.open ?? "09:00")}">
+<label for="close_${day}">Closes</label><input id="close_${day}" name="close_${day}" value="${escapeHtml(value?.close ?? "17:00")}">${END("fieldset")}`;
+  }).join("");
+  const checks = draft.checks
+    .map((check) => {
+      const must = check.confidence === "low" || check.flag;
+      const box = must ? ` <label><input type="checkbox" name="checked" value="${escapeHtml(check.field)}"> I have checked ${escapeHtml(check.field)}</label>` : "";
+      const link = check.sourceUrl ? ` <a href="${escapeHtml(check.sourceUrl)}">Found on your website</a>` : "";
+      return `<p>${escapeHtml(check.note)}${box}${link}</p>`;
+    })
+    .join("");
+  return [
+    `<p>${escapeHtml(greeting.line)}</p>`,
+    `<p>The receptionist answers your pupils. ${escapeHtml(receptionistConfig.onboardingEtaText)}.</p>`,
+    err(errors, "checks"),
+    checks,
+    formOpen("/amber/onboarding", token),
+    labelled("school_name", "School name", "text", draft.school_name ?? "", true),
+    err(errors, "school_name"),
+    labelled("contact_name", "Your name", "text", draft.contact_name ?? "", true),
+    err(errors, "contact_name"),
+    labelled("contact_email", "Email", "email", draft.contact_email ?? "", true),
+    err(errors, "contact_email"),
+    labelled("assistant_name", "Receptionist name", "text", draft.assistant_name ?? "", true),
+    "<p>2 to 20 letters. The greeting always says this is an AI receptionist.</p>",
+    err(errors, "assistant_name"),
+    `<label for="areas">Areas covered, one per line</label><textarea id="areas" name="areas" required>${escapeHtml((draft.areas ?? []).join("\n"))}</textarea>`,
+    err(errors, "areas"),
+    `<fieldset><legend>Lesson types</legend>${lessons}${END("fieldset")}`,
+    err(errors, "lesson_types"),
+    labelled("price_label", "A price label", "text", draft.prices?.[0]?.label ?? ""),
+    labelled("price_amount", "Amount in pounds", "text", draft.prices?.[0] ? (draft.prices[0].amount_pence / 100).toFixed(2) : ""),
+    hours,
+    labelled("transfer_number", "Transfer number", "text", draft.transfer_number ?? ""),
+    err(errors, "transfer_number"),
+    labelled("notify_emails", "Email addresses for enquiries", "text", (draft.notify_emails ?? []).join(", ")),
+    err(errors, "notify_emails"),
+    `<label for="instructors">Instructor names, one per line</label><textarea id="instructors" name="instructors">${escapeHtml((draft.instructors ?? []).join("\n"))}</textarea>`,
+    `<label><input type="checkbox" name="uses_dualcontrol" value="yes"${draft.uses_dualcontrol ? " checked" : ""}> Copy enquiries to DualControl</label>`,
+    "<p>DualControl copying needs a DualControl Pro or Franchise plan. A Starter plan does not stop the email.</p>",
+    labelled("dualcontrol_key", "DualControl form key, if you have one", "text", ""),
+    `<button type="submit" name="go" value="save">Save draft</button>`,
+    `<button type="submit" name="go" value="review">Check these details</button>${END("form")}`,
+  ].join("");
+}
+
+function applyBody(draft: Draft, body: Record<string, unknown>): void {
+  draft.school_name = String(body.school_name ?? "");
+  draft.contact_name = String(body.contact_name ?? "");
+  draft.contact_email = String(body.contact_email ?? "");
+  draft.assistant_name = String(body.assistant_name ?? "");
+  draft.areas = String(body.areas ?? "").split(/\n/).map((line) => line.trim()).filter(Boolean);
+  draft.lesson_types = { manual: false, automatic: false, intensive: false, refresher: false, pass_plus: false, motorway: false };
+  for (const [key] of LESSONS) if (body[`lesson_${key}`] === "yes") draft.lesson_types[key] = true;
+  const label = String(body.price_label ?? "").trim();
+  const amount = String(body.price_amount ?? "").trim();
+  if (label && amount && Number.isFinite(Number(amount))) draft.prices = [{ label, amount_pence: Math.round(Number(amount) * 100) }];
+  else draft.prices = [];
+  const hours: Record<string, { closed: boolean; open?: string; close?: string }> = {};
+  for (const day of WEEKDAYS) {
+    hours[day] = body[`closed_${day}`] === "yes"
+      ? { closed: true }
+      : { closed: false, open: String(body[`open_${day}`] ?? "09:00"), close: String(body[`close_${day}`] ?? "17:00") };
+  }
+  draft.opening_hours = hours;
+  draft.transfer_number = String(body.transfer_number ?? "");
+  draft.notify_emails = String(body.notify_emails ?? "").split(",").map((item) => item.trim()).filter(Boolean);
+  draft.instructors = String(body.instructors ?? "").split(/\n/).map((line) => line.trim()).filter(Boolean);
+  draft.uses_dualcontrol = body.uses_dualcontrol === "yes";
+  if (String(body.dualcontrol_key ?? "").trim()) draft.dualcontrol_key = String(body.dualcontrol_key).trim();
+}
+
+function buildFacts(draft: Draft): Record<string, unknown> {
+  return {
+    school_name: draft.school_name ?? "",
+    contact_name: draft.contact_name ?? "",
+    contact_email: draft.contact_email ?? "",
+    assistant_name: draft.assistant_name ?? "",
+    areas: draft.areas ?? [],
+    lesson_types: draft.lesson_types ?? {},
+    prices: draft.prices ?? [],
+    opening_hours: draft.opening_hours ?? closedWeek(),
+    transfer_number: draft.transfer_number ?? "",
+    notify_emails: draft.notify_emails?.length ? draft.notify_emails : [draft.contact_email ?? ""],
+    instructors: draft.instructors ?? [],
+    faqs: draft.faqs ?? [],
+    website_url: draft.website_url,
+    gbp_url: draft.gbp_url,
+    uses_dualcontrol: Boolean(draft.uses_dualcontrol),
+    terms_accepted: true,
+  };
+}
+
+function confirmed(body: Record<string, unknown> | undefined): Set<string> {
+  const value = body?.checked;
+  const list = Array.isArray(value) ? value : value ? [value] : [];
+  return new Set(list.map((item) => String(item)));
+}
+
+async function fillDraftFromScan(runtime: ReceptionistRuntime, clientId: string, scanId: string): Promise<void> {
+  const draft = await loadDraft(runtime, clientId);
+  if (draft.checks.length) return;
+  const facts = await runtime.pool.query<{
+    field: string;
+    value: unknown;
+    source_url: string;
+    evidence: string | null;
+    confidence: "high" | "medium" | "low";
+    flag: string | null;
+  }>("select field, value, source_url, evidence, confidence, flag from scan_facts where scan_run_id = $1 and client_id = $2", [scanId, clientId]);
+  const kept: KeptFact[] = facts.rows.map((row) => ({
+    field: row.field,
+    value: row.value,
+    sourceUrl: row.source_url,
+    evidence: row.evidence ?? "",
+    confidence: row.confidence,
+    ...(row.flag ? { flag: row.flag } : {}),
+  }));
+  Object.assign(draft, prefillFromFacts(kept, draft.website_url, draft.gbp_url));
+  await saveDraft(runtime, clientId, draft);
+}
+
+async function markScanActions(runtime: ReceptionistRuntime, clientId: string, draft: Draft): Promise<void> {
+  const rows = await runtime.pool.query<{ id: string; field: string; value: unknown }>(
+    "select id, field, value from scan_facts where client_id = $1",
+    [clientId],
+  );
+  for (const row of rows.rows) {
+    const current = JSON.stringify((draft as Record<string, unknown>)[row.field] ?? null);
+    const original = JSON.stringify(row.value ?? null);
+    const action = current === original ? "accepted" : "edited";
+    await runtime.pool.query("update scan_facts set school_action = $2 where id = $1", [row.id, action]);
+  }
+}
+
+async function loadDraft(runtime: ReceptionistRuntime, clientId: string): Promise<Draft> {
+  const row = await runtime.pool.query<{ onboarding_draft: Draft; contact_email: string; contact_name: string | null }>(
+    "select onboarding_draft, contact_email, contact_name from clients where id = $1",
+    [clientId],
+  );
+  const draft = row.rows[0]?.onboarding_draft ?? { checks: [] };
+  if (!draft.contact_email) draft.contact_email = row.rows[0]?.contact_email;
+  if (!draft.contact_name && row.rows[0]?.contact_name) draft.contact_name = row.rows[0].contact_name ?? undefined;
+  if (!draft.checks) draft.checks = [];
+  return draft;
+}
+
+async function saveDraft(runtime: ReceptionistRuntime, clientId: string, draft: Draft): Promise<void> {
+  const stored = { ...draft };
+  delete stored.dualcontrol_key;
+  await runtime.pool.query("update clients set onboarding_draft = $2::jsonb, updated_at = now() where id = $1", [clientId, JSON.stringify(stored)]);
+}
+
+function formOpen(action: string, token: string): string {
+  return `<form method="post" action="${action}"><input type="hidden" name="csrf" value="${escapeHtml(token)}">`;
+}
+
+function labelled(id: string, label: string, type: string, value: string, required = false): string {
+  return `<label for="${id}">${escapeHtml(label)}</label><input id="${id}" name="${id}" type="${type}" value="${escapeHtml(value)}"${required ? " required" : ""}>`;
+}
+
+function err(errors: Record<string, string>, key: string): string {
+  return errors[key] ? `<p class="error">${escapeHtml(errors[key])}</p>` : "";
+}
+
+function hoursOf(draft: Draft, day: Weekday): { closed?: boolean; open?: string; close?: string } | undefined {
+  const hours = draft.opening_hours as Record<string, { closed?: boolean; open?: string; close?: string }> | undefined;
+  return hours?.[day];
+}
+
+function closedWeek(): Record<Weekday, { closed: true }> {
+  return { monday: { closed: true }, tuesday: { closed: true }, wednesday: { closed: true }, thursday: { closed: true }, friday: { closed: true }, saturday: { closed: true }, sunday: { closed: true } };
+}
+
+function send(res: express.Response, status: number, title: string, body: string): void {
+  const html = [
+    "<!DOCTYPE html><html lang=\"en-GB\"><head><meta charset=\"utf-8\">",
+    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+    `<title>${escapeHtml(title)}</title>`,
+    "<style>body{margin:0;background:#fff;color:#0b3665;font:18px/1.5 Georgia,serif}main{padding:1rem;max-width:40rem}label,legend{display:block;font-weight:bold;margin-top:1rem}input,textarea{width:100%;box-sizing:border-box;font:inherit;color:#0b3665;background:#fff}input[type=checkbox]{width:auto}button{background:#0b3665;color:#fff;border:0;padding:0.7rem 1rem;margin-top:1rem}a:focus,button:focus,input:focus,textarea:focus{outline:3px solid #0b3665;outline-offset:2px}.error{font-weight:bold}</style>",
+    END("head"),
+    "<body><main>",
+    `<h1>${escapeHtml(title)}</h1>`,
+    body,
+    END("main"),
+    END("body"),
+    END("html"),
+  ].join("");
+  res.status(status).set({
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Security-Policy": "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    "Referrer-Policy": "same-origin",
+    "X-Content-Type-Options": "nosniff",
+  }).send(html);
+}
