@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createApp } from "../../src/index.js";
 import { issueAdminLink } from "../../src/receptionist/admin/pages.js";
-import { eraseCaller, purgeExpired } from "../../src/receptionist/admin/retention.js";
+import { eraseCaller, purgeExpired, startRetentionJob } from "../../src/receptionist/admin/retention.js";
 import { encryptSecret } from "../../src/receptionist/db/crypto.js";
 import { insertClient, insertLead } from "../../src/receptionist/clients/repo.js";
 import { newToken } from "../../src/receptionist/tokens.js";
@@ -151,5 +151,59 @@ test("purge deletes expired rows and erasure removes one caller", { skip: databa
     const audit = await pool.query<{ meta: { calls: number } }>("select meta from audit_log where action = 'erasure'");
     assert.equal(audit.rows[0].meta.calls, 1);
     assert.equal(JSON.stringify(audit.rows[0].meta).includes("+447700900002"), false);
+  });
+});
+
+test("purge and erasure still work when a lead or an approval points at the call", { skip: databaseSkip }, async () => {
+  await withSchema(async (pool) => {
+    const id = await insertClient(pool, { plan: "entry", contactEmail: "sam@alpha.test", schoolName: "Alpha" });
+    const past = new Date(Date.now() - 86_400_000);
+    const future = new Date(Date.now() + 86_400_000);
+    const calls = await pool.query<{ id: string; xai_call_id: string }>(
+      `insert into calls (client_id, xai_call_id, from_e164, is_test, started_at, purge_after) values
+       ($1, 'test-call', null, true, $2, $2),
+       ($1, 'old-call', '+447700900001', false, $2, $2),
+       ($1, 'new-call', '+447700900002', false, now(), $3)
+       returning id, xai_call_id`,
+      [id, past, future],
+    );
+    const callId = (name: string) => calls.rows.find((row) => row.xai_call_id === name)!.id;
+    await pool.query("insert into approvals (client_id, script_version, test_call_id) values ($1, 1, $2)", [id, callId("test-call")]);
+    // A lead is written during the call, so it can outlive the call row.
+    await insertLead(pool, { clientId: id, callRowId: callId("old-call"), type: "lead", isTest: false, name: "Later", phone: "+447700900001", details: {}, purgeAfter: future });
+    await insertLead(pool, { clientId: id, callRowId: callId("new-call"), type: "lead", isTest: false, name: "New", phone: "+447700900003", details: {}, purgeAfter: future });
+
+    const counts = await purgeExpired(pool, new Date());
+    assert.equal(counts.calls, 2);
+    assert.equal(counts.leads, 0);
+
+    // The lead's number differs from the caller's, so erasure by caller must unlink it.
+    const erased = await eraseCaller(pool, id, "+447700900002", "grant");
+    assert.equal(erased.calls, 1);
+    assert.equal((await pool.query("select 1 from leads")).rowCount, 2);
+    assert.equal((await pool.query("select 1 from approvals where test_call_id is null")).rowCount, 1);
+  });
+});
+
+test("the retention job purges at start without an admin action", { skip: databaseSkip }, async () => {
+  await withSchema(async (pool) => {
+    const id = await insertClient(pool, { plan: "entry", contactEmail: "sam@alpha.test", schoolName: "Alpha" });
+    await pool.query(
+      "insert into calls (client_id, xai_call_id, is_test, started_at, purge_after) values ($1, 'old-call', false, now(), now() - interval '1 day')",
+      [id],
+    );
+    const stop = startRetentionJob(pool);
+    try {
+      let remaining = 1;
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        remaining = (await pool.query("select 1 from calls")).rowCount ?? 0;
+        const logged = await pool.query("select 1 from audit_log where action = 'purge'");
+        if (!remaining && logged.rowCount) break;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.equal(remaining, 0);
+    } finally {
+      stop();
+    }
   });
 });

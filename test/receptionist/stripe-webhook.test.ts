@@ -107,7 +107,7 @@ test("webhooks reject a bad signature, create one client, and open the usage per
         ).rows[0].id;
         await pool.query(
           `insert into usage_periods (client_id, period_start, period_end, allowance_minutes, overage_minutes, overage_pence)
-           values ($1, '2026-05-01', '2026-06-01', 100, 2, 60)`,
+           values ($1, '2026-05-01T00:00:00Z', '2026-06-01T00:00:00Z', 100, 2, 60)`,
           [entryId],
         );
         const entryInvoice = await postEvent(
@@ -117,7 +117,7 @@ test("webhooks reject a bad signature, create one client, and open the usage per
         );
         assert.equal(entryInvoice.status, 200);
         const entryPeriod = await pool.query<{ allowance_minutes: number }>(
-          `select allowance_minutes from usage_periods where client_id = $1 and period_start = '2026-06-01'`,
+          `select allowance_minutes from usage_periods where client_id = $1 and period_start = '2026-06-01T00:00:00Z'`,
           [entryId],
         );
         assert.equal(entryPeriod.rows[0].allowance_minutes, 100);

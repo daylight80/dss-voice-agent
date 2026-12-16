@@ -17,6 +17,7 @@ import { runStartupMigrations } from "./receptionist/db/migrate.js";
 import { sendTopupExpiryReminders } from "./receptionist/calls/usage.js";
 import { createLiveStripeGateway } from "./receptionist/stripe/gateway.js";
 import { runBillingMaintenance } from "./receptionist/stripe/maintenance.js";
+import { startRetentionJob } from "./receptionist/admin/retention.js";
 import type { ReceptionistRuntime } from "./receptionist/runtime.js";
 
 export type AppOptions = {
@@ -171,6 +172,7 @@ async function start(): Promise<void> {
     maintain();
     const billing = setInterval(maintain, 24 * 60 * 60 * 1000);
     billing.unref?.();
+    startRetentionJob(pool);
   }
 
   void startBankHolidayRefresh({
