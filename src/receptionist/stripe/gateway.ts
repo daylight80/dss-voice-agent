@@ -203,7 +203,8 @@ export function subscriptionFromStripe(subscription: Stripe.Subscription): Subsc
     customerId: idOf(subscription.customer) ?? "",
     status: subscription.status,
     priceId,
-    cancelAtPeriodEnd: subscription.cancel_at_period_end,
+    // Stripe can give a cancellation as a date in place of the older flag.
+    cancelAtPeriodEnd: subscription.cancel_at_period_end || subscription.cancel_at != null,
     trialEnd: subscription.trial_end ? new Date(subscription.trial_end * 1000) : null,
     feedback: details?.feedback ?? null,
     comment: details?.comment ?? null,

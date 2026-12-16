@@ -234,7 +234,8 @@ async function subscriptionUpdated(
   const trial = metadata?.trial === "true" || row.trial_ends_at != null || trialEnd != null;
   if (status === "paused" && trial) return lapseTrial(db, row.id, now);
   const details = asRecord(subscription.cancellation_details);
-  const cancelAtPeriodEnd = subscription.cancel_at_period_end === true;
+  // Stripe can give a cancellation as a date in place of the older flag.
+  const cancelAtPeriodEnd = subscription.cancel_at_period_end === true || typeof subscription.cancel_at === "number";
   if (cancelAtPeriodEnd || subscription.cancel_at_period_end === false) {
     await noteCancellation(db, row.id, {
       cancelAtPeriodEnd,

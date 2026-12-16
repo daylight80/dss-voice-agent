@@ -173,8 +173,8 @@ Enquiry email uses `NOTIFY_FROM_EMAIL`. Before a real school is live, Grant sets
 Off until `OVERAGE_CHARGING_FROM` is set to a date, for example `2027-01-01`. Periods ending before that date are never charged. It has run only against a fake Stripe.
 
 - At renewal, the `invoice.created` webhook adds one line for the extra minutes to that month's draft invoice.
-- An hourly sweep catches anything missed, a day after the period ends. That line goes on the following invoice.
-- A cancelled school has no next invoice, so it is emailed its own invoice, due in 14 days. A school about to cancel waits until it has.
+- A renewal that is missed is picked up at the next one. Nothing is left waiting loose on the account.
+- A cancelled school has no next invoice, so it is emailed its own invoice, due in 14 days. An hourly sweep sends it, a day after the period ends.
 - Admin shows each school's minutes not yet charged.
 
 Before setting the date: add `invoice.created` to the Stripe webhook, try a renewal in Stripe test mode with a test clock, and check that the terms tell schools how extra minutes are billed.

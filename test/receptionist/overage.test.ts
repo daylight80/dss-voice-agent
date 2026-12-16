@@ -12,6 +12,7 @@ import { databaseSkip, withSchema } from "../helpers/receptionist.js";
 import { fakeStripeApi } from "../helpers/fake-stripe-api.js";
 
 const NOW = new Date("2027-03-03T12:00:00Z");
+const DRAFT = { draft: { customerId: "cus_1", invoiceId: "in_draft" } };
 
 async function school(pool: pg.Pool, over: { customer?: string; end?: string; pence?: number } = {}) {
   const id = await insertClient(pool, { plan: "entry", contactEmail: `${Math.random()}@s.test`, schoolName: "Alpha" });
@@ -52,15 +53,16 @@ test("overage: nothing is charged until a start date is set", { skip: databaseSk
   });
 });
 
-test("overage: a finished period becomes one item for the next invoice, once", { skip: databaseSkip }, async () => {
+test("overage: a finished period goes on the renewal draft, once", { skip: databaseSkip }, async () => {
   await run(async ({ pool, api, charge }) => {
     const { periodId } = await school(pool);
-    assert.equal(await charge(), 1);
-    assert.equal(await charge(), 0);
+    assert.equal(await charge(DRAFT), 1);
+    assert.equal(await charge(DRAFT), 0);
     assert.equal(api.items.length, 1);
     assert.equal(api.items[0].amount, "210");
     assert.equal(api.items[0].currency, "gbp");
     assert.equal(api.items[0].customer, "cus_1");
+    assert.equal(api.items[0].invoice, "in_draft");
     assert.equal(api.items[0]["metadata[period_id]"], periodId);
     assert.match(api.items[0].description, /7 extra minutes/);
     assert.equal(api.invoices.length, 0);
@@ -68,12 +70,23 @@ test("overage: a finished period becomes one item for the next invoice, once", {
   });
 });
 
-test("overage: the renewal draft takes the item straight away", { skip: databaseSkip }, async () => {
+test("overage: the sweep leaves nothing waiting on an active school", { skip: databaseSkip }, async () => {
   await run(async ({ pool, api, charge }) => {
-    await school(pool, { end: NOW.toISOString() });
-    assert.equal(await charge(), 0, "the sweep leaves a period that has only just ended");
-    assert.equal(await charge({ draft: { customerId: "cus_1", invoiceId: "in_draft" } }), 1);
-    assert.equal(api.items[0].invoice, "in_draft");
+    await school(pool);
+    assert.equal(await charge(), 0);
+    assert.equal(api.items.length, 0);
+    assert.equal((await billed(pool)).overage_billed_at, null);
+  });
+});
+
+test("overage: a school that cancels after a missed renewal is still billed", { skip: databaseSkip }, async () => {
+  await run(async ({ pool, api, charge }) => {
+    await school(pool);
+    await charge();
+    api.subscription.status = "canceled";
+    assert.equal(await charge(), 1);
+    assert.equal(api.items[0].invoice, api.invoices[0].id);
+    assert.deepEqual(api.sent, [api.invoices[0].id]);
   });
 });
 
@@ -91,9 +104,9 @@ test("overage: a lost reply does not charge twice", { skip: databaseSkip }, asyn
   await run(async ({ pool, api, charge }) => {
     await school(pool);
     api.faults.push({ path: /invoiceitems/, after: true });
-    assert.equal(await charge(), 0);
+    assert.equal(await charge(DRAFT), 0);
     assert.equal((await billed(pool)).overage_billed_at, null);
-    assert.equal(await charge(), 1);
+    assert.equal(await charge(DRAFT), 1);
     assert.equal(api.items.length, 1);
   });
 });
@@ -112,7 +125,7 @@ test("overage: a cancelled school gets its own emailed invoice", { skip: databas
   });
 });
 
-test("overage: a school about to cancel waits, so the item is not stranded", { skip: databaseSkip }, async () => {
+test("overage: a school about to cancel waits for its closing invoice", { skip: databaseSkip }, async () => {
   await run(async ({ pool, api, charge }) => {
     api.subscription.cancel_at_period_end = true;
     await school(pool);
@@ -123,6 +136,7 @@ test("overage: a school about to cancel waits, so the item is not stranded", { s
 
 test("overage: one school failing does not stop the next", { skip: databaseSkip }, async () => {
   await run(async ({ pool, api, charge }) => {
+    api.subscription.status = "canceled";
     await school(pool);
     await school(pool, { customer: "cus_2", end: "2027-03-01T01:00:00Z" });
     api.faults.push({ path: /invoiceitems/ });
@@ -212,5 +226,46 @@ test("overage: the admin client page shows minutes not yet charged", { skip: dat
   } finally {
     if (saved === undefined) delete process.env.ADMIN_EMAIL;
     else process.env.ADMIN_EMAIL = saved;
+  }
+});
+
+test("overage: a cancellation given as a date is noticed", { skip: databaseSkip }, async () => {
+  const saved = process.env.STRIPE_WEBHOOK_SECRET;
+  process.env.STRIPE_WEBHOOK_SECRET = "signing-secret-for-tests";
+  try {
+    await run(async ({ pool, api }) => {
+      const { id } = await school(pool);
+      await pool.query("update clients set status = 'active' where id = $1", [id]);
+      const gateway = createLiveStripeGateway("sk_test_fake", api.fetchImpl);
+      Object.assign(api.subscription, { cancel_at: 1806537600, cancel_at_period_end: false });
+      assert.equal((await gateway.retrieveSubscription("sub_cus_1"))?.cancelAtPeriodEnd, true);
+      const app = createApp({ receptionist: { enabled: true, pool, encryptionKey: Buffer.alloc(32), stripe: gateway, now: () => NOW } });
+      const server = app.listen(0, "127.0.0.1");
+      await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+      const port = (server.address() as { port: number }).port;
+      try {
+        const payload = JSON.stringify({
+          id: "evt_cancel_at",
+          type: "customer.subscription.updated",
+          data: {
+            object: { id: "sub_cus_1", customer: "cus_1", status: "active", cancel_at: 1806537600, cancel_at_period_end: false, items: { data: [] }, metadata: {} },
+          },
+        });
+        const signature = Stripe.webhooks.generateTestHeaderString({ payload, secret: "signing-secret-for-tests" });
+        const reply = await fetch(`http://127.0.0.1:${port}/amber/stripe/webhook`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "stripe-signature": signature },
+          body: payload,
+        });
+        assert.equal(reply.status, 200);
+        const client = await pool.query("select status from clients where id = $1", [id]);
+        assert.equal(client.rows[0].status, "cancelling");
+      } finally {
+        server.close();
+      }
+    });
+  } finally {
+    if (saved === undefined) delete process.env.STRIPE_WEBHOOK_SECRET;
+    else process.env.STRIPE_WEBHOOK_SECRET = saved;
   }
 });

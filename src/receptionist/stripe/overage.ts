@@ -38,7 +38,9 @@ const day = (date: Date) =>
 
 /**
  * Put the extra minutes of finished periods on a Stripe invoice. With a draft,
- * only that customer's periods are taken and go straight on it. Safe to repeat.
+ * that customer's periods go on it. Without one, only cancelled schools are
+ * billed, so no line is ever left waiting for a renewal that may not come.
+ * Safe to repeat.
  * Returns how many periods were charged.
  */
 export async function chargeOverage(
@@ -93,8 +95,8 @@ async function chargePeriod(
       ? await gateway.retrieveSubscription(period.stripe_subscription_id)
       : undefined;
     const cancelled = !subscription || subscription.status === "canceled";
-    // An item left for the next invoice would never be billed if there is not one.
-    if (!cancelled && subscription.cancelAtPeriodEnd) return false;
+    // An active school waits for its renewal draft.
+    if (!cancelled && !draft) return false;
 
     let itemId = await gateway.findOverageItem(period.stripe_customer_id, period.id);
     const closing = cancelled ? await gateway.openClosingInvoice(period.stripe_customer_id, period.id) : undefined;
