@@ -8,9 +8,9 @@ import { AGENCY, SERVICE_NAMES, sharedAgencyFacts } from "./agency-facts.js";
 import { londonHour } from "./london-time.js";
 import { DSS_OPENING_HOURS } from "./opening-hours.js";
 
-/** Spoken after the time-of-day greeting. The recording notice stays before the question. */
+/** Spoken after the time-of-day greeting. The transcription notice stays before the question. */
 const OPENING_BODY =
-  "Thank you for calling Driving School Solutions, Amber speaking. Just so you know calls are recorded and transcribed for quality and training. How may I assist you today?";
+  "Thank you for calling Driving School Solutions, Amber speaking. Just so you know calls are transcribed and monitored for quality and training. How may I assist you today?";
 
 const AMBER_INTRO = `You are Amber, the telephone receptionist for Driving School Solutions (drivingschoolsolutions.co.uk), a UK digital marketing and web design agency that works exclusively with driving instructors (ADIs) and driving schools.
 
