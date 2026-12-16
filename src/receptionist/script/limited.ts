@@ -3,12 +3,12 @@ export const LIMITED_CALL_SECONDS = 90;
 
 /**
  * Spoken when the trial minutes or the spending limit have been reached.
- * The AI disclosure and the recording notice stay in the fixed line.
+ * The AI disclosure and the transcription notice stay in the fixed line.
  */
 export function limitedCallLine(schoolName: string, assistantName: string): string {
   const school = schoolName.replace(/"/g, "'");
   const assistant = assistantName.replace(/"/g, "'");
-  return `I'm ${assistant}, the AI receptionist for ${school}. I can't take a full enquiry right now. Calls are recorded and transcribed for quality and training. Please tell me your name, your number and a short message, and I will pass it to the school.`;
+  return `I'm ${assistant}, the AI receptionist for ${school}. I can't take a full enquiry right now. Calls are transcribed and monitored for quality and training. Please tell me your name, your number and a short message, and I will pass it to the school.`;
 }
 
 export function limitedInstructions(schoolName: string, assistantName: string): string {

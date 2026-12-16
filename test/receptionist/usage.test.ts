@@ -448,7 +448,7 @@ test("a school at its spending limit is answered with the short script and is no
       const update = messages.find((message) => message.type === "session.update");
       assert.match(update?.session?.instructions ?? "", /can't take a full enquiry/);
       assert.match(update?.session?.instructions ?? "", /AI receptionist/);
-      assert.match(update?.session?.instructions ?? "", /recorded and transcribed/);
+      assert.match(update?.session?.instructions ?? "", /transcribed and monitored/);
       assert.deepEqual(update?.session?.tools?.map((tool) => tool.name), ["leave_message"]);
       current = new Date("2026-03-10T10:01:01.000Z");
       socket.emit("close", 1000, Buffer.from(""));

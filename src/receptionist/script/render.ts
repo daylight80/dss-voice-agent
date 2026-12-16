@@ -7,7 +7,7 @@ import { type ClientFacts, type Weekday } from "../clients/facts.js";
 import { renderInstructions } from "./template.js";
 
 const QUESTION = "How may I assist you today?";
-const RECORDING = "calls are recorded and transcribed for quality and training";
+const RECORDING = "calls are transcribed and monitored for quality and training";
 
 const BY_WEEKDAY: readonly Weekday[] = [
   "sunday",

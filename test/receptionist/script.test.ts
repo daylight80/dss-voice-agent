@@ -10,7 +10,7 @@ import { sampleFacts } from "../helpers/facts.js";
 const FIRST = ["Amy", "Ben", "Cara", "Dan", "Eve", "Fay", "Gus", "Hana", "Ian", "Jo"];
 const LAST = ["Cole", "Dunn", "Ellis", "Frost", "Gray"];
 
-test("every rendered greeting names the school, the receptionist, the AI disclosure and the recording notice", () => {
+test("every rendered greeting names the school, the receptionist, the AI disclosure and the transcription notice", () => {
   const times = [
     new Date("2026-01-06T10:00:00.000Z"),
     new Date("2026-01-06T14:00:00.000Z"),
@@ -27,7 +27,7 @@ test("every rendered greeting names the school, the receptionist, the AI disclos
         now: times[count % times.length],
       });
       assert.match(greeting.line, /AI receptionist/);
-      assert.match(greeting.line, /calls are recorded and transcribed for quality and training/);
+      assert.match(greeting.line, /calls are transcribed and monitored for quality and training/);
       assert.match(greeting.line, new RegExp(escapeRegExp(school)));
       assert.match(greeting.line, new RegExp(escapeRegExp(assistant)));
       assert.match(greeting.hint, /Open with this exact script and no other words/);
@@ -46,7 +46,7 @@ test("a returning caller is greeted by name and the disclosure stays", () => {
     callerName: "Jane Smith",
   });
   assert.match(greeting.hint, /AI receptionist/);
-  assert.match(greeting.hint, /calls are recorded and transcribed/);
+  assert.match(greeting.hint, /calls are transcribed and monitored/);
   assert.match(greeting.hint, /Hi Jane, nice to hear from you again\. How may I assist you today\?/);
 });
 
