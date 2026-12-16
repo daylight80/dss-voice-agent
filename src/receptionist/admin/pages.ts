@@ -1,3 +1,4 @@
+import { formatPence } from "../plans.js";
 import type express from "express";
 import { transitionClient } from "../clients/state.js";
 import { insertScriptVersion } from "../clients/repo.js";
@@ -182,6 +183,12 @@ async function detail(res: express.Response, pool: pg.Pool, clientId: string, cs
     "select version, greeting from script_versions where client_id = $1 order by version desc limit 2",
     [clientId],
   );
+  const unbilled = await pool.query<{ minutes: number; pence: number }>(
+    `select coalesce(sum(overage_minutes), 0)::int as minutes, coalesce(sum(overage_pence), 0)::int as pence
+     from usage_periods where client_id = $1 and overage_billed_at is null`,
+    [clientId],
+  );
+  const { minutes: extraMinutes, pence: extraPence } = unbilled.rows[0];
   const stepList = steps.rows.map((step) => `<li>${escapeHtml(step.step)}: ${escapeHtml(step.status)} ${escapeHtml(step.error || "")}</li>`).join("");
   const factList = facts.rows
     .map((fact) => `<li>${escapeHtml(fact.field)} (${escapeHtml(fact.confidence)}) <a href="${escapeHtml(fact.source_url)}">Source</a></li>`)
@@ -201,6 +208,7 @@ async function detail(res: express.Response, pool: pg.Pool, clientId: string, cs
       banner(),
       `<p>Status: ${escapeHtml(row.status)}. Plan: ${escapeHtml(row.plan)}. Assistant: ${escapeHtml(row.assistant_name || "")}.</p>`,
       `<p>${escapeHtml(dual)}</p>`,
+      `<p>Extra minutes not yet charged: ${extraMinutes}, ${escapeHtml(formatPence(extraPence))}.</p>`,
       `<h2>Provisioning</h2><ul>${stepList || "<li>No steps.</li>"}</ul>`,
       `<h2>Scan results</h2><ul>${factList || "<li>No scan facts.</li>"}</ul>`,
       `<h2>Script</h2><ul>${versions || "<li>No script.</li>"}</ul>`,

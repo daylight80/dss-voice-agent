@@ -2,8 +2,8 @@ import Stripe from "stripe";
 import type { BuiltCheckout } from "./checkout.js";
 
 /**
- * The only Stripe calls Amber makes. Overage is not one of them: it stays on
- * the ledger. Tests pass a fake. Nothing in this file runs at import time.
+ * The only Stripe calls Amber makes. Tests pass a fake. Nothing in this file
+ * runs at import time.
  */
 export type RetrievedCheckout = {
   id: string;
@@ -42,8 +42,28 @@ export type StripeGateway = {
   cancelAtPeriodEnd(id: string): Promise<void>;
 };
 
-export function createLiveStripeGateway(secretKey: string): StripeGateway {
-  const stripe = new Stripe(secretKey);
+/** Charging extra minutes. Used only once OVERAGE_CHARGING_FROM is set. */
+export type OverageGateway = {
+  findOverageItem(customerId: string, periodId: string): Promise<string | undefined>;
+  createOverageItem(input: {
+    customerId: string;
+    periodId: string;
+    amountPence: number;
+    description: string;
+    invoiceId?: string;
+  }): Promise<{ id: string }>;
+  /** For a cancelled school, which has no next invoice. Returns the existing one on a repeat. */
+  openClosingInvoice(customerId: string, periodId: string): Promise<{ id: string }>;
+  sendInvoice(invoiceId: string): Promise<void>;
+};
+
+export function createLiveStripeGateway(secretKey: string, fetchImpl?: typeof fetch): StripeGateway & OverageGateway {
+  const stripe = new Stripe(
+    secretKey,
+    fetchImpl ? { httpClient: Stripe.createFetchHttpClient(fetchImpl), maxNetworkRetries: 0 } : undefined,
+  );
+  const findByPeriod = (rows: Array<{ id?: string; metadata: Stripe.Metadata | null }>, periodId: string) =>
+    rows.find((row) => row.metadata?.period_id === periodId)?.id;
   return {
     async createCheckoutSession(input) {
       const session = await stripe.checkout.sessions.create({
@@ -101,6 +121,44 @@ export function createLiveStripeGateway(secretKey: string): StripeGateway {
     },
     async cancelAtPeriodEnd(id) {
       await stripe.subscriptions.update(id, { cancel_at_period_end: true });
+    },
+    async findOverageItem(customerId, periodId) {
+      const found = await stripe.invoiceItems.list({ customer: customerId, limit: 100 });
+      return findByPeriod(found.data, periodId);
+    },
+    async createOverageItem(input) {
+      const item = await stripe.invoiceItems.create(
+        {
+          customer: input.customerId,
+          currency: "gbp",
+          amount: input.amountPence,
+          description: input.description,
+          metadata: { period_id: input.periodId },
+          ...(input.invoiceId ? { invoice: input.invoiceId } : {}),
+        },
+        { idempotencyKey: `overage-${input.periodId}-${input.invoiceId ?? "next"}` },
+      );
+      return { id: item.id };
+    },
+    async openClosingInvoice(customerId, periodId) {
+      const found = await stripe.invoices.list({ customer: customerId, limit: 100 });
+      const existing = findByPeriod(found.data, periodId);
+      if (existing) return { id: existing };
+      const invoice = await stripe.invoices.create(
+        {
+          customer: customerId,
+          collection_method: "send_invoice",
+          days_until_due: 14,
+          auto_advance: false,
+          pending_invoice_items_behavior: "include",
+          metadata: { period_id: periodId },
+        },
+        { idempotencyKey: `overage-invoice-${periodId}` },
+      );
+      return { id: invoice.id as string };
+    },
+    async sendInvoice(invoiceId) {
+      await stripe.invoices.sendInvoice(invoiceId);
     },
   };
 }

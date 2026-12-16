@@ -178,6 +178,13 @@ export const receptionistConfig = {
   get copyDssDefault(): boolean {
     return boolEnv("CLIENTS_COPY_DSS", false);
   },
+  /** Unset, extra minutes are only recorded. Set, periods ending on or after this date are charged. */
+  get overageChargingFrom(): Date | undefined {
+    const raw = process.env.OVERAGE_CHARGING_FROM?.trim() ?? "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return undefined;
+    const date = new Date(`${raw}T00:00:00Z`);
+    return Number.isNaN(date.getTime()) ? undefined : date;
+  },
   get twilioTestCallerNumber(): string {
     return normaliseNumber(process.env.TWILIO_TEST_CALLER_NUMBER);
   },

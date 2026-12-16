@@ -274,15 +274,16 @@ export async function dispatchUsageAlerts(
       text: [
         `${school} has reached its monthly spending limit for extra minutes.`,
         "Amber will take a short message on new calls until the next allowance period, or until the limit is raised.",
-        `Extra minutes already taken are recorded at ${rate} a minute. They are not charged in Stripe yet.`,
+        receptionistConfig.overageChargingFrom
+          ? `Extra minutes already taken are ${rate} a minute and will be added to your next invoice.`
+          : `Extra minutes already taken are recorded at ${rate} a minute. They are not charged in Stripe yet.`,
       ].join("\n\n"),
     });
   }
 }
 
 /**
- * Totals for a finished period. This does not create a Stripe charge.
- * The later step, once Grant confirms it, is one invoice item on the next monthly subscription invoice.
+ * Notes a finished period's totals. stripe/overage.ts does the charging.
  */
 export async function prepareOverageCharge(
   db: pg.Pool | pg.PoolClient,

@@ -8,6 +8,7 @@ import { hashToken, newToken } from "../tokens.js";
 import { escapeHtml, sendPage, sendParagraphs } from "../web/html.js";
 import { planCheckout, priceIdFor, topupCheckout } from "./checkout.js";
 import { defaultStripeMail, receiveStripeEvent } from "./handle.js";
+import { canChargeOverage, chargeOverage, renewalDraft } from "./overage.js";
 import { constructStripeEvent } from "./verify.js";
 
 let checkoutLimiter = createRateLimiter([{ windowMs: 60_000, max: 30 }]);
@@ -104,6 +105,13 @@ export async function handleStripeWebhook(
       now: runtime.now ?? (() => new Date()),
       gateway: runtime.stripe,
     });
+    const draft = renewalDraft(event);
+    // A failure here is left to the hourly sweep, so Stripe is not told to hold the invoice.
+    if (draft && canChargeOverage(runtime.stripe)) {
+      await chargeOverage(runtime.pool, runtime.stripe, { now: runtime.now?.(), draft }).catch((err: unknown) => {
+        console.error("[overage] renewal charge failed", err instanceof Error ? err.message : "error");
+      });
+    }
     res.status(200).json({ received: true });
   } catch (err) {
     console.error("[stripe] webhook failed", event.type, err instanceof Error ? err.message : "error");

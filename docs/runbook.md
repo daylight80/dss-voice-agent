@@ -40,13 +40,13 @@ Live keys are set only by Grant in Render, and only when he is ready. Developmen
 - [ ] For a trial Checkout Session, the code sets `payment_method_collection` to `if_required` and `subscription_data.trial_settings.end_behavior.missing_payment_method` to `pause`. That matches Stripe's current Checkout guide (checked 15 December 2026): a trial with no card pauses the subscription instead of cancelling it. No extra dashboard product is required for that behaviour. Stripe's own trial-ending reminder emails are optional; Amber sends its own.
 - [ ] Turn on Stripe smart retries and Stripe's dunning emails for a 7-day retry window. Amber keeps answering for those 7 days, then pauses on day 8. The number is held 30 days.
 - [ ] In Settings → Billing → Customer portal, allow customers to cancel at the end of the billing period. Add one optional cancellation-reason question. Copy the configuration id into `STRIPE_PORTAL_CONFIGURATION_ID`. If you leave it unset, Amber uses the account's default portal configuration.
-- [ ] Add a webhook endpoint pointing at `https://<the Render host>/amber/stripe/webhook`, listening for `checkout.session.completed`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated` and `customer.subscription.deleted`. Put the signing secret in `STRIPE_WEBHOOK_SECRET`.
+- [ ] Add a webhook endpoint pointing at `https://<the Render host>/amber/stripe/webhook`, listening for `checkout.session.completed`, `invoice.created`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated` and `customer.subscription.deleted`. Put the signing secret in `STRIPE_WEBHOOK_SECRET`.
 - [ ] Put the secret key in `STRIPE_SECRET_KEY` (test mode until you are ready for live). The price ids go in `STRIPE_PRICE_ENTRY`, `STRIPE_PRICE_PLAN200` and `STRIPE_PRICE_PLAN300`.
 - [ ] Set `PUBLIC_BASE_URL` to the service address and `WP_PRODUCT_URL` to the product page, so Checkout can send people back to the pricing section.
 - [ ] Leave `STRIPE_ALLOW_PROMO_CODES` unset (default false) unless Formula Jon's pilot needs a discount code.
 - [ ] Top-up packs do not need Stripe Prices. The code sends an inline price. Decided prices, in pounds: 50 minutes £15.00 / £12.50 / £10.00 and 100 minutes £30.00 / £25.00 / £20.00 for Entry / 200 Minutes / 300 Minutes.
 
-Overage (30p, 25p and 20p a minute) is recorded in the database only. M4 does not create a Stripe charge or invoice item for it. The recorded shape, in `prepareOverageCharge`, is still one unbilled item for a later invoice. A spending limit, when a school sets one, is a whole number of pounds from £0 to £100, stored as pence. £0 means Amber takes no overage. No limit (the column left null) means Amber keeps answering and recording overage.
+Overage (30p, 25p and 20p a minute) is recorded in the database. It is charged only once `OVERAGE_CHARGING_FROM` is set (see section 14). A spending limit, when a school sets one, is a whole number of pounds from £0 to £100, stored as pence. £0 means Amber takes no overage. No limit (the column left null) means Amber keeps answering and recording overage.
 
 ## 3. Supabase (Grant)
 
@@ -167,3 +167,14 @@ Enquiry email uses `NOTIFY_FROM_EMAIL`. Before a real school is live, Grant sets
 
 `docs/wordpress-changes.md` is a draft for page 3028 and the thank-you page. Do not change the live WordPress site from this branch. The proposed first-month money-back wording is not approved.
 
+
+## 14. Charging extra minutes
+
+Off until `OVERAGE_CHARGING_FROM` is set to a date, for example `2027-01-01`. Periods ending before that date are never charged. It has run only against a fake Stripe.
+
+- At renewal, the `invoice.created` webhook adds one line for the extra minutes to that month's draft invoice.
+- An hourly sweep catches anything missed, a day after the period ends. That line goes on the following invoice.
+- A cancelled school has no next invoice, so it is emailed its own invoice, due in 14 days. A school about to cancel waits until it has.
+- Admin shows each school's minutes not yet charged.
+
+Before setting the date: add `invoice.created` to the Stripe webhook, try a renewal in Stripe test mode with a test clock, and check that the terms tell schools how extra minutes are billed.
