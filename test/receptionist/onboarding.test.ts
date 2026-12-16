@@ -41,11 +41,17 @@ test("onboarding uses a one-time link, escapes input, and submits to the thank-y
         const website = await fetch(`${base}/amber/onboarding/website`, { headers: { cookie } });
         const websiteHtml = await website.text();
         assert.equal(website.status, 200);
-        assert.match(website.headers.get("content-security-policy") ?? "", /default-src 'self'/);
+        assert.match(website.headers.get("content-security-policy") ?? "", /font-src 'self'/);
+        assert.match(websiteHtml, /\/amber\/static\/amber.css/);
+        assert.equal(websiteHtml.includes("fonts.googleapis.com"), false);
+        const css = await fetch(`${base}/amber/static/amber.css`);
+        const font = await fetch(`${base}/amber/static/urbanist-latin-400-normal.woff2`);
+        assert.equal(css.status, 200);
+        assert.match(await css.text(), /urbanist-latin-400-normal.woff2/);
+        assert.equal(font.status, 200);
         assert.match(websiteHtml, /<label for="website_url">/);
         assert.match(websiteHtml, /pupils/);
         assert.match(websiteHtml, /Pro or Franchise/);
-        assert.equal(websiteHtml.includes("https://fonts.googleapis.com"), false);
         const csrf = websiteHtml.match(/name="csrf" value="([^"]+)"/)?.[1] ?? "";
 
         const skipped = await fetch(`${base}/amber/onboarding/website`, {

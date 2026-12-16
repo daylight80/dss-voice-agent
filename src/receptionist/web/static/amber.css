@@ -1,10 +1,71 @@
-/* Hosted Amber pages. Flat brand colours. No gradients, no shadows. */
-:root {
-  --blue: #4786ee;
-  --coral: #ff7851;
-  --violet: #8559e6;
-  --navy: #0b3665;
-  color: var(--navy);
-  background: #ffffff;
-  font-family: Urbanist, sans-serif;
+/* Self-hosted Urbanist. Flat brand colours. No gradients, no shadows, no third-party fonts. */
+@font-face {
+  font-family: Urbanist;
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/amber/static/urbanist-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: Urbanist;
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/amber/static/urbanist-latin-700-normal.woff2") format("woff2");
+}
+
+body {
+  margin: 0;
+  background: #fff;
+  color: #0b3665;
+  font: 400 18px/1.5 Urbanist, sans-serif;
+}
+
+main {
+  padding: 1rem;
+  max-width: 40rem;
+}
+
+h1, label, legend, button {
+  font-weight: 700;
+}
+
+label, legend {
+  display: block;
+  margin-top: 1rem;
+}
+
+input, textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  color: #0b3665;
+  background: #fff;
+  border: 1px solid #0b3665;
+}
+
+input[type="checkbox"] {
+  width: auto;
+}
+
+button {
+  background: #0b3665;
+  color: #fff;
+  border: 0;
+  padding: 0.7rem 1rem;
+  margin-top: 1rem;
+}
+
+a {
+  color: #0b3665;
+}
+
+a:focus, button:focus, input:focus, textarea:focus {
+  outline: 3px solid #0b3665;
+  outline-offset: 2px;
+}
+
+.error {
+  font-weight: 700;
 }

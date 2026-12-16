@@ -1,4 +1,7 @@
 import express from "express";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { handleClientIncoming } from "./calls/handle-incoming.js";
 import type { ReceptionistRuntime } from "./runtime.js";
 import { handleBillingPortal, handleBillingReturn, handleCheckout, handleStripeWebhook, handleTopup, handleTopupThanks, handleWelcome } from "./stripe/http.js";
@@ -10,6 +13,7 @@ import { handleMagicLink, handleOnboarding } from "./onboarding/pages.js";
  */
 export function createReceptionistRouter(runtime?: ReceptionistRuntime): express.Router {
   const router = express.Router();
+  router.use("/amber/static", express.static(staticDirectory(), { fallthrough: false, maxAge: "1d" }));
   const guard = (res: express.Response, run: () => Promise<void>) => {
     if (!runtime?.enabled) {
       res.status(404).type("text/plain").send("Not available");
@@ -124,4 +128,12 @@ export function createReceptionistRouter(runtime?: ReceptionistRuntime): express
   });
 
   return router;
+}
+
+function staticDirectory(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const beside = path.join(here, "web/static");
+  const fromDist = path.join(here, "../../src/receptionist/web/static");
+  if (fs.existsSync(beside)) return beside;
+  return fromDist;
 }

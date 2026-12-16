@@ -446,7 +446,7 @@ function send(res: express.Response, status: number, title: string, body: string
     "<!DOCTYPE html><html lang=\"en-GB\"><head><meta charset=\"utf-8\">",
     "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
     `<title>${escapeHtml(title)}</title>`,
-    "<style>body{margin:0;background:#fff;color:#0b3665;font:18px/1.5 Georgia,serif}main{padding:1rem;max-width:40rem}label,legend{display:block;font-weight:bold;margin-top:1rem}input,textarea{width:100%;box-sizing:border-box;font:inherit;color:#0b3665;background:#fff}input[type=checkbox]{width:auto}button{background:#0b3665;color:#fff;border:0;padding:0.7rem 1rem;margin-top:1rem}a:focus,button:focus,input:focus,textarea:focus{outline:3px solid #0b3665;outline-offset:2px}.error{font-weight:bold}</style>",
+    `<link rel="stylesheet" href="/amber/static/amber.css">`,
     END("head"),
     "<body><main>",
     `<h1>${escapeHtml(title)}</h1>`,
@@ -457,7 +457,7 @@ function send(res: express.Response, status: number, title: string, body: string
   ].join("");
   res.status(status).set({
     "Content-Type": "text/html; charset=utf-8",
-    "Content-Security-Policy": "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    "Content-Security-Policy": "default-src 'self'; font-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     "Referrer-Policy": "same-origin",
     "X-Content-Type-Options": "nosniff",
   }).send(html);
