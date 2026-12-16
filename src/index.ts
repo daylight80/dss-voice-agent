@@ -17,6 +17,7 @@ import { runStartupMigrations } from "./receptionist/db/migrate.js";
 import { sendTopupExpiryReminders } from "./receptionist/calls/usage.js";
 import { createLiveStripeGateway } from "./receptionist/stripe/gateway.js";
 import { runBillingMaintenance } from "./receptionist/stripe/maintenance.js";
+import { defaultStripeMail } from "./receptionist/stripe/handle.js";
 import { startRetentionJob } from "./receptionist/admin/retention.js";
 import type { ReceptionistRuntime } from "./receptionist/runtime.js";
 
@@ -152,6 +153,7 @@ async function start(): Promise<void> {
       enabled: true,
       pool,
       encryptionKey: receptionistConfig.encryptionKey(),
+      sendMail: defaultStripeMail,
       ...(receptionistConfig.stripeSecretKey
         ? { stripe: createLiveStripeGateway(receptionistConfig.stripeSecretKey) }
         : {}),
