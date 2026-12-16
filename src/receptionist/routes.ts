@@ -7,6 +7,7 @@ import type { ReceptionistRuntime } from "./runtime.js";
 import { handleBillingPortal, handleBillingReturn, handleCheckout, handleStripeWebhook, handleTopup, handleTopupThanks, handleWelcome } from "./stripe/http.js";
 import { handleMagicLink, handleOnboarding } from "./onboarding/pages.js";
 import { handleApproval } from "./approval/pages.js";
+import { handleAdmin } from "./admin/pages.js";
 import { runDryRunTestCall, requestApproval } from "./approval/flow.js";
 
 /**
@@ -37,6 +38,11 @@ export function createReceptionistRouter(runtime?: ReceptionistRuntime): express
   router.post("/amber/onboarding/submit", (req, res) => guard(res, () => handleOnboarding(req, res, runtime!)));
   router.get("/amber/approval", (req, res) => guard(res, () => handleApproval(req, res, runtime!)));
   router.post("/amber/approval", (req, res) => guard(res, () => handleApproval(req, res, runtime!)));
+  router.get("/amber/admin/magic", (req, res) => guard(res, () => handleAdmin(req, res, runtime!)));
+  router.get("/amber/admin", (req, res) => guard(res, () => handleAdmin(req, res, runtime!)));
+  router.post("/amber/admin", (req, res) => guard(res, () => handleAdmin(req, res, runtime!)));
+  router.get("/amber/admin/clients/:id", (req, res) => guard(res, () => handleAdmin(req, res, runtime!)));
+  router.post("/amber/admin/clients/:id", (req, res) => guard(res, () => handleAdmin(req, res, runtime!)));
 
   router.get("/amber/checkout", (req, res) => {
     if (!runtime?.enabled) {
