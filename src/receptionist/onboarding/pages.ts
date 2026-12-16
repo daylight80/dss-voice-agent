@@ -305,7 +305,7 @@ function formHtml(draft: Draft, errors: Record<string, string>, token: string, n
     .join("");
   return [
     `<p>${escapeHtml(greeting.line)}</p>`,
-    `<p>The receptionist answers your pupils. ${escapeHtml(receptionistConfig.onboardingEtaText)}.</p>`,
+    `<p>The receptionist answers your pupils, ${escapeHtml(receptionistConfig.onboardingEtaText)}.</p>`,
     err(errors, "checks"),
     checks,
     formOpen("/amber/onboarding", token),
