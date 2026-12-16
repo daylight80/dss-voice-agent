@@ -452,6 +452,8 @@ export async function markStep(pool: pg.Pool, clientId: string, step: string, st
 
 export async function block(pool: pg.Pool, deps: ProvisioningDeps, clientId: string, text: string): Promise<void> {
   await transitionClient(pool, { clientId, to: "provisioning_blocked", actor: "system:provisioning", meta: { reason: text } });
+  // Grant's Retry then starts with a full set of attempts.
+  await pool.query("update provisioning_steps set attempts = 0 where client_id = $1 and step = 'run'", [clientId]);
   const to = (deps.config ?? receptionistConfig).adminEmail;
   if (to && deps.sendMail) await deps.sendMail({ to, subject: `Provisioning stopped for ${clientId}`, text });
 }

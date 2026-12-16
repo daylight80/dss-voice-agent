@@ -153,6 +153,19 @@ test("live: a run that keeps failing is blocked after five attempts and Grant is
   });
 });
 
+test("live: Retry after a block gets a full set of attempts again", { skip: databaseSkip }, async () => {
+  await live(async ({ pool, fake, deps }) => {
+    for (let i = 0; i < 60; i += 1) fake.faults.push({ method: "GET", path: /AvailablePhoneNumbers/, status: 500 });
+    const id = await submitted(pool);
+    await assert.rejects(runProvisioning(pool, id, deps));
+    for (let i = 0; i < 6; i += 1) await resumeProvisioning(pool, deps);
+    await transitionClient(pool, { clientId: id, to: "provisioning", actor: "grant" });
+    await assert.rejects(runProvisioning(pool, id, deps));
+    await resumeProvisioning(pool, deps);
+    assert.equal(await status(pool, id), "provisioning");
+  });
+});
+
 test("live: six schools at once do not use up the database connections", { skip: databaseSkip, timeout: 30_000 }, async () => {
   const cap = process.env.MAX_NUMBER_PURCHASES_PER_DAY;
   process.env.MAX_NUMBER_PURCHASES_PER_DAY = "3";
