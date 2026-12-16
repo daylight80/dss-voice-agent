@@ -12,6 +12,7 @@ import { blockingChecks, prefillFromFacts, type OnboardingDraft } from "../scan/
 import type { KeptFact } from "../scan/rules.js";
 import { checkScanUrl } from "../scan/url-safety.js";
 import { runProvisioning } from "../provisioning/run.js";
+import { requestApproval, runDryRunTestCall } from "../approval/flow.js";
 import { escapeHtml } from "../web/html.js";
 import { consumeMagicLink, csrfMatches, csrfToken, readClientSession, writeSessionCookie, type ClientSession } from "./session.js";
 
@@ -257,6 +258,17 @@ async function submit(req: express.Request, res: express.Response, runtime: Rece
     });
   } catch (err) {
     console.error("[provisioning]", err instanceof Error ? err.message : "error");
+  }
+  const after = await runtime.pool.query<{ status: string }>("select status from clients where id = $1", [session.clientId]);
+  if (after.rows[0]?.status === "testing") {
+    try {
+      const tested = await runDryRunTestCall(runtime.pool, session.clientId, runtime.now?.() ?? new Date());
+      if (tested.ok) {
+        await requestApproval(runtime.pool, session.clientId, runtime.now?.() ?? new Date(), runtime.sendMail);
+      }
+    } catch (err) {
+      console.error("[approval]", err instanceof Error ? err.message : "error");
+    }
   }
   const thanks = receptionistConfig.wpThankYouUrl;
   if (!thanks) {

@@ -6,6 +6,8 @@ import { handleClientIncoming } from "./calls/handle-incoming.js";
 import type { ReceptionistRuntime } from "./runtime.js";
 import { handleBillingPortal, handleBillingReturn, handleCheckout, handleStripeWebhook, handleTopup, handleTopupThanks, handleWelcome } from "./stripe/http.js";
 import { handleMagicLink, handleOnboarding } from "./onboarding/pages.js";
+import { handleApproval } from "./approval/pages.js";
+import { runDryRunTestCall, requestApproval } from "./approval/flow.js";
 
 /**
  * Routes under /amber, plus the per-client xAI webhook.
@@ -33,6 +35,8 @@ export function createReceptionistRouter(runtime?: ReceptionistRuntime): express
   router.post("/amber/onboarding", (req, res) => guard(res, () => handleOnboarding(req, res, runtime!)));
   router.get("/amber/onboarding/review", (req, res) => guard(res, () => handleOnboarding(req, res, runtime!)));
   router.post("/amber/onboarding/submit", (req, res) => guard(res, () => handleOnboarding(req, res, runtime!)));
+  router.get("/amber/approval", (req, res) => guard(res, () => handleApproval(req, res, runtime!)));
+  router.post("/amber/approval", (req, res) => guard(res, () => handleApproval(req, res, runtime!)));
 
   router.get("/amber/checkout", (req, res) => {
     if (!runtime?.enabled) {

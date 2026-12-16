@@ -118,7 +118,7 @@ test("onboarding uses a one-time link, escapes input, and submits to the thank-y
         assert.equal(done.status, 303);
         assert.equal(done.headers.get("location"), "https://example.test/thank-you");
         const status = await pool.query<{ status: string }>("select status from clients where id = $1", [clientId]);
-        assert.equal(status.rows[0].status, "testing");
+        assert.equal(status.rows[0].status, "awaiting_approval");
         const submitted = await pool.query(
           "select 1 from audit_log where client_id = $1 and action = 'status_transition' and meta->>'to' = 'details_submitted'",
           [clientId],
