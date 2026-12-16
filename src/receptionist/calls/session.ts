@@ -6,7 +6,6 @@ import type { CallerMemory } from "../../caller-memory.js";
 import { resolveToolPhone } from "../../caller-number.js";
 import { callerNameFromTools, publishCallSummary, summariseTranscript } from "../../call-summary.js";
 import { formatLondonDateTime } from "../../london-time.js";
-import { deliverEmail } from "../../notify.js";
 import { receptionistConfig } from "../config.js";
 import {
   finishCall,
@@ -26,6 +25,7 @@ import { releaseClientSlot } from "./concurrency.js";
 import { applyCallUsage, dispatchUsageAlerts, isOnTrial } from "./usage.js";
 import { hangupXaiCall } from "./hangup.js";
 import { CLIENT_TOOLS } from "./tools.js";
+import { handoffLead } from "../leads/handoff.js";
 
 export type ClientSessionDeps = {
   pool: pg.Pool;
@@ -39,6 +39,7 @@ export type ClientSessionDeps = {
   connect?: JoinOptions["connect"];
   now?: () => Date;
   fetchImpl?: typeof fetch;
+  encryptionKey?: Buffer;
   summarise?: (input: {
     transcript: string;
     details: string;
@@ -135,10 +136,15 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
         });
         let emailed = false;
         if (!deps.isTest) {
+          const note = details.consent_to_contact === true ? "" : "\nDualControl was not used because the caller did not agree to be contacted.";
           try {
-            const sent = await deliverEmail({
+            await handoffLead(deps.pool, {
+              leadId,
+              clientId: deps.client.id,
+              school: deps.facts.school_name,
+              recipients: deps.facts.notify_emails,
               subject: `New enquiry for ${deps.facts.school_name}: ${clip(args.name, 80) || "caller"}`,
-              text: leadEmailBody({
+              text: `${leadEmailBody({
                 school: deps.facts.school_name,
                 type: leadType,
                 name: clip(args.name, 200),
@@ -150,17 +156,19 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
                 callerNumber,
                 when: now,
                 consent: details.consent_to_contact === true,
-              }),
-              record: { type: leadType, client: deps.client.id, leadId },
-              to: deps.facts.notify_emails.join(", "),
-              logContext: { type: leadType, client: deps.client.id },
+              })}${note}`,
+              name: clip(args.name, 200),
+              phone,
+              consent: details.consent_to_contact === true,
+              linked: deps.client.dualcontrol_linked,
+              keyCipher: await formKeyCipher(deps.pool, deps.client.id),
+              encryptionKey: deps.encryptionKey,
+              fetchImpl,
             });
-            emailed = sent.emailed;
-            if (emailed) {
-              await deps.pool.query("update leads set emailed_at = now() where id = $1", [leadId]);
-            }
+            const marked = await deps.pool.query<{ emailed_at: Date | null }>("select emailed_at from leads where id = $1", [leadId]);
+            emailed = Boolean(marked.rows[0]?.emailed_at);
           } catch (err) {
-            console.error(`[call ${meta.callId}] enquiry email failed after the record was saved`, err);
+            console.error(`[call ${meta.callId}] enquiry hand-off failed after the record was saved`, err);
           }
         }
         return {
@@ -353,6 +361,14 @@ function leadEmailBody(input: {
     `Happy to be contacted: ${input.consent ? "Yes" : "No"}`,
   ];
   return lines.join("\n");
+}
+
+async function formKeyCipher(pool: pg.Pool, clientId: string): Promise<string | null> {
+  const result = await pool.query<{ dualcontrol_form_key_enc: string | null }>(
+    "select dualcontrol_form_key_enc from clients where id = $1",
+    [clientId],
+  );
+  return result.rows[0]?.dualcontrol_form_key_enc ?? null;
 }
 
 function summarySystem(school: string): string {

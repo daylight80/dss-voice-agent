@@ -151,6 +151,7 @@ export async function handleClientIncoming(
           now: runtime.now,
           fetchImpl: runtime.fetchImpl,
           summarise: runtime.summarise,
+          encryptionKey: runtime.encryptionKey,
         },
       );
       if (!joined) releaseClientSlot(clientId);
