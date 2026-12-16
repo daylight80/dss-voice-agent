@@ -30,4 +30,5 @@ export type ReceptionistRuntime = {
   welcomePoll?: { attempts: number; delayMs: number };
   /** How the website scan reaches the network. Tests pass a fixture fetcher. */
   scan?: import("./scan/job.js").ScanDeps;
+  provisioning?: import("./provisioning/run.js").ProvisioningDeps;
 };

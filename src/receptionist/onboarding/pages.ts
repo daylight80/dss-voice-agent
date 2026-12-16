@@ -11,6 +11,7 @@ import { enqueueScan, scanStatus } from "../scan/job.js";
 import { blockingChecks, prefillFromFacts, type OnboardingDraft } from "../scan/prefill.js";
 import type { KeptFact } from "../scan/rules.js";
 import { checkScanUrl } from "../scan/url-safety.js";
+import { runProvisioning } from "../provisioning/run.js";
 import { escapeHtml } from "../web/html.js";
 import { consumeMagicLink, csrfMatches, csrfToken, readClientSession, writeSessionCookie, type ClientSession } from "./session.js";
 
@@ -245,6 +246,18 @@ async function submit(req: express.Request, res: express.Response, runtime: Rece
   });
   await markScanActions(runtime, session.clientId, draft);
   await transitionClient(runtime.pool, { clientId: session.clientId, to: "details_submitted", actor: `adi:${session.clientId}` });
+  try {
+    await runProvisioning(runtime.pool, session.clientId, {
+      encryptionKey: runtime.encryptionKey,
+      now: runtime.now,
+      sendMail: runtime.sendMail,
+      provider: runtime.provisioning?.provider,
+      registrar: runtime.provisioning?.registrar,
+      config: runtime.provisioning?.config,
+    });
+  } catch (err) {
+    console.error("[provisioning]", err instanceof Error ? err.message : "error");
+  }
   const thanks = receptionistConfig.wpThankYouUrl;
   if (!thanks) {
     send(res, 200, "Thank you", `<p>Your details are saved. ${escapeHtml(receptionistConfig.onboardingEtaText)}.</p>`);
