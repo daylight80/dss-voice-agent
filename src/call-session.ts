@@ -20,6 +20,40 @@ export type IncomingCallMeta = {
   to?: string;
 };
 
+/**
+ * A per-school call. When this is omitted, joinCall is the DSS or Formula Jon
+ * path and behaves as before.
+ */
+export type ClientCallProfile = {
+  speakerLabel: string;
+  voice: string;
+  tools: readonly unknown[];
+  keyterms: readonly string[];
+  replace: Record<string, string>;
+  buildInstructions: (input: { callerNumber?: string; memory?: CallerMemory; now: Date }) => string;
+  buildGreeting: (memory: CallerMemory | undefined, now: Date) => string;
+  lookupMemory: (e164: string) => Promise<CallerMemory | undefined>;
+  handleTool: (input: {
+    name: string;
+    args: Record<string, unknown>;
+    callerNumber?: string;
+    now: Date;
+  }) => Promise<Record<string, unknown>>;
+  onClose: (input: {
+    startedAt: Date;
+    endedAt: Date;
+    lines: string[];
+    tools: CapturedTool[];
+    callerNumber?: string;
+  }) => Promise<void>;
+  /** Called once when this call owns the summary. */
+  onEnded?: () => void;
+  /** Called after the duplicate guard accepts the call, before the socket opens. */
+  start?: () => void;
+  maxCallSeconds?: number;
+  hangup?: (callId: string) => Promise<void>;
+};
+
 export type JoinOptions = {
   /** Test hook. Production opens the xAI realtime socket for this call. */
   connect?: (url: string) => WebSocket;
@@ -27,6 +61,8 @@ export type JoinOptions = {
   now?: () => Date;
   /** Test hook. Defaults to a short scan of DATA_DIR that never blocks the greeting. */
   lookupMemory?: (e164: string) => Promise<CallerMemory | undefined>;
+  /** Per-school call. Omitted for Driving School Solutions and Formula Jon. */
+  profile?: ClientCallProfile;
 };
 
 const activeCalls = new Set<string>();
@@ -63,8 +99,31 @@ const KEYTERMS = [
   "Google Business Profile",
 ];
 
-function sessionUpdate(instructions: string, client: VoiceClientId) {
-  if (client === "formula_jon") {
+function sessionUpdate(instructions: string, mode: VoiceClientId | "client", profile?: ClientCallProfile) {
+  if (mode === "client") {
+    if (!profile) throw new Error("Client call is missing its profile");
+    return {
+      type: "session.update",
+      session: {
+        voice: profile.voice,
+        instructions,
+        turn_detection: { type: "server_vad" },
+        tools: profile.tools,
+        audio: {
+          input: {
+            transcription: {
+              model: "grok-transcribe",
+              language_hint: "en",
+              keyterms: profile.keyterms,
+            },
+          },
+        },
+        replace: profile.replace,
+      },
+    };
+  }
+
+  if (mode === "formula_jon") {
     return {
       type: "session.update",
       session: {
@@ -122,17 +181,19 @@ function sessionUpdate(instructions: string, client: VoiceClientId) {
  * The realtime socket closes when the caller hangs up, the transfer completes,
  * or the leg drops. That close is the end of the call: one summary is emailed then.
  */
-export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): void {
+export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean {
   if (!beginCall(meta.callId)) {
     console.log(`[call ${meta.callId}] duplicate join ignored`);
-    return;
+    return false;
   }
 
-  const client = selectVoiceClient(meta.to);
+  const profile = options?.profile;
+  const mode: VoiceClientId | "client" = profile ? "client" : selectVoiceClient(meta.to);
+  profile?.start?.();
   const clock = options?.now ?? (() => new Date());
   const startedAt = clock();
   const callerNumber = callerNumberFrom(meta.from);
-  const speakerLabel = client === "formula_jon" ? config.formulaJonAgentName : "Amber";
+  const speakerLabel = profile?.speakerLabel ?? (mode === "formula_jon" ? config.formulaJonAgentName : "Amber");
   const log = (msg: string, extra?: unknown) => {
     if (extra !== undefined) console.log(`[call ${meta.callId}] ${msg}`, extra);
     else console.log(`[call ${meta.callId}] ${msg}`);
@@ -145,14 +206,16 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): void {
   let memorySettled = !callerNumber;
   const lookup =
     options?.lookupMemory ??
-    (client === "formula_jon"
-      ? (e164: string) =>
-          lookupCallerMemory(e164, {
-            leadsFile: FORMULA_JON_LEADS_FILE,
-            callsFile: FORMULA_JON_CALLS_FILE,
-            namesFile: FORMULA_JON_NAMES_FILE,
-          })
-      : (e164: string) => lookupCallerMemory(e164));
+    (mode === "client" && profile
+      ? profile.lookupMemory
+      : mode === "formula_jon"
+        ? (e164: string) =>
+            lookupCallerMemory(e164, {
+              leadsFile: FORMULA_JON_LEADS_FILE,
+              callsFile: FORMULA_JON_CALLS_FILE,
+              namesFile: FORMULA_JON_NAMES_FILE,
+            })
+        : (e164: string) => lookupCallerMemory(e164));
   const memoryPromise: Promise<CallerMemory | undefined> = callerNumber
     ? Promise.resolve()
         .then(() => lookup(callerNumber))
@@ -180,7 +243,23 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): void {
   } catch (err) {
     releaseCall(meta.callId);
     console.error(`[call ${meta.callId}] failed to open WebSocket`, err);
-    return;
+    return false;
+  }
+
+  let callTimer: ReturnType<typeof setTimeout> | undefined;
+  if (mode === "client" && profile?.maxCallSeconds && profile.maxCallSeconds > 0 && profile.hangup) {
+    callTimer = setTimeout(() => {
+      log("maximum call length reached");
+      void profile.hangup?.(meta.callId).catch((hangupError: unknown) => {
+        console.error(`[call ${meta.callId}] hangup failed`, hangupError);
+      });
+      try {
+        ws.close();
+      } catch {
+        // The socket is already closing.
+      }
+    }, profile.maxCallSeconds * 1000);
+    callTimer.unref?.();
   }
 
   const transcript = new TranscriptLog(speakerLabel);
@@ -192,11 +271,13 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): void {
   const sendInstructions = () => {
     if (ws.readyState !== WebSocket.OPEN) return;
     const instructions =
-      client === "formula_jon"
-        ? buildFormulaJonInstructions({ callerNumber, memory, now: clock() })
-        : buildCallInstructions({ callerNumber, memory, now: clock() });
+      mode === "client" && profile
+        ? profile.buildInstructions({ callerNumber, memory, now: clock() })
+        : mode === "formula_jon"
+          ? buildFormulaJonInstructions({ callerNumber, memory, now: clock() })
+          : buildCallInstructions({ callerNumber, memory, now: clock() });
     if (!sessionSent) {
-      ws.send(JSON.stringify(sessionUpdate(instructions, client)));
+      ws.send(JSON.stringify(sessionUpdate(instructions, mode, profile)));
       sessionSent = true;
       return;
     }
@@ -213,9 +294,11 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): void {
         type: "response.create",
         response: {
           instructions:
-            client === "formula_jon"
-              ? buildFormulaJonGreeting(memory, startedAt)
-              : buildGreetingInstructions(memory, startedAt),
+            mode === "client" && profile
+              ? profile.buildGreeting(memory, startedAt)
+              : mode === "formula_jon"
+                ? buildFormulaJonGreeting(memory, startedAt)
+                : buildGreetingInstructions(memory, startedAt),
         },
       }),
     );
@@ -263,7 +346,17 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): void {
         (async () => {
           const args = parseArgs(argsRaw);
           try {
-            const result = await handleToolCall(ws, meta, name, toolCallId, args, callerNumber, clock(), client);
+            const result = await handleToolCall(
+              ws,
+              meta,
+              name,
+              toolCallId,
+              args,
+              callerNumber,
+              clock(),
+              mode,
+              profile,
+            );
             tools.push({ name, args, result: asResult(result), at: new Date().toISOString() });
             return result;
           } catch (err) {
@@ -299,8 +392,10 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): void {
 
   ws.on("close", (code: number, reason: Buffer) => {
     closed = true;
+    if (callTimer) clearTimeout(callTimer);
     log(`WebSocket closed ${code} ${reason?.toString?.() ?? ""}`);
     if (!claimCallSummary(meta.callId)) return;
+    profile?.onEnded?.();
     const endedAt = clock();
     const inFlight = Array.from(pending.values());
     // The call is already over. Summarise off the socket so email cannot delay it.
@@ -311,6 +406,16 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): void {
             Promise.allSettled(inFlight),
             new Promise((resolve) => setTimeout(resolve, 8000)),
           ]);
+          if (mode === "client" && profile) {
+            await profile.onClose({
+              startedAt,
+              endedAt,
+              lines: transcript.lines(),
+              tools: [...tools],
+              callerNumber,
+            });
+            return;
+          }
           await publishCallSummary(
             {
               callId: meta.callId,
@@ -322,7 +427,7 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): void {
               lines: transcript.lines(),
               tools: [...tools],
             },
-            client === "formula_jon" ? formulaJonSummaryOptions(speakerLabel) : undefined,
+            mode === "formula_jon" ? formulaJonSummaryOptions(speakerLabel) : undefined,
           );
         } catch (err) {
           console.error(`[call ${meta.callId}] call summary failed`, err);
@@ -334,6 +439,8 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): void {
   ws.on("error", (err) => {
     console.error(`[call ${meta.callId}] WebSocket error`, err);
   });
+
+  return true;
 }
 
 function parseArgs(argsRaw: string): Record<string, unknown> {
@@ -373,9 +480,41 @@ async function handleToolCall(
   args: Record<string, unknown>,
   callerNumber: string | undefined,
   now: Date,
-  client: VoiceClientId,
+  mode: VoiceClientId | "client",
+  profile?: ClientCallProfile,
 ): Promise<unknown> {
-  if (client === "formula_jon") {
+  if (mode === "client" && profile) {
+    console.log(`[call ${meta.callId}] tool ${name}`);
+    let result: Record<string, unknown>;
+    try {
+      result = await profile.handleTool({ name, args, callerNumber, now });
+    } catch (err) {
+      console.error(`[call ${meta.callId}] tool error`, err);
+      result = { ok: false, error: String(err) };
+    }
+    const hangup = result.hangup === true;
+    const output = { ...result };
+    delete output.hangup;
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(
+        JSON.stringify({
+          type: "conversation.item.create",
+          item: {
+            type: "function_call_output",
+            call_id: toolCallId,
+            output: JSON.stringify(output),
+          },
+        }),
+      );
+    }
+    if (hangup) return output;
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "response.create" }));
+    }
+    return output;
+  }
+
+  if (mode === "formula_jon") {
     console.log(`[call ${meta.callId}] tool ${name}`);
     let result: Record<string, unknown>;
     try {

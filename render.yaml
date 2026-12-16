@@ -84,3 +84,137 @@ services:
         sync: false
       - key: NODE_ENV
         value: production
+      - key: RECEPTIONIST_ENABLED
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_SSL
+        sync: false
+      - key: DATABASE_POOLER_MODE
+        sync: false
+      - key: DATABASE_POOL_MAX
+        sync: false
+      - key: APP_ENCRYPTION_KEY
+        sync: false
+      - key: SESSION_SECRET
+        sync: false
+      - key: APPROVAL_SIGNING_SECRET
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_APPROVAL_EMAIL
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: STRIPE_PRICE_ENTRY
+        sync: false
+      - key: STRIPE_PRICE_PLAN200
+        sync: false
+      - key: STRIPE_PRICE_PLAN300
+        sync: false
+      - key: STRIPE_ALLOW_PROMO_CODES
+        sync: false
+      - key: STRIPE_PORTAL_CONFIGURATION_ID
+        sync: false
+      - key: TOPUP_PRICES_JSON
+        sync: false
+      - key: TOPUP_PRICES_CONFIRMED
+        sync: false
+      - key: TOPUP_EXPIRY_DAYS
+        sync: false
+      - key: OVERAGE_RATES_PENCE_JSON
+        sync: false
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_API_KEY_SID
+        sync: false
+      - key: TWILIO_API_KEY_SECRET
+        sync: false
+      - key: TWILIO_MOBILE_BUNDLE_SID
+        sync: false
+      - key: TWILIO_LOCAL_BUNDLE_SID
+        sync: false
+      - key: TWILIO_ADDRESS_SID
+        sync: false
+      - key: TWILIO_TEST_CALLER_NUMBER
+        sync: false
+      - key: TEST_ALLOWED_NUMBERS
+        sync: false
+      - key: NUMBER_TYPE
+        sync: false
+      - key: NUMBER_FALLBACK_TYPE
+        sync: false
+      - key: LOCAL_AREA_CODES
+        sync: false
+      - key: NUMBER_RELEASE_GRACE_DAYS
+        sync: false
+      - key: PAYMENT_FAILED_GRACE_DAYS
+        sync: false
+      - key: FAILED_PAYMENT_NUMBER_HOLD_DAYS
+        sync: false
+      - key: MAX_NUMBER_PURCHASES_PER_DAY
+        sync: false
+      - key: MAX_CONCURRENT_CALLS_PER_CLIENT
+        sync: false
+      - key: MAX_CALL_SECONDS
+        sync: false
+      - key: DEFAULT_RETENTION_DAYS
+        sync: false
+      - key: PROVISIONING_DRY_RUN
+        sync: false
+      - key: VERIFY_TRANSFER_NUMBER
+        sync: false
+      - key: BANK_HOLIDAYS_ENABLED
+        sync: false
+      - key: DUALCONTROL_API_BASE
+        sync: false
+      - key: WP_PRODUCT_URL
+        sync: false
+      - key: WP_THANK_YOU_URL
+        sync: false
+      - key: SCAN_ENABLED
+        sync: false
+      - key: SCAN_MODEL
+        sync: false
+      - key: SCAN_MAX_PAGES
+        sync: false
+      - key: SCAN_MAX_BYTES_PER_PAGE
+        sync: false
+      - key: SCAN_TIMEOUT_MS
+        sync: false
+      - key: SCAN_TOTAL_BUDGET_MS
+        sync: false
+      - key: SCAN_MAX_RUNS_PER_CLIENT
+        sync: false
+      - key: SCAN_USER_AGENT
+        sync: false
+      - key: SCAN_MAX_INPUT_TOKENS
+        sync: false
+      - key: GBP_MODE
+        sync: false
+      - key: TRIAL_ENABLED
+        sync: false
+      - key: TRIAL_DAYS
+        sync: false
+      - key: TRIAL_MINUTES
+        sync: false
+      - key: TRIAL_REQUIRES_CARD
+        sync: false
+      - key: TRIAL_NUMBER_HOLD_DAYS
+        sync: false
+      - key: NUMBER_POOL_HOLD_DAYS
+        sync: false
+      - key: NUMBER_POOL_ENABLED
+        sync: false
+      - key: ONBOARDING_ETA_TEXT
+        sync: false
+      - key: FEATURE_MY_AMBER
+        sync: false
+      - key: CLIENTS_COPY_DSS
+        sync: false
+      - key: RESERVED_ASSISTANT_NAMES
+        sync: false
+      - key: CLIENT_WEBHOOK_RATE_PER_MINUTE
+        sync: false

@@ -45,11 +45,14 @@ export function outcomeFor(tools: CapturedTool[]): string {
   if (tools.some((tool) => tool.name === "transfer_to_grant" && tool.result.transferred === true)) {
     labels.push("Transferred to Grant");
   }
+  if (tools.some((tool) => tool.name === "transfer_call" && tool.result.transferred === true)) {
+    labels.push("Transferred");
+  }
   return labels.length ? labels.join("; ") : "None";
 }
 
 function toolSucceeded(tool: CapturedTool): boolean {
-  if (tool.name === "transfer_to_grant") return tool.result.transferred === true;
+  if (tool.name === "transfer_to_grant" || tool.name === "transfer_call") return tool.result.transferred === true;
   return tool.result.ok === true;
 }
 
@@ -64,6 +67,8 @@ function detailHeading(tool: CapturedTool): string {
       return ok ? "Message taken" : "Message was not taken";
     case "transfer_to_grant":
       return ok ? "Transferred to Grant" : "Transfer to Grant failed";
+    case "transfer_call":
+      return ok ? "Transferred" : "Transfer failed";
     default:
       return ok ? tool.name : `${tool.name} failed`;
   }
@@ -325,6 +330,13 @@ export type CallSummaryOptions = {
   notifyTo?: string;
   notifyBcc?: string;
   clientId?: string;
+  /** When set, this replaces the JSONL write. Omitted for Amber and Formula Jon. */
+  persist?: (record: CallSummaryRecord) => Promise<void>;
+  /** Default true. A test call sets this false. */
+  sendEmail?: boolean;
+  summarise?: (
+    input: { transcript: string; details: string; outcome: string; system?: string },
+  ) => Promise<{ summary: string; source: "model" | "fallback" }>;
 };
 
 /**
@@ -349,7 +361,7 @@ export async function publishCallSummary(
     const details = formatToolDetails(input.tools);
     const outcome = outcomeFor(input.tools);
     const callerName = callerNameFromTools(input.tools);
-    const { summary, source } = await summariseTranscript({
+    const { summary, source } = await (options?.summarise ?? summariseTranscript)({
       transcript,
       details,
       outcome,
@@ -390,11 +402,18 @@ export async function publishCallSummary(
     };
 
     try {
-      const file = await persistCallRecord(record, options?.callsFile);
-      console.log(`[call ${input.callId}] call summary saved ${file}`);
+      if (options?.persist) {
+        await options.persist(record);
+        console.log(`[call ${input.callId}] call summary saved`);
+      } else {
+        const file = await persistCallRecord(record, options?.callsFile);
+        console.log(`[call ${input.callId}] call summary saved ${file}`);
+      }
     } catch (err) {
       console.error(`[call ${input.callId}] could not persist call summary`, err);
     }
+
+    if (options?.sendEmail === false) return;
 
     try {
       const sent = await deliverEmail({

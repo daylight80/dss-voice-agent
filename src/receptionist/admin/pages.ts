@@ -1,0 +1,267 @@
+import type express from "express";
+import { transitionClient } from "../clients/state.js";
+import { insertScriptVersion } from "../clients/repo.js";
+import { receptionistConfig } from "../config.js";
+import { renderClientScript } from "../script/render.js";
+import type { ClientFacts } from "../clients/facts.js";
+import { csrfMatches, csrfToken } from "../onboarding/session.js";
+import { hashToken, newToken } from "../tokens.js";
+import type { ReceptionistRuntime } from "../runtime.js";
+import { escapeHtml } from "../web/html.js";
+import { requestCancelAtPeriodEnd } from "../stripe/billing.js";
+import { runProvisioning } from "../provisioning/run.js";
+import { eraseCaller, purgeExpired } from "./retention.js";
+import type pg from "pg";
+
+const END = (tag: string) => "<" + "/" + tag + ">";
+
+export async function issueAdminLink(pool: pg.Pool, email: string, now: Date): Promise<string | undefined> {
+  const allowed = receptionistConfig.adminEmail.trim().toLowerCase();
+  if (!allowed || email.trim().toLowerCase() !== allowed) return undefined;
+  const { token, hash } = newToken();
+  await pool.query(
+    `insert into magic_links (purpose, token_hash, expires_at) values ('admin', $1, $2)`,
+    [hash, new Date(now.getTime() + 15 * 60 * 1000)],
+  );
+  return token;
+}
+
+export async function openAdminLink(pool: pg.Pool, token: string, now: Date): Promise<string | undefined> {
+  const found = await pool.query<{ id: string; expires_at: Date; used_at: Date | null }>(
+    `select id, expires_at, used_at from magic_links where token_hash = $1 and purpose = 'admin'`,
+    [hashToken(token)],
+  );
+  const link = found.rows[0];
+  if (!link || link.used_at || new Date(link.expires_at).getTime() <= now.getTime()) return undefined;
+  const { token: csrfSecret } = newToken();
+  const session = await pool.query<{ id: string }>(
+    `insert into sessions (role, csrf_secret, expires_at) values ('admin', $1, $2) returning id`,
+    [csrfSecret, new Date(now.getTime() + 12 * 60 * 60 * 1000)],
+  );
+  await pool.query("update magic_links set used_at = $2 where id = $1", [link.id, now]);
+  return session.rows[0].id;
+}
+
+type AdminSession = { id: string; csrfSecret: string };
+
+async function readAdmin(pool: pg.Pool, req: express.Request, now: Date): Promise<AdminSession | undefined> {
+  const header = req.header("cookie") ?? "";
+  let id = "";
+  for (const part of header.split(";")) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith("amber_session=")) id = decodeURIComponent(trimmed.slice("amber_session=".length));
+  }
+  if (!id) return undefined;
+  const found = await pool.query<{ id: string; csrf_secret: string; expires_at: Date }>(
+    `select id, csrf_secret, expires_at from sessions where id = $1 and role = 'admin'`,
+    [id],
+  );
+  const row = found.rows[0];
+  if (!row || new Date(row.expires_at).getTime() <= now.getTime()) return undefined;
+  return { id: row.id, csrfSecret: row.csrf_secret };
+}
+
+export async function handleAdmin(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
+  const now = runtime.now?.() ?? new Date();
+  if (req.path === "/amber/admin/magic") {
+    const sessionId = await openAdminLink(runtime.pool, typeof req.query.t === "string" ? req.query.t : "", now);
+    if (!sessionId) {
+      send(res, 400, "This link cannot be used", "<p>Ask for a new admin link.</p>");
+      return;
+    }
+    res.cookie("amber_session", sessionId, { httpOnly: true, secure: true, sameSite: "lax", path: "/amber", maxAge: 12 * 60 * 60 * 1000 });
+    res.redirect(302, "/amber/admin");
+    return;
+  }
+  const session = await readAdmin(runtime.pool, req, now);
+  if (!session) {
+    send(res, 404, "Not available", "<p>Not available.</p>");
+    return;
+  }
+  const clientId = typeof req.params.id === "string" ? req.params.id : "";
+  if (req.method === "POST") {
+    if (!csrfMatches(session.csrfSecret, String(req.body?.csrf ?? ""))) {
+      send(res, 400, "Please try again", "<p>The form expired.</p>");
+      return;
+    }
+    await act(runtime, clientId, String(req.body?.action ?? ""), String(req.body?.value ?? ""), now);
+    res.redirect(303, clientId ? `/amber/admin/clients/${clientId}` : "/amber/admin");
+    return;
+  }
+  if (clientId) {
+    await detail(res, runtime.pool, clientId, csrfToken(session.csrfSecret));
+    return;
+  }
+  await list(res, runtime.pool, csrfToken(session.csrfSecret));
+}
+
+async function act(runtime: ReceptionistRuntime, clientId: string, action: string, value: string, now: Date): Promise<void> {
+  if (action === "purge") {
+    await purgeExpired(runtime.pool, now);
+    return;
+  }
+  if (!clientId) return;
+  if (action === "pause") await transitionClient(runtime.pool, { clientId, to: "paused", actor: "grant" });
+  if (action === "resume") await transitionClient(runtime.pool, { clientId, to: "active", actor: "grant" });
+  if (action === "cancel") {
+    const found = await runtime.pool.query<{ stripe_subscription_id: string | null }>(
+      "select stripe_subscription_id from clients where id = $1",
+      [clientId],
+    );
+    const subscription = found.rows[0]?.stripe_subscription_id;
+    if (runtime.stripe && subscription) await requestCancelAtPeriodEnd(runtime.stripe, subscription);
+    await transitionClient(runtime.pool, { clientId, to: "cancelling", actor: "grant" });
+  }
+  if (action === "retry") {
+    await transitionClient(runtime.pool, { clientId, to: "provisioning", actor: "grant" });
+    await runProvisioning(runtime.pool, clientId, { encryptionKey: runtime.encryptionKey, now: runtime.now, sendMail: runtime.sendMail });
+  }
+  if (action === "erase") await eraseCaller(runtime.pool, clientId, value, "grant");
+  if (action === "rerender") {
+    await runtime.pool.query("update clients set assistant_name = $2, updated_at = now() where id = $1", [clientId, value.slice(0, 40) || "Amber"]);
+    const facts = await runtime.pool.query<{ facts: ClientFacts }>("select facts from clients where id = $1", [clientId]);
+    const parsed = facts.rows[0]?.facts;
+    if (parsed && typeof parsed === "object" && parsed.school_name) {
+      parsed.assistant_name = value.slice(0, 40) || parsed.assistant_name;
+      const script = renderClientScript(parsed, now);
+      await insertScriptVersion(runtime.pool, {
+        clientId,
+        greeting: script.greeting,
+        instructions: script.instructions,
+        keyterms: script.keyterms,
+        facts: parsed,
+      });
+    }
+  }
+  await runtime.pool.query(
+    `insert into audit_log (actor, action, client_id, meta) values ('grant', 'admin_action', $1, $2::jsonb)`,
+    [clientId, JSON.stringify({ action })],
+  );
+}
+
+async function list(res: express.Response, pool: pg.Pool, csrf: string): Promise<void> {
+  const rows = await pool.query<{ id: string; school_name: string | null; plan: string; status: string; e164: string | null; used: string }>(
+    `select c.id, c.school_name, c.plan::text, c.status::text, n.e164,
+            coalesce((select used_minutes from usage_periods u where u.client_id = c.id order by period_start desc limit 1), 0)::text as used
+     from clients c
+     left join client_numbers n on n.client_id = c.id and n.status = 'active'
+     order by c.created_at desc`,
+  );
+  const items = rows.rows
+    .map(
+      (row) =>
+        `<li><a href="/amber/admin/clients/${row.id}">${escapeHtml(row.school_name || "Unnamed school")}</a> ${escapeHtml(row.plan)} ${escapeHtml(row.status)} ${escapeHtml(row.e164 || "no number")} ${escapeHtml(row.used)} minutes</li>`,
+    )
+    .join("");
+  send(res, 200, "Schools", `${banner()}${settings()}<ul>${items || "<li>No schools yet.</li>"}</ul>${purgeForm(csrf)}`);
+}
+
+async function detail(res: express.Response, pool: pg.Pool, clientId: string, csrf: string): Promise<void> {
+  const client = await pool.query<{ school_name: string | null; status: string; plan: string; assistant_name: string | null; dualcontrol_linked: boolean }>(
+    `select school_name, status::text, plan::text, assistant_name, dualcontrol_linked from clients where id = $1`,
+    [clientId],
+  );
+  const row = client.rows[0];
+  if (!row) {
+    send(res, 404, "Not available", "<p>Not available.</p>");
+    return;
+  }
+  const steps = await pool.query<{ step: string; status: string; error: string | null }>(
+    "select step, status, error from provisioning_steps where client_id = $1 order by updated_at",
+    [clientId],
+  );
+  const facts = await pool.query<{ field: string; source_url: string; confidence: string }>(
+    "select field, source_url, confidence from scan_facts where client_id = $1 order by field",
+    [clientId],
+  );
+  const leads = await pool.query<{ name: string | null; dualcontrol_status: string; emailed_at: Date | null }>(
+    "select name, dualcontrol_status, emailed_at from leads where client_id = $1 order by id desc limit 20",
+    [clientId],
+  );
+  const script = await pool.query<{ version: number; greeting: string }>(
+    "select version, greeting from script_versions where client_id = $1 order by version desc limit 2",
+    [clientId],
+  );
+  const stepList = steps.rows.map((step) => `<li>${escapeHtml(step.step)}: ${escapeHtml(step.status)} ${escapeHtml(step.error || "")}</li>`).join("");
+  const factList = facts.rows
+    .map((fact) => `<li>${escapeHtml(fact.field)} (${escapeHtml(fact.confidence)}) <a href="${escapeHtml(fact.source_url)}">Source</a></li>`)
+    .join("");
+  const leadList = leads.rows
+    .map((lead) => `<li>${escapeHtml(lead.name || "Caller")} ${escapeHtml(lead.dualcontrol_status)} ${lead.emailed_at ? "emailed" : "not emailed"}</li>`)
+    .join("");
+  const versions = script.rows.map((item) => `<li>Version ${item.version}: ${escapeHtml(item.greeting)}</li>`).join("");
+  const dual = row.dualcontrol_linked
+    ? "DualControl is linked. A wrong key or a Starter plan cannot be detected from the reply."
+    : "DualControl is not linked. Enquiries go by email.";
+  send(
+    res,
+    200,
+    row.school_name || "School",
+    [
+      banner(),
+      `<p>Status: ${escapeHtml(row.status)}. Plan: ${escapeHtml(row.plan)}. Assistant: ${escapeHtml(row.assistant_name || "")}.</p>`,
+      `<p>${escapeHtml(dual)}</p>`,
+      `<h2>Provisioning</h2><ul>${stepList || "<li>No steps.</li>"}</ul>`,
+      `<h2>Scan results</h2><ul>${factList || "<li>No scan facts.</li>"}</ul>`,
+      `<h2>Script</h2><ul>${versions || "<li>No script.</li>"}</ul>`,
+      `<h2>Enquiries</h2><ul>${leadList || "<li>No enquiries.</li>"}</ul>`,
+      form(clientId, csrf, "pause", "Pause"),
+      form(clientId, csrf, "resume", "Resume"),
+      form(clientId, csrf, "cancel", "Cancel at period end"),
+      form(clientId, csrf, "retry", "Retry provisioning"),
+      `<form method="post" action="/amber/admin/clients/${clientId}">`,
+      `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`,
+      `<input type="hidden" name="action" value="erase">`,
+      `<label for="caller">Erase a caller number</label>`,
+      `<input id="caller" name="value">`,
+      `<button type="submit">Erase</button>`,
+      END("form"),
+      `<form method="post" action="/amber/admin/clients/${clientId}">`,
+      `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`,
+      `<input type="hidden" name="action" value="rerender">`,
+      `<label for="assistant">Receptionist name</label>`,
+      `<input id="assistant" name="value" value="${escapeHtml(row.assistant_name || "Amber")}">`,
+      `<button type="submit">Save and re-render</button>`,
+      END("form"),
+    ].join(""),
+  );
+}
+
+function form(clientId: string, csrf: string, action: string, label: string): string {
+  return `<form method="post" action="/amber/admin/clients/${clientId}"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><input type="hidden" name="action" value="${action}"><button type="submit">${escapeHtml(label)}</button>${END("form")}`;
+}
+
+function purgeForm(csrf: string): string {
+  return `<form method="post" action="/amber/admin"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><input type="hidden" name="action" value="purge"><button type="submit">Purge expired records</button>${END("form")}`;
+}
+
+function banner(): string {
+  if (!receptionistConfig.provisioningDryRun) return "";
+  return "<p>Dry-run is on. No number is bought.</p>";
+}
+
+function settings(): string {
+  return `<p>Number type ${escapeHtml(receptionistConfig.numberType)}. Trial minutes are set in configuration. Top-up prices are confirmed.</p>`;
+}
+
+function send(res: express.Response, status: number, title: string, body: string): void {
+  const html = [
+    "<!DOCTYPE html><html lang=\"en-GB\"><head><meta charset=\"utf-8\">",
+    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+    `<title>${escapeHtml(title)}</title>`,
+    `<link rel="stylesheet" href="/amber/static/amber.css">`,
+    END("head"),
+    "<body><main>",
+    `<h1>${escapeHtml(title)}</h1>`,
+    body,
+    END("main"),
+    END("body"),
+    END("html"),
+  ].join("");
+  res.status(status).set({
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Security-Policy": "default-src 'self'; font-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    "Referrer-Policy": "same-origin",
+    "X-Content-Type-Options": "nosniff",
+  }).send(html);
+}

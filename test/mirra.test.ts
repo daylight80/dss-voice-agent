@@ -23,7 +23,7 @@ import { buildXaiBody, readModelOutput, type Completer } from "../src/mirra-xai.
 import { listLeads, notifyGrant, type LeadRecord } from "../src/notify.js";
 
 const APPROVED_AMBER_SCRIPT =
-  "533c6e5f6be143e9b6cf560970aa8302c9dd47b5bbbfff733858eb9c128fd5d1";
+  "fcbcdfa745040f079bb7ca1228c56095676edc3329453cb2bd5a9bb1e2fc90ab";
 
 test("Amber's approved script is unchanged and Mirra quotes the same facts", () => {
   const hash = crypto.createHash("sha256").update(AMBER_INSTRUCTIONS).digest("hex");

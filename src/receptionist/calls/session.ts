@@ -1,0 +1,396 @@
+import type pg from "pg";
+import { config } from "../../config.js";
+import type { IncomingCallMeta, JoinOptions } from "../../call-session.js";
+import { joinCall } from "../../call-session.js";
+import type { CallerMemory } from "../../caller-memory.js";
+import { resolveToolPhone } from "../../caller-number.js";
+import { callerNameFromTools, publishCallSummary, summariseTranscript } from "../../call-summary.js";
+import { formatLondonDateTime } from "../../london-time.js";
+import { receptionistConfig } from "../config.js";
+import {
+  finishCall,
+  insertCallRow,
+  insertLead,
+  rememberCaller,
+  type ClientRow,
+} from "../clients/repo.js";
+import type { ApprovedScript } from "../clients/repo.js";
+import type { ClientFacts } from "../clients/facts.js";
+import { withTransaction } from "../db/pool.js";
+import { clientOfficeOpen, CLIENT_REPLACE, greetingForCall, instructionsForCall } from "../script/render.js";
+import { LIMITED_CALL_SECONDS, limitedGreetingHint, limitedInstructions } from "../script/limited.js";
+import { redactUnknownPrices } from "../script/guard.js";
+import { billableMinutes } from "./billing.js";
+import { releaseClientSlot } from "./concurrency.js";
+import { applyCallUsage, dispatchUsageAlerts, isOnTrial } from "./usage.js";
+import { hangupXaiCall } from "./hangup.js";
+import { CLIENT_TOOLS } from "./tools.js";
+import { handoffLead } from "../leads/handoff.js";
+
+export type ClientSessionDeps = {
+  pool: pg.Pool;
+  client: ClientRow;
+  facts: ClientFacts;
+  script: ApprovedScript;
+  toE164: string;
+  isTest: boolean;
+  /** Trial minutes or the spending limit are already used. Message only, not billed. */
+  limited?: boolean;
+  connect?: JoinOptions["connect"];
+  now?: () => Date;
+  fetchImpl?: typeof fetch;
+  encryptionKey?: Buffer;
+  summarise?: (input: {
+    transcript: string;
+    details: string;
+    outcome: string;
+    system?: string;
+  }) => Promise<{ summary: string; source: "model" | "fallback" }>;
+};
+
+export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps): boolean {
+  const clock = deps.now ?? (() => new Date());
+  const startedAt = clock();
+  const purgeAfter = new Date(startedAt.getTime() + deps.client.retention_days * 24 * 60 * 60 * 1000);
+  let callRow: Promise<string> | undefined;
+  const ensureCall = (fromE164?: string) => {
+    callRow ??= insertCallRow(deps.pool, {
+      clientId: deps.client.id,
+      xaiCallId: meta.callId,
+      fromE164,
+      toE164: deps.toE164,
+      isTest: deps.isTest,
+      startedAt,
+      purgeAfter,
+    });
+    return callRow;
+  };
+
+  const allowedPence = deps.facts.prices.map((price) => price.amount_pence);
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const limited = deps.limited === true;
+  const schoolName = deps.facts.school_name;
+  const assistantName = deps.facts.assistant_name;
+
+  return joinCall(meta, {
+    connect: deps.connect,
+    now: deps.now,
+    profile: {
+      speakerLabel: assistantName,
+      voice: deps.client.voice || "eve",
+      tools: limited ? CLIENT_TOOLS.filter((tool) => tool.name === "leave_message") : CLIENT_TOOLS,
+      keyterms: deps.script.keyterms,
+      replace: CLIENT_REPLACE,
+      maxCallSeconds: limited ? LIMITED_CALL_SECONDS : receptionistConfig.maxCallSeconds,
+      hangup: (callId) => hangupXaiCall(callId, fetchImpl),
+      start: () => {
+        void ensureCall().catch((err: unknown) => {
+          console.error(`[call ${meta.callId}] could not store the call`, err);
+        });
+      },
+      onEnded: () => releaseClientSlot(deps.client.id),
+      lookupMemory: async (e164) => {
+        if (deps.isTest) return undefined;
+        return lookupMemory(deps.pool, deps.client.id, e164);
+      },
+      buildInstructions: ({ callerNumber, memory, now }) =>
+        limited
+          ? limitedInstructions(schoolName, assistantName)
+          : instructionsForCall({
+              base: deps.script.instructions,
+              facts: deps.facts,
+              now,
+              callerNumber,
+              memory,
+              bankHolidays: receptionistConfig.bankHolidaysEnabled,
+            }),
+      buildGreeting: (memory, now) =>
+        limited ? limitedGreetingHint(schoolName, assistantName) : greetingForCall({ facts: deps.facts, now, memory }),
+      handleTool: async ({ name, args, callerNumber, now }) => {
+        if (name === "transfer_call") {
+          return transferToSchool(meta.callId, deps, args, now, fetchImpl);
+        }
+        if (name !== "save_lead" && name !== "book_callback" && name !== "leave_message") {
+          return { ok: false, error: `Unknown tool: ${name}` };
+        }
+        const given = typeof args.phone === "string" ? args.phone : undefined;
+        const phone = resolveToolPhone(given, callerNumber);
+        const leadType = name === "book_callback" ? "callback" : name === "leave_message" ? "message" : "lead";
+        const details = leadDetails(args);
+        let callRowId: string | undefined;
+        try {
+          callRowId = await ensureCall(callerNumber);
+        } catch (err) {
+          console.error(`[call ${meta.callId}] could not store the call`, err);
+        }
+        const leadId = await insertLead(deps.pool, {
+          clientId: deps.client.id,
+          callRowId,
+          type: leadType,
+          isTest: deps.isTest,
+          name: clip(args.name, 200),
+          phone,
+          email: clip(args.email, 320),
+          details,
+          purgeAfter,
+        });
+        let emailed = false;
+        if (!deps.isTest) {
+          const note = details.consent_to_contact === true ? "" : "\nDualControl was not used because the caller did not agree to be contacted.";
+          try {
+            await handoffLead(deps.pool, {
+              leadId,
+              clientId: deps.client.id,
+              school: deps.facts.school_name,
+              recipients: deps.facts.notify_emails,
+              subject: `New enquiry for ${deps.facts.school_name}: ${clip(args.name, 80) || "caller"}`,
+              text: `${leadEmailBody({
+                school: deps.facts.school_name,
+                type: leadType,
+                name: clip(args.name, 200),
+                phone,
+                area: details.area,
+                interest: details.interest,
+                preferredTime: details.preferred_time,
+                message: details.message,
+                callerNumber,
+                when: now,
+                consent: details.consent_to_contact === true,
+              })}${note}`,
+              name: clip(args.name, 200),
+              phone,
+              consent: details.consent_to_contact === true,
+              linked: deps.client.dualcontrol_linked,
+              keyCipher: await formKeyCipher(deps.pool, deps.client.id),
+              encryptionKey: deps.encryptionKey,
+              fetchImpl,
+            });
+            const marked = await deps.pool.query<{ emailed_at: Date | null }>("select emailed_at from leads where id = $1", [leadId]);
+            emailed = Boolean(marked.rows[0]?.emailed_at);
+          } catch (err) {
+            console.error(`[call ${meta.callId}] enquiry hand-off failed after the record was saved`, err);
+          }
+        }
+        return {
+          ok: true,
+          emailed,
+          ...(phone ? { phone } : {}),
+          message_for_caller:
+            leadType === "callback"
+              ? "Callback request saved. Confirm that the school will ring them back."
+              : leadType === "message"
+                ? "Message saved. Confirm that the school will receive it."
+                : "Enquiry saved. Thank the caller and confirm the school will follow up.",
+        };
+      },
+      onClose: async ({ startedAt: openedAt, endedAt, lines, tools, callerNumber }) => {
+        await ensureCall(callerNumber);
+        const redactedLines = lines.map((line) => redactUnknownPrices(line, allowedPence));
+        await publishCallSummary(
+          {
+            callId: meta.callId,
+            from: meta.from,
+            to: meta.to,
+            callerNumber,
+            startedAt: openedAt,
+            endedAt,
+            lines: redactedLines,
+            tools,
+          },
+          {
+            subjectPrefix: deps.facts.school_name,
+            signOff: `— ${deps.facts.assistant_name}, ${deps.facts.school_name}`,
+            summarySystem: summarySystem(deps.facts.school_name),
+            notifyTo: deps.facts.notify_emails.join(", "),
+            clientId: deps.client.id,
+            sendEmail: !deps.isTest,
+            summarise: async (input) => {
+              const summarised = await (deps.summarise ?? defaultSummarise)(input);
+              return { ...summarised, summary: redactUnknownPrices(summarised.summary, allowedPence) };
+            },
+            persist: async (record) => {
+              const minutes = billableMinutes(record.durationSeconds, deps.isTest || limited);
+              const now = endedAt;
+              const alerts = await withTransaction(deps.pool, async (client) => {
+                await finishCall(client, {
+                  xaiCallId: meta.callId,
+                  endedAt,
+                  durationSeconds: record.durationSeconds,
+                  billableMinutes: minutes,
+                  outcome: record.outcome,
+                  summary: record.summary,
+                  transcript: { lines: redactedLines, tools: record.tools },
+                });
+                if (minutes <= 0) return null;
+                return applyCallUsage(client, {
+                  clientId: deps.client.id,
+                  plan: deps.client.plan,
+                  minutes,
+                  now,
+                  trial: isOnTrial(deps.client, now),
+                  spendingLimitPence: deps.client.spending_limit_pence,
+                });
+              });
+              if (alerts?.applied) {
+                await dispatchUsageAlerts(alerts, {
+                  schoolName,
+                  schoolEmails: deps.facts.notify_emails,
+                  now,
+                  clientId: deps.client.id,
+                  pool: deps.pool,
+                }).catch((err: unknown) => {
+                  console.error(`[call ${meta.callId}] usage email failed`, err instanceof Error ? err.message : "error");
+                });
+              }
+              if (deps.isTest || limited || !callerNumber) return;
+              const name = callerNameFromTools(tools);
+              if (!name) return;
+              await rememberCaller(deps.pool, {
+                clientId: deps.client.id,
+                callerE164: callerNumber,
+                name,
+                lastCallAt: endedAt,
+              });
+            },
+          },
+        );
+      },
+    },
+  });
+}
+
+async function lookupMemory(pool: pg.Pool, clientId: string, e164: string): Promise<CallerMemory | undefined> {
+  const result = await pool.query<{ name: string; last_call_at: Date }>(
+    "select name, last_call_at from caller_memory where client_id = $1 and caller_e164 = $2",
+    [clientId, e164],
+  );
+  const row = result.rows[0];
+  if (!row) return undefined;
+  const calledAt = row.last_call_at instanceof Date ? row.last_call_at.toISOString() : String(row.last_call_at);
+  return { name: row.name, calledAt };
+}
+
+async function transferToSchool(
+  callId: string,
+  deps: ClientSessionDeps,
+  args: Record<string, unknown>,
+  now: Date,
+  fetchImpl: typeof fetch,
+): Promise<Record<string, unknown>> {
+  const office = clientOfficeOpen(now, deps.facts, receptionistConfig.bankHolidaysEnabled);
+  if (!office.open) {
+    return {
+      ok: false,
+      transferred: false,
+      error: "out_of_hours",
+      message_for_caller: office.bankHoliday
+        ? "The office is closed for a bank holiday. Do not transfer. Explain that the office is closed and offer to take a message or book a callback."
+        : "The office is closed. Do not transfer. Explain that the office is closed and offer to take a message or book a callback.",
+    };
+  }
+  const target = deps.client.transfer_number;
+  if (!target) {
+    return {
+      ok: false,
+      transferred: false,
+      error: "no_transfer_number",
+      message_for_caller: "Apologise and offer to take a message or book a callback instead.",
+    };
+  }
+  void args;
+  const targetUri = `tel:${target}`;
+  const response = await fetchImpl(`https://api.x.ai/v1/realtime/calls/${encodeURIComponent(callId)}/refer`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${config.xaiApiKey()}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ target_uri: targetUri }),
+  });
+  if (response.status === 200) {
+    return {
+      ok: true,
+      transferred: true,
+      message_for_caller: "Transfer completed. You may briefly confirm they are being connected.",
+    };
+  }
+  return {
+    ok: false,
+    transferred: false,
+    status: response.status,
+    message_for_caller:
+      "The transfer did not go through. Apologise, stay on the line, and offer to take a message or book a callback.",
+  };
+}
+
+function leadDetails(args: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...(clip(args.area, 120) ? { area: clip(args.area, 120) } : {}),
+    ...(clip(args.interest, 300) ? { interest: clip(args.interest, 300) } : {}),
+    ...(clip(args.preferred_time, 200) ? { preferred_time: clip(args.preferred_time, 200) } : {}),
+    ...(clip(args.message, 2000) ? { message: clip(args.message, 2000) } : {}),
+    ...(clip(args.notes, 2000) ? { notes: clip(args.notes, 2000) } : {}),
+    consent_to_contact: args.consent_to_contact === true,
+  };
+}
+
+function leadEmailBody(input: {
+  school: string;
+  type: string;
+  name?: string;
+  phone?: string;
+  area?: unknown;
+  interest?: unknown;
+  preferredTime?: unknown;
+  message?: unknown;
+  callerNumber?: string;
+  when: Date;
+  consent: boolean;
+}): string {
+  const lines = [
+    `New ${input.type === "callback" ? "callback" : input.type === "message" ? "message" : "enquiry"} for ${input.school}.`,
+    "",
+    `Name: ${input.name || "Not given"}`,
+    `Phone: ${input.phone || "Not given"}`,
+    `Area: ${textOr(input.area)}`,
+    `What they want: ${textOr(input.interest)}`,
+    `Preferred time: ${textOr(input.preferredTime)}`,
+    `Message: ${textOr(input.message)}`,
+    `Caller number: ${input.callerNumber || "Unknown"}`,
+    `Call time (London): ${formatLondonDateTime(input.when).date}, ${formatLondonDateTime(input.when).time}`,
+    `Happy to be contacted: ${input.consent ? "Yes" : "No"}`,
+  ];
+  return lines.join("\n");
+}
+
+async function formKeyCipher(pool: pg.Pool, clientId: string): Promise<string | null> {
+  const result = await pool.query<{ dualcontrol_form_key_enc: string | null }>(
+    "select dualcontrol_form_key_enc from clients where id = $1",
+    [clientId],
+  );
+  return result.rows[0]?.dualcontrol_form_key_enc ?? null;
+}
+
+function summarySystem(school: string): string {
+  return `You write short call summaries for ${school}, a UK driving school. Use British English. Call people learning to drive pupils. No emoji. Two to four sentences of plain English. Mention what the caller wanted and how the call ended. Use only the transcript and the details provided. Do not invent names, numbers, prices or promises. Reply with the summary only, with no heading.`;
+}
+
+async function defaultSummarise(input: {
+  transcript: string;
+  details: string;
+  outcome: string;
+  system?: string;
+}): Promise<{ summary: string; source: "model" | "fallback" }> {
+  return summariseTranscript(input);
+}
+
+function clip(value: unknown, max: number): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const cleaned = value.replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim();
+  if (!cleaned) return undefined;
+  return cleaned.slice(0, max);
+}
+
+function textOr(value: unknown): string {
+  return typeof value === "string" && value.trim() ? value.trim() : "Not given";
+}
