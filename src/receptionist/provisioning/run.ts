@@ -3,11 +3,18 @@ import { transitionClient } from "../clients/state.js";
 import { receptionistConfig } from "../config.js";
 import { encryptSecret } from "../db/crypto.js";
 import { withTransaction } from "../db/pool.js";
+import { LIVE_DSS_NUMBER } from "./live-number.js";
+import type { HttpDeps } from "./request.js";
+import { createTwilioProvider } from "./twilio.js";
+import { createXaiRegistrar } from "./xai.js";
 
 export type NumberKind = "local" | "mobile";
 
 export type NumberProvider = {
   checkBundle(sid: string): Promise<{ status: string }>;
+  /** A number this account already holds under the name, so a lost purchase reply is not paid for twice. */
+  findOwned?(friendlyName: string): Promise<{ sid: string; e164: string } | undefined>;
+  owns?(numberSid: string): Promise<boolean>;
   search(kind: NumberKind, areaCode?: string): Promise<{ e164: string } | undefined>;
   buy(input: { e164: string; bundleSid: string; addressSid?: string; friendlyName: string }): Promise<{ sid: string }>;
   createTrunk(input: { name: string; e164: string; numberSid: string }): Promise<{ sid: string }>;
@@ -20,7 +27,7 @@ export type PhoneRegistrar = {
 
 export type ProvisioningMail = { to: string; subject: string; text: string };
 
-export type ProvisioningDeps = {
+export type ProvisioningDeps = HttpDeps & {
   config?: typeof receptionistConfig;
   encryptionKey: Buffer;
   provider?: NumberProvider;
@@ -29,7 +36,46 @@ export type ProvisioningDeps = {
   sendMail?: (message: ProvisioningMail) => Promise<void>;
 };
 
-const LIVE_DSS_NUMBER = "+442081941993";
+/** Marks numbers made up by the dry run. A live run never uses them. */
+const DRY_BUNDLE = "dry-run-bundle";
+
+type Bundles = { local?: string; mobile?: string };
+
+/** The services to use, or the names of the settings a live run is missing. */
+export function liveServices(deps: ProvisioningDeps): { provider?: NumberProvider; registrar?: PhoneRegistrar; missing: string[] } {
+  const config = deps.config ?? receptionistConfig;
+  if (config.provisioningDryRun) {
+    return {
+      provider: deps.provider ?? dryRunProvider(deps.now),
+      registrar: deps.registrar ?? dryRunRegistrar(),
+      missing: [],
+    };
+  }
+  const xaiKey = process.env.XAI_API_KEY?.trim() ?? "";
+  const missing = [
+    ["TWILIO_ACCOUNT_SID", config.twilioAccountSid],
+    ["TWILIO_API_KEY_SID", config.twilioApiKeySid],
+    ["TWILIO_API_KEY_SECRET", config.twilioApiKeySecret],
+    ["XAI_API_KEY", xaiKey],
+    ["PUBLIC_BASE_URL", config.publicBaseUrl],
+  ]
+    .filter(([, value]) => !value)
+    .map(([name]) => name);
+  if (missing.length > 0) return { missing };
+  const http = { fetchImpl: deps.fetchImpl, sleep: deps.sleep };
+  return {
+    provider:
+      deps.provider ??
+      createTwilioProvider({
+        ...http,
+        accountSid: config.twilioAccountSid,
+        keySid: config.twilioApiKeySid,
+        keySecret: config.twilioApiKeySecret,
+      }),
+    registrar: deps.registrar ?? createXaiRegistrar({ ...http, apiKey: xaiKey }),
+    missing: [],
+  };
+}
 
 export function dryRunProvider(now: () => Date = () => new Date()): NumberProvider {
   let n = 0;
@@ -60,161 +106,263 @@ export function dryRunRegistrar(): PhoneRegistrar {
   };
 }
 
+/** Runs or resumes provisioning. One run per client at a time; every step is safe to repeat. */
 export async function runProvisioning(pool: pg.Pool, clientId: string, deps: ProvisioningDeps): Promise<void> {
+  await withLock(pool, `provision:${clientId}`, false, async () => {
+    const client = await loadClient(pool, clientId);
+    if (!client || (client.status !== "details_submitted" && client.status !== "provisioning")) return;
+    if (client.status === "details_submitted") {
+      await transitionClient(pool, { clientId, to: "provisioning", actor: "system:provisioning" });
+    }
+    await markStep(pool, clientId, "run", "running", "");
+    try {
+      await provision(pool, clientId, deps);
+      await markStep(pool, clientId, "run", "done", "");
+    } catch (err) {
+      await pool.query(
+        `update provisioning_steps set attempts = attempts + 1, error = $2, updated_at = now()
+         where client_id = $1 and step = 'run'`,
+        [clientId, err instanceof Error ? err.message.slice(0, 300) : "error"],
+      );
+      throw err;
+    }
+  });
+}
+
+async function provision(pool: pg.Pool, clientId: string, deps: ProvisioningDeps): Promise<void> {
   const config = deps.config ?? receptionistConfig;
   const now = deps.now ?? (() => new Date());
-  const client = await loadClient(pool, clientId);
-  if (!client || client.status === "testing" || client.status === "active" || client.status === "provisioning_blocked") return;
-  if (client.status === "details_submitted") {
-    await transitionClient(pool, { clientId, to: "provisioning", actor: "system:provisioning" });
-  }
-
-  const provider = deps.provider ?? (config.provisioningDryRun ? dryRunProvider(now) : undefined);
-  const registrar = deps.registrar ?? dryRunRegistrar();
-  if (!provider) {
-    await block(pool, deps, clientId, "Live number purchase is not connected. No number was bought.");
+  const { provider, registrar, missing } = liveServices(deps);
+  if (!provider || !registrar) {
+    await block(pool, deps, clientId, `Live provisioning is not set up. Missing: ${missing.join(", ")}. No number was bought.`);
     return;
   }
 
-  const bundle = await provider.checkBundle("dry-run-bundle");
-  await markStep(pool, clientId, "check_bundle", bundle.status === "twilio-approved" ? "done" : "failed", bundle.status);
-  if (bundle.status !== "twilio-approved") {
+  const bundles = await approvedBundles(provider, config);
+  await markStep(pool, clientId, "check_bundle", bundles.local || bundles.mobile ? "done" : "failed", "bundle check");
+  if (!bundles.local && !bundles.mobile) {
     await block(pool, deps, clientId, "The regulatory bundle is not approved, so provisioning stopped.");
     return;
   }
 
-  const current = await activeNumber(pool, clientId);
-  let e164 = current?.e164;
-  let numberSid = current?.sid ?? null;
-  let trunkSid = current?.trunk ?? null;
+  let current = await activeNumber(pool, clientId);
+  if (current && !config.provisioningDryRun && current.bundle === DRY_BUNDLE) {
+    await block(pool, deps, clientId, "This client holds a made-up dry-run number. Release it, then retry.");
+    return;
+  }
 
-  if (!e164) {
-    const taken = await takePoolNumber(pool, clientId);
+  if (!current) {
+    const taken = await takeUsableNumber(pool, clientId, provider, !config.provisioningDryRun);
     await markStep(pool, clientId, "take_from_pool", "done", taken?.e164 ?? "none available");
-    e164 = taken?.e164;
-    numberSid = taken?.numberSid ?? null;
-    trunkSid = taken?.trunkSid ?? null;
+    if (!taken && !(await buyNumber(pool, clientId, provider, bundles, deps))) return;
+    current = await activeNumber(pool, clientId);
+    if (!current) throw new Error("No number was assigned");
   }
+  const { e164, sid: numberSid } = current;
 
-  if (!e164) {
-    if (!config.provisioningDryRun) {
-      await block(pool, deps, clientId, "The number pool is empty and live purchasing is not connected. No number was bought.");
-      return;
-    }
-    const bought = await buyDryRun(pool, clientId, provider, config, now());
-    if (!bought) return;
-    e164 = bought.e164;
-    numberSid = bought.sid;
-  }
-
-  if (!trunkSid && numberSid) {
-    const trunk = await provider.createTrunk({ name: `amber-${clientId.slice(0, 8)}`, e164, numberSid });
-    trunkSid = trunk.sid;
-    await pool.query(
-      `update client_numbers set twilio_trunk_sid = $2 where client_id = $1 and status = 'active'`,
-      [clientId, trunkSid],
-    );
-    await pool.query(`update number_pool set twilio_trunk_sid = $2 where e164 = $1`, [e164, trunkSid]);
-    await markStep(pool, clientId, "create_trunk", "done", trunkSid);
+  if (!current.trunk) {
+    const trunk = await provider.createTrunk({ name: `amber-client-${clientId}`, e164, numberSid });
+    await pool.query(`update client_numbers set twilio_trunk_sid = $2 where client_id = $1 and status = 'active'`, [clientId, trunk.sid]);
+    await pool.query(`update number_pool set twilio_trunk_sid = $2 where e164 = $1`, [e164, trunk.sid]);
+    await markStep(pool, clientId, "create_trunk", "done", trunk.sid);
   } else {
-    await markStep(pool, clientId, "create_trunk", "skipped", trunkSid ?? "");
+    await markStep(pool, clientId, "create_trunk", "skipped", current.trunk);
   }
 
-  const webhook = `${config.publicBaseUrl}/webhooks/xai/incoming/${clientId}`;
-  const registered = await registrar.register({ e164, name: client.school_name || "driving school", webhookUrl: webhook });
-  try {
-    const secret = encryptSecret(registered.secret, deps.encryptionKey);
-    await withTransaction(pool, async (db) => {
-      await db.query(
-        `update client_numbers set xai_phone_id = $2, xai_webhook_secret_enc = $3 where client_id = $1 and status = 'active'`,
-        [clientId, registered.id, secret],
-      );
-      await db.query(`update number_pool set xai_phone_id = $2 where e164 = $1`, [e164, registered.id]);
-      await db.query(
-        `insert into provisioning_steps (client_id, step, status, external_id, updated_at)
-         values ($1, 'register_xai', 'done', $2, now())
-         on conflict (client_id, step) do update set status = 'done', external_id = excluded.external_id, error = null, updated_at = now()`,
-        [clientId, registered.id],
-      );
-    });
-  } catch (err) {
-    await registrar.remove(registered.id);
-    throw err;
+  if (!current.registered) {
+    const webhook = `${config.publicBaseUrl}/webhooks/xai/incoming/${clientId}`;
+    const registered = await registrar.register({ e164, name: `amber-${clientId}`, webhookUrl: webhook });
+    try {
+      const secret = encryptSecret(registered.secret, deps.encryptionKey);
+      await withTransaction(pool, async (db) => {
+        await db.query(
+          `update client_numbers set xai_phone_id = $2, xai_webhook_secret_enc = $3 where client_id = $1 and status = 'active'`,
+          [clientId, registered.id, secret],
+        );
+        await db.query(`update number_pool set xai_phone_id = $2 where e164 = $1`, [e164, registered.id]);
+        await db.query(
+          `insert into provisioning_steps (client_id, step, status, external_id, updated_at)
+           values ($1, 'register_xai', 'done', $2, $3)
+           on conflict (client_id, step) do update set status = 'done', external_id = excluded.external_id, error = null, updated_at = excluded.updated_at`,
+          [clientId, registered.id, now()],
+        );
+      });
+    } catch (err) {
+      await registrar.remove(registered.id);
+      throw err;
+    }
   }
   await transitionClient(pool, { clientId, to: "testing", actor: "system:provisioning" });
 }
 
-async function buyDryRun(
+async function approvedBundles(provider: NumberProvider, config: typeof receptionistConfig): Promise<Bundles> {
+  if (config.provisioningDryRun) {
+    const { status } = await provider.checkBundle(DRY_BUNDLE);
+    return status === "twilio-approved" ? { local: DRY_BUNDLE, mobile: DRY_BUNDLE } : {};
+  }
+  const approved: Bundles = {};
+  const wanted: Array<[keyof Bundles, string]> = [["local", config.twilioLocalBundleSid]];
+  if (config.numberFallbackType === "mobile") wanted.push(["mobile", config.twilioMobileBundleSid]);
+  for (const [kind, sid] of wanted) {
+    if (sid && (await provider.checkBundle(sid)).status === "twilio-approved") approved[kind] = sid;
+  }
+  return approved;
+}
+
+/** Takes a pool number that is still on the account, retiring any that are not. */
+async function takeUsableNumber(
   pool: pg.Pool,
   clientId: string,
   provider: NumberProvider,
-  config: typeof receptionistConfig,
-  now: Date,
-): Promise<{ e164: string; sid: string } | undefined> {
-  const boughtToday = await pool.query<{ n: string }>(
-    `select count(*)::text as n from audit_log where action = 'number_purchased' and at >= date_trunc('day', $1::timestamptz)`,
-    [now.toISOString()],
-  );
-  if (Number(boughtToday.rows[0]?.n ?? 0) >= config.maxNumberPurchasesPerDay) {
-    await transitionClient(pool, { clientId, to: "provisioning_blocked", actor: "system:provisioning", meta: { reason: "daily purchase cap" } });
-    await markStep(pool, clientId, "buy_number", "failed", "daily cap");
-    return undefined;
+  live: boolean,
+): Promise<{ e164: string } | undefined> {
+  for (;;) {
+    const taken = await takePoolNumber(pool, clientId, { skipDryRun: live });
+    if (!taken || !live || !provider.owns || (await provider.owns(taken.numberSid))) return taken;
+    await pool.query(`update number_pool set state = 'retired' where e164 = $1`, [taken.e164]);
+    await pool.query(
+      `update client_numbers set status = 'released', released_at = now() where client_id = $1 and e164 = $2`,
+      [clientId, taken.e164],
+    );
   }
-  let found: { e164: string } | undefined;
-  for (const code of config.localAreaCodes) {
-    const candidate = await provider.search("local", code);
-    if (candidate && candidate.e164 !== LIVE_DSS_NUMBER) {
-      found = candidate;
-      break;
+}
+
+async function buyNumber(
+  pool: pg.Pool,
+  clientId: string,
+  provider: NumberProvider,
+  bundles: Bundles,
+  deps: ProvisioningDeps,
+): Promise<boolean> {
+  const config = deps.config ?? receptionistConfig;
+  const now = deps.now?.() ?? new Date();
+  const friendlyName = `amber-client-${clientId}`;
+  // One purchase at a time across clients, so the daily cap cannot be raced.
+  return (await withLock(pool, "number-purchase", true, async () => {
+    const earlier = await provider.findOwned?.(friendlyName);
+    if (earlier) {
+      const kind = earlier.e164.startsWith("+447") ? "mobile" : "local";
+      await recordPurchase(pool, clientId, earlier, kind, bundles[kind] ?? "", config);
+      return true;
     }
-  }
-  if (!found && config.numberFallbackType === "mobile") {
-    const candidate = await provider.search("mobile");
-    if (candidate && candidate.e164 !== LIVE_DSS_NUMBER) found = candidate;
-  }
-  if (!found) {
-    await transitionClient(pool, { clientId, to: "provisioning_blocked", actor: "system:provisioning", meta: { reason: "no number" } });
-    return undefined;
-  }
-  await markStep(pool, clientId, "find_number", "done", found.e164);
-  const bought = await provider.buy({
-    e164: found.e164,
-    bundleSid: "dry-run-bundle",
-    friendlyName: `amber-${clientId.slice(0, 8)}`,
-  });
-  const kind = found.e164.startsWith("+447") ? "mobile" : "local";
+
+    const boughtToday = await pool.query<{ n: string }>(
+      `select count(*)::text as n from audit_log where action = 'number_purchased' and at >= date_trunc('day', $1::timestamptz)`,
+      [now.toISOString()],
+    );
+    if (Number(boughtToday.rows[0]?.n ?? 0) >= config.maxNumberPurchasesPerDay) {
+      await markStep(pool, clientId, "buy_number", "failed", "daily cap");
+      await block(pool, deps, clientId, "The daily number purchase cap was reached. No number was bought.");
+      return false;
+    }
+
+    let found: { e164: string } | undefined;
+    let kind: NumberKind = "local";
+    for (const code of bundles.local ? config.localAreaCodes : []) {
+      const candidate = await provider.search("local", code);
+      if (candidate && candidate.e164 !== LIVE_DSS_NUMBER) {
+        found = candidate;
+        break;
+      }
+    }
+    if (!found && bundles.mobile && config.numberFallbackType === "mobile") {
+      const candidate = await provider.search("mobile");
+      if (candidate && candidate.e164 !== LIVE_DSS_NUMBER) {
+        found = candidate;
+        kind = "mobile";
+      }
+    }
+    if (!found) {
+      await markStep(pool, clientId, "find_number", "failed", "no number");
+      await block(pool, deps, clientId, "No suitable number was available. Nothing was bought.");
+      return false;
+    }
+    await markStep(pool, clientId, "find_number", "done", found.e164);
+    const bundleSid = bundles[kind] as string;
+    const bought = await provider.buy({
+      e164: found.e164,
+      bundleSid,
+      addressSid: config.provisioningDryRun ? undefined : config.twilioAddressSid || undefined,
+      friendlyName,
+    });
+    await recordPurchase(pool, clientId, { e164: found.e164, sid: bought.sid }, kind, bundleSid, config);
+    return true;
+  })) as boolean;
+}
+
+async function recordPurchase(
+  pool: pg.Pool,
+  clientId: string,
+  number: { e164: string; sid: string },
+  kind: NumberKind,
+  bundleSid: string,
+  config: typeof receptionistConfig,
+): Promise<void> {
   await withTransaction(pool, async (db) => {
     const poolRow = await db.query<{ id: string }>(
       `insert into number_pool (e164, number_type, twilio_number_sid, twilio_bundle_sid, state, last_client_id)
-       values ($1, $2, $3, 'dry-run-bundle', 'assigned', $4) returning id`,
-      [found.e164, kind, bought.sid, clientId],
+       values ($1, $2, $3, $4, 'assigned', $5) returning id`,
+      [number.e164, kind, number.sid, bundleSid, clientId],
     );
     await db.query(
-      `insert into client_numbers (client_id, pool_id, e164, number_type, twilio_number_sid, twilio_bundle_sid, from_pool, status)
-       values ($1, $2, $3, $4, $5, 'dry-run-bundle', false, 'active')`,
-      [clientId, poolRow.rows[0]?.id, found.e164, kind, bought.sid],
+      `insert into client_numbers (client_id, pool_id, e164, number_type, twilio_number_sid, twilio_bundle_sid, twilio_address_sid, from_pool, status)
+       values ($1, $2, $3, $4, $5, $6, $7, false, 'active')`,
+      [clientId, poolRow.rows[0]?.id, number.e164, kind, number.sid, bundleSid, config.twilioAddressSid || null],
     );
     await db.query(
       `insert into audit_log (actor, action, client_id, meta) values ('system:provisioning', 'number_purchased', $1, $2::jsonb)`,
-      [clientId, JSON.stringify({ e164: found.e164, dry_run: true })],
+      [clientId, JSON.stringify({ e164: number.e164, dry_run: config.provisioningDryRun })],
     );
   });
-  await markStep(pool, clientId, "buy_number", "done", found.e164);
-  return { e164: found.e164, sid: bought.sid };
+  await markStep(pool, clientId, "buy_number", "done", number.e164);
+}
+
+const queues = new WeakMap<pg.Pool, Promise<unknown>>();
+
+/**
+ * A Postgres advisory lock held on its own connection for the length of fn.
+ * The outer locks queue in this process, so waiting work never holds a
+ * connection. `wait` is for the purchase lock taken inside one of them.
+ */
+export async function withLock<T>(pool: pg.Pool, name: string, wait: boolean, fn: () => Promise<T>): Promise<T | undefined> {
+  if (wait) return locked(pool, name, wait, fn);
+  const turn = (queues.get(pool) ?? Promise.resolve()).then(() => locked(pool, name, wait, fn));
+  queues.set(pool, turn.catch(() => undefined));
+  return turn;
+}
+
+async function locked<T>(pool: pg.Pool, name: string, wait: boolean, fn: () => Promise<T>): Promise<T | undefined> {
+  const db = await pool.connect();
+  try {
+    const key = "hashtext(current_schema() || ':' || $1)";
+    if (wait) await db.query(`select pg_advisory_lock(${key})`, [name]);
+    else {
+      const got = await db.query<{ ok: boolean }>(`select pg_try_advisory_lock(${key}) as ok`, [name]);
+      if (!got.rows[0]?.ok) return undefined;
+    }
+    try {
+      return await fn();
+    } finally {
+      await db.query(`select pg_advisory_unlock(${key})`, [name]);
+    }
+  } finally {
+    db.release();
+  }
 }
 
 export async function takePoolNumber(
   pool: pg.Pool,
   clientId: string,
+  options: { skipDryRun?: boolean } = {},
 ): Promise<{ e164: string; numberSid: string; trunkSid: string | null } | undefined> {
   return withTransaction(pool, async (db) => {
-    const row = await db.query<{ id: string; e164: string; number_type: string; twilio_number_sid: string; twilio_trunk_sid: string | null }>(
-      `select id, e164, number_type, twilio_number_sid, twilio_trunk_sid from number_pool
-        where state = 'available' and e164 <> $1
+    const row = await db.query<{ id: string; e164: string; number_type: string; twilio_number_sid: string; twilio_bundle_sid: string; twilio_trunk_sid: string | null }>(
+      `select id, e164, number_type, twilio_number_sid, twilio_bundle_sid, twilio_trunk_sid from number_pool
+        where state = 'available' and e164 <> $1 and ($2::boolean is false or twilio_bundle_sid <> 'dry-run-bundle')
         order by case when number_type = 'local' then 0 else 1 end, created_at
         limit 1
         for update skip locked`,
-      [LIVE_DSS_NUMBER],
+      [LIVE_DSS_NUMBER, Boolean(options.skipDryRun)],
     );
     const number = row.rows[0];
     if (!number) return undefined;
@@ -225,15 +373,16 @@ export async function takePoolNumber(
     const existing = await db.query<{ id: string }>(`select id from client_numbers where e164 = $1`, [number.e164]);
     if (existing.rows[0]) {
       await db.query(
-        `update client_numbers set client_id = $2, status = 'active', released_at = null, from_pool = true, pool_id = $3
+        `update client_numbers set client_id = $2, status = 'active', released_at = null, from_pool = true, pool_id = $3,
+                xai_phone_id = null, xai_webhook_secret_enc = null
          where e164 = $1`,
         [number.e164, clientId, number.id],
       );
     } else {
       await db.query(
         `insert into client_numbers (client_id, pool_id, e164, number_type, twilio_number_sid, twilio_bundle_sid, twilio_trunk_sid, from_pool, status)
-         values ($1, $2, $3, $4, $5, 'dry-run-bundle', $6, true, 'active')`,
-        [clientId, number.id, number.e164, number.number_type, number.twilio_number_sid, number.twilio_trunk_sid],
+         values ($1, $2, $3, $4, $5, $6, $7, true, 'active')`,
+        [clientId, number.id, number.e164, number.number_type, number.twilio_number_sid, number.twilio_bundle_sid, number.twilio_trunk_sid],
       );
     }
     await db.query(
@@ -257,14 +406,31 @@ export async function returnNumberToPool(pool: pg.Pool, clientId: string, state:
   });
 }
 
-async function activeNumber(pool: pg.Pool, clientId: string): Promise<{ e164: string; sid: string; trunk: string | null } | undefined> {
-  const result = await pool.query<{ e164: string; twilio_number_sid: string; twilio_trunk_sid: string | null }>(
-    `select e164, twilio_number_sid, twilio_trunk_sid from client_numbers where client_id = $1 and status = 'active' limit 1`,
+async function activeNumber(
+  pool: pg.Pool,
+  clientId: string,
+): Promise<{ e164: string; sid: string; trunk: string | null; bundle: string; registered: boolean } | undefined> {
+  const result = await pool.query<{
+    e164: string;
+    twilio_number_sid: string;
+    twilio_trunk_sid: string | null;
+    twilio_bundle_sid: string;
+    registered: boolean;
+  }>(
+    `select e164, twilio_number_sid, twilio_trunk_sid, twilio_bundle_sid,
+            (xai_phone_id is not null and xai_webhook_secret_enc is not null) as registered
+     from client_numbers where client_id = $1 and status = 'active' limit 1`,
     [clientId],
   );
   const row = result.rows[0];
   if (!row) return undefined;
-  return { e164: row.e164, sid: row.twilio_number_sid, trunk: row.twilio_trunk_sid };
+  return {
+    e164: row.e164,
+    sid: row.twilio_number_sid,
+    trunk: row.twilio_trunk_sid,
+    bundle: row.twilio_bundle_sid,
+    registered: row.registered,
+  };
 }
 
 async function loadClient(pool: pg.Pool, clientId: string): Promise<{ status: string; school_name: string | null } | undefined> {
@@ -275,7 +441,7 @@ async function loadClient(pool: pg.Pool, clientId: string): Promise<{ status: st
   return result.rows[0];
 }
 
-async function markStep(pool: pg.Pool, clientId: string, step: string, status: string, detail: string): Promise<void> {
+export async function markStep(pool: pg.Pool, clientId: string, step: string, status: string, detail: string): Promise<void> {
   await pool.query(
     `insert into provisioning_steps (client_id, step, status, external_id, error, updated_at)
      values ($1, $2, $3, $4, $5, now())
@@ -284,7 +450,7 @@ async function markStep(pool: pg.Pool, clientId: string, step: string, status: s
   );
 }
 
-async function block(pool: pg.Pool, deps: ProvisioningDeps, clientId: string, text: string): Promise<void> {
+export async function block(pool: pg.Pool, deps: ProvisioningDeps, clientId: string, text: string): Promise<void> {
   await transitionClient(pool, { clientId, to: "provisioning_blocked", actor: "system:provisioning", meta: { reason: text } });
   const to = (deps.config ?? receptionistConfig).adminEmail;
   if (to && deps.sendMail) await deps.sendMail({ to, subject: `Provisioning stopped for ${clientId}`, text });

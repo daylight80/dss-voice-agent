@@ -27,7 +27,7 @@ const TRANSITIONS: Record<ClientStatus, readonly ClientStatus[]> = {
   details_submitted: ["provisioning", "closed"],
   provisioning: ["provisioning_blocked", "testing", "closed"],
   provisioning_blocked: ["provisioning", "closed"],
-  testing: ["awaiting_approval", "closed"],
+  testing: ["awaiting_approval", "provisioning_blocked", "closed"],
   awaiting_approval: ["active", "provisioning", "rejected", "closed"],
   active: ["paused", "payment_failed", "cancelling"],
   paused: ["active", "closed"],
