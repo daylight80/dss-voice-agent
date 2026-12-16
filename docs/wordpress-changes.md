@@ -66,7 +66,9 @@ How do I cancel?
 
 What data do you keep?
 
-> Calls and transcripts are kept for 30 days unless you ask otherwise. Driving School Solutions acts as your processor.
+> Call transcripts are kept for 30 days unless you ask otherwise. Calls are not recorded as audio. Driving School Solutions acts as your processor.
+
+Check before publishing: confirm that neither Twilio nor xAI keeps call audio. The receptionist's greeting and the approval email still say calls are recorded, which conflicts with the second sentence above.
 
 Getting set up: remove the steps that mention the £49 fee. Do not promise anything outside this version.
 

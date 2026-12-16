@@ -61,6 +61,12 @@ export async function handleOnboarding(req: express.Request, res: express.Respon
   return details(req, res, runtime, session);
 }
 
+/** ONBOARDING_ETA_TEXT may or may not start with "usually". */
+function readySentence(): string {
+  const eta = receptionistConfig.onboardingEtaText.replace(/^usually\s+/i, "");
+  return `Your receptionist is usually ready ${escapeHtml(eta)}.`;
+}
+
 async function website(req: express.Request, res: express.Response, runtime: ReceptionistRuntime, session: ClientSession): Promise<void> {
   const draft = await loadDraft(runtime, session.clientId);
   let error = "";
@@ -272,7 +278,7 @@ async function submit(req: express.Request, res: express.Response, runtime: Rece
   }
   const thanks = receptionistConfig.wpThankYouUrl;
   if (!thanks) {
-    send(res, 200, "Thank you", `<p>Your details are saved. ${escapeHtml(receptionistConfig.onboardingEtaText)}.</p>`);
+    send(res, 200, "Thank you", `<p>Your details are saved. ${readySentence()}</p>`);
     return;
   }
   res.redirect(303, thanks);
@@ -305,7 +311,7 @@ function formHtml(draft: Draft, errors: Record<string, string>, token: string, n
     .join("");
   return [
     `<p>${escapeHtml(greeting.line)}</p>`,
-    `<p>Your receptionist is usually ready ${escapeHtml(receptionistConfig.onboardingEtaText.replace(/^usually\s+/i, ""))}.</p>`,
+    `<p>${readySentence()}</p>`,
     err(errors, "checks"),
     checks,
     formOpen("/amber/onboarding", token),
