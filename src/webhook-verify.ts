@@ -35,6 +35,54 @@ export function verifyXaiWebhook(
 }
 
 /**
+ * Verify POST /webhooks/xai/incoming.
+ * When Formula Jon has no secret of its own, or it matches the DSS secret,
+ * that one secret verifies every number. When the secrets differ, the DSS
+ * secret is accepted only for numbers that are not Formula Jon's, and the
+ * Formula Jon secret is accepted only for Formula Jon's number.
+ */
+export function verifyIncomingBusinessWebhook(
+  rawBody: string | Buffer,
+  headers: Record<string, string | string[] | undefined>,
+  input: {
+    dssSecret: string;
+    formulaJonSecret?: string;
+    isFormulaJonEvent: (event: unknown) => boolean;
+  },
+): unknown {
+  const dss = input.dssSecret.trim();
+  const formulaJon = input.formulaJonSecret?.trim() ?? "";
+  if (!dss) throw new Error("Missing webhook secret");
+  if (!formulaJon || formulaJon === dss) return verifyXaiWebhook(rawBody, headers, dss);
+
+  let dssEvent: unknown;
+  let formulaJonEvent: unknown;
+  let dssOk = false;
+  let formulaJonOk = false;
+  try {
+    dssEvent = verifyXaiWebhook(rawBody, headers, dss);
+    dssOk = true;
+  } catch {
+    dssOk = false;
+  }
+  try {
+    formulaJonEvent = verifyXaiWebhook(rawBody, headers, formulaJon);
+    formulaJonOk = true;
+  } catch {
+    formulaJonOk = false;
+  }
+  if (!dssOk && !formulaJonOk) throw new Error("Invalid webhook signature");
+
+  const sample = dssOk ? dssEvent : formulaJonEvent;
+  if (input.isFormulaJonEvent(sample)) {
+    if (!formulaJonOk) throw new Error("Webhook secret does not match the dialled number");
+    return formulaJonEvent;
+  }
+  if (!dssOk) throw new Error("Webhook secret does not match the dialled number");
+  return dssEvent;
+}
+
+/**
  * Try each signing secret. Amber's secret is enough on its own. A second
  * secret is only needed when Formula Jon's number registration returns a
  * different one. The first success wins.

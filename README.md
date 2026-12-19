@@ -13,7 +13,7 @@ This is also the foundation for the **AI Voice Receptionist** product sold to AD
 3. xAI POSTs a signed `realtime.call.incoming` event to `POST /webhooks/xai/incoming`.
 4. This service verifies the signature, opens `wss://api.x.ai/v1/realtime?call_id=…`, sends `session.update` (Amber prompt + tools) and `response.create` so she greets first.
 5. Tool calls (`save_lead`, `book_callback`, `leave_message`, `transfer_to_grant`) append JSONL under `DATA_DIR` and email Grant when SMTP or `EMAIL_WEBHOOK_URL` is set. Those immediate emails stay, because they are the thing to act on (a new lead, a callback, a message).
-6. When the realtime socket closes — caller hung up, transfer completed, or the leg dropped — Amber emails **one** summary of that call to `NOTIFY_TO_EMAIL`, including silent hangups. The record is appended to `$DATA_DIR/calls.jsonl`. A short summary is written with the xAI API; if that fails, the transcript is still emailed. On startup, and once a day after that, lines older than `DATA_RETENTION_DAYS` (default 30) are deleted. A caller's name is kept until that many days after the last call from their number, in `$DATA_DIR/caller-names.json`, without the transcript.
+6. When the realtime socket closes — caller hung up, transfer completed, or the leg dropped — Amber emails **one** summary of that call to `NOTIFY_TO_EMAIL`, including silent hangups. The record is appended to `$DATA_DIR/dss/calls.jsonl`. A short summary is written with the xAI API; if that fails, the transcript is still emailed. On startup, and once a day after that, lines older than the retention period (default 30 days) are deleted. A caller's name is kept until that many days after the last call from their number, in `$DATA_DIR/dss/caller-names.json`, without the transcript.
 7. If the SIP From header has a real number, Amber is told to confirm it (last three digits) instead of asking. A withheld or unknown number changes nothing. When a previous lead or call summary stored a name for that number, she is told to greet them by name and check it is them. The lookup does not hold up the greeting.
 
 ## Endpoints
@@ -24,17 +24,17 @@ This is also the foundation for the **AI Voice Receptionist** product sold to AD
 | `POST` | `/webhooks/xai/incoming` | xAI `realtime.call.incoming` webhook |
 | `GET` | `/mirra/widget.js` | Chat bubble script for the WordPress site |
 | `POST` | `/mirra/chat` | One Mirra turn. Requires an allowed `Origin` |
-| `GET` | `/mirra/leads` | Lead read for a follow-up assistant. Requires `LEADS_READ_TOKEN` |
+| `GET` | `/mirra/leads` | DSS lead read. `DSS_LEADS_READ_TOKEN`, or `LEADS_READ_TOKEN` |
 | `GET` | `/adi/widget.js` | ADI chat bubble for Formula Jon Driving School |
 | `POST` | `/adi/chat` | One ADI turn. Requires an allowed Formula Jon `Origin` |
-| `GET` | `/adi/leads` | ADI enquiries only. Same `LEADS_READ_TOKEN` |
+| `GET` | `/adi/leads` | ADI enquiries only. `FORMULA_JON_LEADS_READ_TOKEN`, or `LEADS_READ_TOKEN` |
 | `GET` | `/adi/preview` | Local-style preview page. Not part of Jon's site |
 
 ## Mirra — website chat
 
 Mirra is a text assistant for [drivingschoolsolutions.co.uk](https://drivingschoolsolutions.co.uk). British English, no emoji. She answers from the same fact list as Amber (`src/agency-facts.ts`), captures an enquiry, books a callback, takes a message, and offers the free Google Business Profile audit (the free Local SEO Audit Amber already describes). She does not take card details, and she does not claim to be human.
 
-Each saved enquiry is one JSON line in `$DATA_DIR/leads.jsonl`, the file Amber already uses, with `source` set to `website_chat` and `type` one of `lead`, `callback`, `message`, or `gbp_audit` (a GBP audit request). The same email path runs: `EMAIL_WEBHOOK_URL`, or SMTP when `SMTP_HOST` and `NOTIFY_TO_EMAIL` are set. If neither is set, the lead is still saved and the server logs that email is not configured. No extra email variables are required for Mirra.
+Each saved enquiry is one JSON line in `$DATA_DIR/dss/leads.jsonl`, the file Amber uses, with `source` set to `website_chat` and `type` one of `lead`, `callback`, `message`, or `gbp_audit` (a GBP audit request). The same email path runs: `EMAIL_WEBHOOK_URL`, or SMTP when `SMTP_HOST` and `NOTIFY_TO_EMAIL` are set. If neither is set, the lead is still saved and the server logs that email is not configured. No extra email variables are required for Mirra.
 
 Visitor-facing wording follows Amber and says "a member of the team". The email subject starts with `Mirra:` so it is distinct from an `Amber:` phone lead.
 
@@ -66,7 +66,7 @@ curl -s \
 
 Query parameters: `source` (`phone` or `website_chat`), `type` (`lead`, `callback`, `message`, `gbp_audit`), `since` (ISO time, inclusive), and `limit` (default 50, maximum 200). Newest first. The token is only the `Authorization: Bearer` header. If `LEADS_READ_TOKEN` is unset, the endpoint stays closed and returns 503.
 
-The on-disk copy is `$DATA_DIR/leads.jsonl` (`/data/leads.jsonl` on Render). A website line looks like:
+The on-disk copy is `$DATA_DIR/dss/leads.jsonl` (`/data/dss/leads.jsonl` on Render). A website line looks like:
 
 ```json
 {"type":"callback","source":"website_chat","callId":"chat:<conversation>","conversationId":"<conversation>","name":"Sam Taylor","phone":"07900 111222","preferred_time":"Tomorrow morning","receivedAt":"2026-11-09T10:15:00.000Z"}
@@ -105,7 +105,7 @@ She is also called Amber unless `FORMULA_JON_AGENT_NAME` is set. She introduces 
 
 Hours are seven days a week, 08:00 to 20:00 Europe/London, including bank holidays. In those hours she answers from the Formula Jon facts, takes an enquiry, and can transfer to Jon's mobile (`FORMULA_JON_TRANSFER_NUMBER`, default `+447790779687`) when the caller asks for Jon or it is urgent. The transfer is the same xAI refer Amber uses. There is no call-whisper and no voicemail screen: HTTP 200 means Jon answered, and a timeout or rejection comes back as `no_answer`, after which she takes a message and does not try again. If Jon's voicemail answers the handset, xAI treats that as answered and the caller is connected to the voicemail. Outside 08:00–20:00 she does not transfer. She takes a message for a callback after 08:00 (this morning, if the call is before 08:00, otherwise the next morning).
 
-An enquiry asks, when the caller gives them, for name, callback number, pickup postcode, manual or automatic, lesson days and times, and whether they have passed the theory test. Under-18s are asked for a parent or guardian. Nothing is stored unless they agree. Records go to `$DATA_DIR/formula-jon-leads.jsonl` and call summaries to `$DATA_DIR/formula-jon-calls.jsonl`, not the DSS files. The same 30-day retention applies. Caller-name memory is separate too.
+An enquiry asks, when the caller gives them, for name, callback number, pickup postcode, manual or automatic, lesson days and times, and whether they have passed the theory test. Under-18s are asked for a parent or guardian. Nothing is stored unless they agree. Records go to `$DATA_DIR/formula-jon/leads.jsonl` and call summaries to `$DATA_DIR/formula-jon/calls.jsonl`, not the DSS files. Caller-name memory is `$DATA_DIR/formula-jon/caller-names.json`. Retention uses `FORMULA_JON_DATA_RETENTION_DAYS`, or `DATA_RETENTION_DAYS` when that is unset (default 30).
 
 Email uses the same webhook or SMTP as Amber. The subject starts with `Formula Jon call:`. To is `FORMULA_JON_NOTIFY_TO_EMAIL` (default `info@formulajondrivingschool.co.uk`). BCC is `FORMULA_JON_NOTIFY_BCC_EMAIL` if that variable is set, including empty, which sends no copy. If the variable is unset, BCC is `NOTIFY_TO_EMAIL`.
 
@@ -159,7 +159,7 @@ ADI is the same chat as Mirra, with his own persona, facts, colours and embed. M
 
 He answers only from formulajondrivingschool.co.uk (lessons, manual or automatic, areas, prices by postcode, the free controls lesson, Theory Test Pro, booking, test centres). He does not invent a price, a pass rate or a policy. If two pages disagree, he says so and offers a callback. British English. He says "pupils".
 
-An enquiry is still one line in `$DATA_DIR/leads.jsonl`, with `source` `website_chat` and `client` `adi`. `/mirra/leads` skips those lines. `/adi/leads` returns only them.
+An enquiry is one line in `$DATA_DIR/formula-jon/chat-leads.jsonl`, with `source` `website_chat` and `client` `adi`. It is not written to the DSS lead file. `/mirra/leads` returns only DSS rows. `/adi/leads` returns ADI rows from the chat file, plus any ADI rows still in the legacy `$DATA_DIR/leads.jsonl`, without listing the same enquiry twice.
 
 When someone shows interest in lessons, ADI asks if they are ready to check lesson availability. If they are, he collects the client's field list, one or two questions at a time: name, automatic or manual, phone number, pickup postcode, lesson availability, and whether they have passed the theory test. Each answer is stored and labelled in the email. If they skip one, he saves what they gave. Mirra has no availability field list, so her enquiry is unchanged. He can still book a callback or take a message.
 
@@ -226,7 +226,7 @@ Do **not** point a live Twilio trunk at localhost. Deploy to Render (or use a tu
    - `NOTIFY_TO_EMAIL`
    - Either `EMAIL_WEBHOOK_URL` **or** `SMTP_*` (covers Amber and Mirra)
    - `PUBLIC_BASE_URL` = `https://<service>.onrender.com`
-   - `LEADS_READ_TOKEN` if a follow-up assistant should call `GET /mirra/leads`
+   - `LEADS_READ_TOKEN` if a follow-up assistant should call `GET /mirra/leads` and `GET /adi/leads`. Optional `DSS_LEADS_READ_TOKEN` and `FORMULA_JON_LEADS_READ_TOKEN` split those endpoints. Optional `DSS_XAI_WEBHOOK_SECRET` overrides `XAI_WEBHOOK_SECRET` for DSS calls. Optional `DSS_*`, `FORMULA_JON_*` and `RECEPTIONIST_*` copies of `NOTIFY_FROM_EMAIL`, `EMAIL_WEBHOOK_URL` and `SMTP_*`. Optional `RECEPTIONIST_ADMIN_COPY_EMAIL`. See `.env.example`.
    - Optional: `XAI_CHAT_MODEL`, `MIRRA_REASONING_EFFORT`, `MIRRA_ALLOWED_ORIGINS`
    - Optional, for ADI: `ADI_NOTIFY_TO_EMAIL` (default `info@formulajondrivingschool.co.uk`), `ADI_NOTIFY_BCC_EMAIL` (default `NOTIFY_TO_EMAIL`), `ADI_ALLOWED_ORIGINS`, `ADI_ALLOW_LOCALHOST`, `ADI_DUALCONTROL_FORM_KEY` (secret; unset skips the DualControl copy), `ADI_DUALCONTROL_API_BASE` (default `https://adiapp-backend.onrender.com/api`)
    - Formula Jon voice, when the 01737 number exists: `FORMULA_JON_TWILIO_NUMBER`. Optional: `FORMULA_JON_AGENT_NAME` (default Amber), `FORMULA_JON_TRANSFER_NUMBER` (default `+447790779687`), `FORMULA_JON_NOTIFY_TO_EMAIL`, `FORMULA_JON_NOTIFY_BCC_EMAIL`, `FORMULA_JON_WEBHOOK_SECRET` (only if registration returns a second signing secret), `FORMULA_JON_DUALCONTROL_FORM_KEY` (unset reuses `ADI_DUALCONTROL_FORM_KEY`; empty turns the voice copy off)
@@ -298,11 +298,11 @@ Default voice: `eve` (`XAI_VOICE`). Other built-ins include `ara`, `luna`, `iris
 
 ## Email / lead storage
 
-Every tool write appends one JSON line to `$DATA_DIR/leads.jsonl`. Mirra appends to that same file with `source: "website_chat"`.
+Amber and Mirra append JSON lines to `$DATA_DIR/dss/leads.jsonl`. Mirra lines use `source: "website_chat"`. Call summaries, including a hangup with no speech, go to `$DATA_DIR/dss/calls.jsonl` and a summary email (`Amber call summary: <number> at <time>`, London time). The summary carries the caller number, start time, duration, outcome, tool details, a short plain-English summary, and the full transcript. If a tool captured the caller's name, that name is stored on the call record so the next call from that number can greet them. Amber's greeting reads only DSS rows. On Render, `DATA_DIR=/data` is the `amber-leads` disk (see `render.yaml`), so these files survive restarts. `bank-holidays.json` stays at the root of that disk. The receptionist product does not write there.
 
-Every call, including a hangup with no speech, appends one JSON line to `$DATA_DIR/calls.jsonl` and sends a summary email (`Amber call summary: <number> at <time>`, London time). The summary carries the caller number, start time, duration, outcome, tool details, a short plain-English summary, and the full transcript. If a tool captured the caller's name, that name is stored on the call record so the next call from that number can greet them. On Render, `DATA_DIR=/data` is the `amber-leads` disk (see `render.yaml`), so these files survive restarts.
+On startup, legacy root files are copied into `dss/` and `formula-jon/` and left in place. A later restart does not duplicate lines or replace anything written into the new folders since the copy.
 
-Those files are personal data. `DATA_RETENTION_DAYS` (default 30) is how long a call or lead line stays, measured from that record's own time. A line with no usable timestamp is dated the first time the purge sees it, then kept for one period. Caller-name memory uses the last call from that number: when the named line is deleted, the name and number alone are kept in `caller-names.json` until 30 days after the most recent call, then deleted too. The purge logs counts only.
+Those files are personal data. `DATA_RETENTION_DAYS` (default 30) is how long a legacy root line stays. `DSS_DATA_RETENTION_DAYS` and `FORMULA_JON_DATA_RETENTION_DAYS` override that for the business folders and fall back to `DATA_RETENTION_DAYS`. A line with no usable timestamp is dated the first time the purge sees it, then kept for one period. Caller-name memory uses the last call from that number: when the named line is deleted, the name and number alone are kept in that business's `caller-names.json` until the period after the most recent call, then deleted too. Each folder has its own `retention-meta.json`. The purge logs counts only.
 
 Notification priority:
 

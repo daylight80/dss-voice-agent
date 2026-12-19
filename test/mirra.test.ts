@@ -177,7 +177,7 @@ test("a website enquiry is stored with Amber's leads and emailed on the same pat
     });
     assert.equal(saved.saved, true);
 
-    const lines = (await fs.readFile(path.join(dir, "leads.jsonl"), "utf8")).trim().split("\n");
+    const lines = (await fs.readFile(path.join(dir, "dss/leads.jsonl"), "utf8")).trim().split("\n");
     assert.equal(lines.length, 1);
     const stored = JSON.parse(lines[0] ?? "{}") as LeadRecord;
     assert.equal(stored.source, "website_chat");
@@ -218,7 +218,7 @@ test("a website enquiry is stored with Amber's leads and emailed on the same pat
       },
     });
     assert.equal(again.duplicate, true);
-    const after = (await fs.readFile(path.join(dir, "leads.jsonl"), "utf8")).trim().split("\n");
+    const after = (await fs.readFile(path.join(dir, "dss/leads.jsonl"), "utf8")).trim().split("\n");
     assert.equal(after.length, 1);
   } finally {
     globalThis.fetch = originalFetch;

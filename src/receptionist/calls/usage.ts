@@ -1,5 +1,4 @@
 import pg from "pg";
-import { config } from "../../config.js";
 import { deliverEmail } from "../../notify.js";
 import type { ClientRow } from "../clients/repo.js";
 import { receptionistConfig } from "../config.js";
@@ -231,7 +230,7 @@ export async function dispatchUsageAlerts(
   if (alerts.eighty) {
     await send({
       to,
-      bcc: config.notifyToEmail || undefined,
+      bcc: receptionistConfig.adminCopyEmail || undefined,
       subject: `Amber minutes: ${school} has used 80%`,
       text: [
         `${school} has used ${alerts.consumedMinutes} minutes of its allowance and top-up minutes.`,
@@ -436,6 +435,7 @@ async function defaultMailer(message: UsageMail): Promise<void> {
   await deliverEmail({
     to: message.to,
     bcc: message.bcc,
+    business: "receptionist",
     subject: message.subject,
     text: message.text,
     record: { type: "usage_alert" },

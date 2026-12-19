@@ -1,10 +1,11 @@
 /**
- * ADI enquiries use the same lead file and email path as Mirra, tagged so
- * they can be read and notified on their own.
+ * ADI enquiries are Formula Jon chat leads. They are stored under
+ * formula-jon/chat-leads.jsonl, never in the DSS lead file.
  */
 
 import { adiEnquirySourceFromArgs, sendAdiEnquiryToDualControl } from "./adi-dualcontrol.js";
 import { config } from "./config.js";
+import { FORMULA_JON_CHAT_LEADS_FILE } from "./data-layout.js";
 import { saveMirraEnquiry, type EnquiryField, type EnquiryProfile, type EnquiryResult } from "./mirra-enquiry.js";
 import type { LeadType } from "./notify.js";
 
@@ -43,6 +44,7 @@ const ADI_PROFILE: EnquiryProfile = {
   },
   notifyTo: () => config.adiNotifyToEmail || undefined,
   notifyBcc: () => config.adiNotifyBccEmail || undefined,
+  leadsFile: FORMULA_JON_CHAT_LEADS_FILE,
   confirmations: {
     callback:
       "Callback saved. Confirm that someone from Formula Jon Driving School will call them. Do not invent a time they did not give.",

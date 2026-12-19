@@ -36,6 +36,7 @@ export async function handoffLead(
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       try {
         const sent = await deliverEmail({
+          business: "receptionist",
           subject: input.subject,
           text: input.text,
           record: { type: "lead", client: input.clientId, leadId: input.leadId },

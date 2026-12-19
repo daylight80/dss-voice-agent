@@ -1,6 +1,5 @@
 import pg from "pg";
 import type Stripe from "stripe";
-import { config } from "../../config.js";
 import { deliverEmail } from "../../notify.js";
 import { openUsagePeriod, prepareOverageCharge, recordTopup } from "../calls/usage.js";
 import { receptionistConfig } from "../config.js";
@@ -423,6 +422,7 @@ export async function defaultStripeMail(message: ReceptionistMail): Promise<void
   await deliverEmail({
     to: message.to,
     bcc: message.bcc,
+    business: "receptionist",
     subject: message.subject,
     text: message.text,
     record: { type: "amber_billing" },
@@ -431,7 +431,7 @@ export async function defaultStripeMail(message: ReceptionistMail): Promise<void
 }
 
 function grantAddress(): string {
-  return receptionistConfig.adminEmail || receptionistConfig.adminApprovalEmail || config.notifyToEmail || "";
+  return receptionistConfig.adminFallbackEmail;
 }
 
 function formatPounds(pence: number): string {
