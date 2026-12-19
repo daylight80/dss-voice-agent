@@ -108,10 +108,13 @@ test("Formula Jon is open seven days, 08:00 to 20:00, including bank holidays", 
   const boxingDay = new Date("2026-12-28T10:00:00.000Z");
   assert.equal(isOpenNow(boxingDay), false);
   assert.equal(isOpenNow(boxingDay, hours), true);
-  assert.match(officeStatusLine(boxingDay), /closed for a bank holiday/);
+  // DSS is shut for the Christmas closure, which also covers this bank holiday.
+  assert.match(officeStatusLine(boxingDay), /The office is currently closed/);
+  assert.match(officeStatusLine(boxingDay), /closed for Christmas/);
   assert.match(formulaJonStatusLine(boxingDay), /The school is currently open/);
   assert.match(formulaJonStatusLine(boxingDay), /including bank holidays/);
   assert.equal(formulaJonStatusLine(boxingDay).includes("closed for a bank holiday"), false);
+  assert.equal(formulaJonStatusLine(boxingDay).includes("Christmas"), false);
   assert.match(formulaJonStatusLine(new Date("2026-11-05T21:10:00.000Z")), /after eight tomorrow morning/);
   assert.match(formulaJonStatusLine(new Date("2026-11-05T07:30:00.000Z")), /after eight this morning/);
 });

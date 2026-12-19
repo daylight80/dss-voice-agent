@@ -16,10 +16,13 @@ import {
   startBankHolidayRefresh,
 } from "../src/bank-holidays.js";
 import { FALLBACK_BANK_HOLIDAYS, type BankHolidayDivision } from "../src/bank-holidays-fallback.js";
-import { isOpenNow } from "../src/opening-hours.js";
+import { DSS_OPENING_HOURS, isOpenNow } from "../src/opening-hours.js";
 
 const SUBSTITUTE_BOXING_DAY = "2026-12-28";
 const NEXT_WORKING_DAY = "2026-12-29";
+
+/** 29 December is inside the Christmas closure, so bank-holiday checks ignore that list. */
+const hoursOnly = { ...DSS_OPENING_HOURS, closures: [] };
 
 function fallbackLists(extra?: { division: BankHolidayDivision; date: string }): Record<BankHolidayDivision, string[]> {
   const lists = {} as Record<BankHolidayDivision, string[]>;
@@ -57,8 +60,8 @@ test("the bundled calendar closes the 2026 substitute Boxing Day and not the nex
   assert.equal(boxingDay?.notes, "Substitute day");
   assert.equal(isBankHoliday(SUBSTITUTE_BOXING_DAY, "england-and-wales"), true);
   assert.equal(isBankHoliday(NEXT_WORKING_DAY, "england-and-wales"), false);
-  assert.equal(isOpenNow(new Date("2026-12-28T10:00:00.000Z")), false);
-  assert.equal(isOpenNow(new Date("2026-12-29T10:00:00.000Z")), true);
+  assert.equal(isOpenNow(new Date("2026-12-28T10:00:00.000Z"), hoursOnly), false);
+  assert.equal(isOpenNow(new Date("2026-12-29T10:00:00.000Z"), hoursOnly), true);
   assert.equal(bankHolidaySource(), "fallback");
 });
 
@@ -95,8 +98,8 @@ test("a feed outage keeps the bundled calendar", async () => {
     assert.equal(truncated.ok, false);
     assert.equal(truncated.error, "response was not a usable calendar");
 
-    assert.equal(isOpenNow(new Date("2026-12-28T10:00:00.000Z")), false);
-    assert.equal(isOpenNow(new Date("2026-12-29T10:00:00.000Z")), true);
+    assert.equal(isOpenNow(new Date("2026-12-28T10:00:00.000Z"), hoursOnly), false);
+    assert.equal(isOpenNow(new Date("2026-12-29T10:00:00.000Z"), hoursOnly), true);
     assert.equal(bankHolidaySource(), "fallback");
   } finally {
     warn.mock.restore();
@@ -122,7 +125,7 @@ test("a usable feed replaces the calendar and a later outage keeps that feed", a
     assert.equal(refreshed.source, "govuk");
     assert.equal(requested, GOVUK_BANK_HOLIDAYS_URL);
     assert.equal(bankHolidaySource(), "govuk");
-    assert.equal(isOpenNow(new Date("2026-12-29T10:00:00.000Z")), false);
+    assert.equal(isOpenNow(new Date("2026-12-29T10:00:00.000Z"), hoursOnly), false);
 
     const saved = JSON.parse(await fs.readFile(cacheFile, "utf8")) as {
       dates: Record<BankHolidayDivision, string[]>;
@@ -137,14 +140,14 @@ test("a usable feed replaces the calendar and a later outage keeps that feed", a
     });
     assert.equal(outage.ok, false);
     assert.equal(outage.source, "govuk");
-    assert.equal(isOpenNow(new Date("2026-12-29T10:00:00.000Z")), false);
+    assert.equal(isOpenNow(new Date("2026-12-29T10:00:00.000Z"), hoursOnly), false);
     assert.equal(JSON.parse(await fs.readFile(cacheFile, "utf8")).dates["england-and-wales"].includes(NEXT_WORKING_DAY), true);
 
     resetBankHolidaysForTests();
-    assert.equal(isOpenNow(new Date("2026-12-29T10:00:00.000Z")), true);
+    assert.equal(isOpenNow(new Date("2026-12-29T10:00:00.000Z"), hoursOnly), true);
     assert.equal(await loadBankHolidayCache(cacheFile), true);
     assert.equal(bankHolidaySource(), "disk");
-    assert.equal(isOpenNow(new Date("2026-12-29T10:00:00.000Z")), false);
+    assert.equal(isOpenNow(new Date("2026-12-29T10:00:00.000Z"), hoursOnly), false);
   } finally {
     resetBankHolidaysForTests();
     await fs.rm(dir, { recursive: true, force: true });
