@@ -1,0 +1,106 @@
+import { mapAdiEnquiryToDualControl } from "../../adi-dualcontrol.js";
+import { deliverEmail } from "../../notify.js";
+import { receptionistConfig } from "../config.js";
+import { decryptSecret } from "../db/crypto.js";
+import type pg from "pg";
+
+export function formKeyFrom(input: string): string | undefined {
+  const trimmed = input.trim();
+  if (!trimmed) return undefined;
+  const segment = trimmed.includes("/") ? (trimmed.split("/").filter(Boolean).pop() ?? "") : trimmed;
+  if (!/^[A-Za-z0-9_-]{8,128}$/.test(segment)) return undefined;
+  return segment;
+}
+
+export async function handoffLead(
+  pool: pg.Pool,
+  input: {
+    leadId: string;
+    clientId: string;
+    school: string;
+    recipients: string[];
+    subject: string;
+    text: string;
+    name?: string;
+    phone?: string;
+    consent: boolean;
+    linked: boolean;
+    keyCipher: string | null;
+    encryptionKey?: Buffer;
+    fetchImpl?: typeof fetch;
+  },
+): Promise<void> {
+  const addresses = input.recipients.map((item) => item.trim()).filter(Boolean);
+  let emailed = false;
+  for (const to of addresses) {
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        const sent = await deliverEmail({
+          subject: input.subject,
+          text: input.text,
+          record: { type: "lead", client: input.clientId, leadId: input.leadId },
+          to,
+          logContext: { type: "lead", client: input.clientId, attempt },
+        });
+        if (sent.emailed) {
+          emailed = true;
+          break;
+        }
+      } catch (err) {
+        console.error("[lead] enquiry email failed", err instanceof Error ? err.name : "error");
+        if (attempt === 3) break;
+      }
+      if (attempt === 3) break;
+    }
+  }
+  if (emailed) {
+    await pool.query("update leads set emailed_at = now() where id = $1 and client_id = $2", [input.leadId, input.clientId]);
+  }
+
+  const status = await postDualControl(input);
+  await pool.query("update leads set dualcontrol_status = $3 where id = $1 and client_id = $2", [
+    input.leadId,
+    input.clientId,
+    status,
+  ]);
+}
+
+async function postDualControl(input: {
+  name?: string;
+  phone?: string;
+  consent: boolean;
+  linked: boolean;
+  keyCipher: string | null;
+  encryptionKey?: Buffer;
+  fetchImpl?: typeof fetch;
+}): Promise<"sent" | "failed" | "skipped"> {
+  if (!input.linked || !input.keyCipher || !input.encryptionKey) return "skipped";
+  if (!input.consent || !input.name?.trim() || !input.phone?.trim()) return "skipped";
+  let key = "";
+  try {
+    key = formKeyFrom(decryptSecret(input.keyCipher, input.encryptionKey)) ?? "";
+  } catch {
+    return "failed";
+  }
+  if (!key) return "skipped";
+  const body = mapAdiEnquiryToDualControl({ name: input.name, phone: input.phone, message: "Phone enquiry" }, "Via Amber");
+  if (!body) return "skipped";
+  const base = receptionistConfig.dualControlApiBase.replace(/\/$/, "");
+  const fetchImpl = input.fetchImpl ?? fetch;
+  try {
+    const response = await fetchImpl(`${base}/public/enquiries/${encodeURIComponent(key)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) {
+      console.error("[amber] DualControl enquiry was not accepted", response.status);
+      return "failed";
+    }
+    return "sent";
+  } catch (err) {
+    console.error("[amber] DualControl enquiry failed", err instanceof Error ? err.name : "error");
+    return "failed";
+  }
+}

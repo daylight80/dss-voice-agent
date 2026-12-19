@@ -2,7 +2,7 @@ import express from "express";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { config } from "./config.js";
-import { verifyXaiWebhook } from "./webhook-verify.js";
+import { verifyXaiWebhookAny } from "./webhook-verify.js";
 import { joinCall } from "./call-session.js";
 import { callerNumberFrom } from "./caller-number.js";
 import { hasEmailConfigured } from "./notify.js";
@@ -10,12 +10,24 @@ import { startPersonalDataRetention } from "./retention.js";
 import { createAdiRouter } from "./adi-routes.js";
 import { createMirraRouter, type MirraRuntime } from "./mirra-routes.js";
 import { startBankHolidayRefresh } from "./bank-holidays.js";
+import { createReceptionistRouter } from "./receptionist/routes.js";
+import { assertReceptionistReady, receptionistConfig } from "./receptionist/config.js";
+import { createPool } from "./receptionist/db/pool.js";
+import { runStartupMigrations } from "./receptionist/db/migrate.js";
+import { sendTopupExpiryReminders } from "./receptionist/calls/usage.js";
+import { createLiveStripeGateway } from "./receptionist/stripe/gateway.js";
+import { runBillingMaintenance } from "./receptionist/stripe/maintenance.js";
+import { defaultStripeMail } from "./receptionist/stripe/handle.js";
+import { startRetentionJob } from "./receptionist/admin/retention.js";
+import type { ReceptionistRuntime } from "./receptionist/runtime.js";
 
 export type AppOptions = {
   /** Test hook. Production uses the xAI client and the process-wide limits. */
   mirra?: MirraRuntime;
   /** Test hook for ADI. Production uses the xAI client and ADI's own store. */
   adi?: MirraRuntime;
+  /** Per-school receptionist. Omitted, the new routes stay closed. */
+  receptionist?: ReceptionistRuntime;
 };
 
 export function createApp(options?: AppOptions): express.Express {
@@ -52,8 +64,14 @@ export function createApp(options?: AppOptions): express.Express {
     };
 
     try {
-      const secret = config.xaiWebhookSecret();
-      event = verifyXaiWebhook(rawBody, req.headers as Record<string, string | string[] | undefined>, secret) as typeof event;
+      const secrets = [config.xaiWebhookSecret()];
+      const formulaJonSecret = config.formulaJonWebhookSecret;
+      if (formulaJonSecret && formulaJonSecret !== secrets[0]) secrets.push(formulaJonSecret);
+      event = verifyXaiWebhookAny(
+        rawBody,
+        req.headers as Record<string, string | string[] | undefined>,
+        secrets,
+      ) as typeof event;
     } catch (err) {
       console.error("[webhook] signature verification failed", err);
       res.status(401).json({ error: "invalid signature" });
@@ -94,6 +112,8 @@ export function createApp(options?: AppOptions): express.Express {
 
   app.use("/mirra", createMirraRouter(options?.mirra));
   app.use("/adi", createAdiRouter(options?.adi));
+  app.use(express.urlencoded({ extended: false, limit: "100kb" }));
+  app.use(createReceptionistRouter(options?.receptionist));
 
   app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     console.error("[http] unhandled error", err);
@@ -114,13 +134,62 @@ function isDirectRun(): boolean {
 }
 
 if (isDirectRun()) {
+  void start();
+}
+
+async function start(): Promise<void> {
+  let receptionist: ReceptionistRuntime | undefined;
+  if (receptionistConfig.enabled) {
+    try {
+      assertReceptionistReady();
+    } catch (err) {
+      console.error("[startup]", err instanceof Error ? err.message : "configuration error");
+      process.exit(1);
+    }
+    const pool = createPool(receptionistConfig.databaseUrl);
+    const migrated = await runStartupMigrations(pool);
+    if (!migrated) return;
+    receptionist = {
+      enabled: true,
+      pool,
+      encryptionKey: receptionistConfig.encryptionKey(),
+      sendMail: defaultStripeMail,
+      ...(receptionistConfig.stripeSecretKey
+        ? { stripe: createLiveStripeGateway(receptionistConfig.stripeSecretKey) }
+        : {}),
+    };
+    const remind = () => {
+      void sendTopupExpiryReminders(pool).catch((err: unknown) => {
+        console.error("[usage] top-up reminder failed", err instanceof Error ? err.message : "error");
+      });
+    };
+    remind();
+    const reminder = setInterval(remind, 24 * 60 * 60 * 1000);
+    reminder.unref?.();
+    const maintain = () => {
+      void runBillingMaintenance(pool).catch((err: unknown) => {
+        console.error("[billing] daily check failed", err instanceof Error ? err.message : "error");
+      });
+    };
+    maintain();
+    const billing = setInterval(maintain, 24 * 60 * 60 * 1000);
+    billing.unref?.();
+    startRetentionJob(pool);
+  }
+
   void startBankHolidayRefresh({
     cacheFile: path.join(config.dataDir, "bank-holidays.json"),
   });
-  const app = createApp();
+  const app = createApp({ receptionist });
   app.listen(config.port, "0.0.0.0", () => {
     console.log(
       `Amber voice agent listening on 0.0.0.0:${config.port} (DSS ${config.dssPhoneNumber}, voice=${config.voice})`,
+    );
+    const formulaJonNumber = config.formulaJonTwilioNumber;
+    console.log(
+      formulaJonNumber
+        ? `Formula Jon voice receptionist is on ${formulaJonNumber} (${config.formulaJonAgentName})`
+        : "Formula Jon voice receptionist is waiting for FORMULA_JON_TWILIO_NUMBER.",
     );
     console.log("Mirra website chat is available at /mirra/widget.js and POST /mirra/chat");
     console.log("ADI website chat is available at /adi/widget.js, POST /adi/chat, and GET /adi/preview");

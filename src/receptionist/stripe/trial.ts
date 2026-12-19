@@ -1,0 +1,262 @@
+import pg from "pg";
+import { receptionistConfig } from "../config.js";
+import { applyTransition, canTransition, type ClientStatus } from "../clients/state.js";
+import type { ReceptionistMail } from "../runtime.js";
+
+export type TrialIdentity = {
+  email: string;
+  schoolKey: string | null;
+  websiteDomain: string | null;
+};
+
+/** Email, website domain, or school name plus postcode area. Any one blocks a second trial. */
+export function trialIdentity(input: {
+  email: string;
+  name?: string | null;
+  postcode?: string | null;
+  website?: string | null;
+}): TrialIdentity {
+  return {
+    email: input.email.trim().toLowerCase(),
+    schoolKey: schoolKey(input.name, input.postcode),
+    websiteDomain: websiteDomain(input.website),
+  };
+}
+
+export async function findTrialBlock(
+  db: pg.Pool | pg.PoolClient,
+  identity: TrialIdentity,
+): Promise<"email" | "school" | "website" | undefined> {
+  const email = await db.query("select 1 from trial_history where email = $1", [identity.email]);
+  if ((email.rowCount ?? 0) > 0) return "email";
+  if (identity.schoolKey) {
+    const school = await db.query("select 1 from trial_history where school_key = $1", [identity.schoolKey]);
+    if ((school.rowCount ?? 0) > 0) return "school";
+  }
+  if (identity.websiteDomain) {
+    const site = await db.query("select 1 from trial_history where website_domain = $1", [identity.websiteDomain]);
+    if ((site.rowCount ?? 0) > 0) return "website";
+  }
+  return undefined;
+}
+
+export async function recordTrial(db: pg.Pool | pg.PoolClient, identity: TrialIdentity, clientId: string): Promise<void> {
+  await db.query(
+    `insert into trial_history (email, school_key, website_domain, client_id) values ($1, $2, $3, $4)`,
+    [identity.email, identity.schoolKey, identity.websiteDomain, clientId],
+  );
+}
+
+export function cardLink(): string {
+  const base = receptionistConfig.publicBaseUrl;
+  return base ? `${base}/amber/checkout?plan=entry` : "";
+}
+
+/** First time a trial ends with no card: stop answering, hold the number, and say so once. */
+export async function lapseTrial(
+  db: pg.PoolClient,
+  clientId: string,
+  now: Date,
+): Promise<ReceptionistMail[]> {
+  const found = await db.query<{
+    status: ClientStatus;
+    trial_lapsed_at: Date | null;
+    contact_email: string;
+    school_name: string | null;
+    subscription_status: string | null;
+  }>(
+    `select status, trial_lapsed_at, contact_email, school_name, subscription_status
+     from clients where id = $1 for update`,
+    [clientId],
+  );
+  const row = found.rows[0];
+  if (!row || row.trial_lapsed_at || row.subscription_status === "active") return [];
+  const until = addDays(now, receptionistConfig.trialNumberHoldDays);
+  await db.query(
+    `update clients
+     set trial_lapsed_at = $2, number_hold_until = $3, number_hold_reason = 'trial',
+         subscription_status = 'paused', updated_at = now()
+     where id = $1`,
+    [clientId, now, until],
+  );
+  await holdNumber(db, clientId, until);
+  if (canTransition(row.status, "paused")) {
+    await applyTransition(db, { clientId, to: "paused", actor: "system", meta: { reason: "trial_ended" } });
+  }
+  const school = row.school_name || "your school";
+  const link = cardLink();
+  const grant = receptionistConfig.adminEmail || receptionistConfig.adminApprovalEmail;
+  const notices: ReceptionistMail[] = [
+    {
+      to: row.contact_email,
+      subject: `Your Amber free trial has ended`,
+      text: [
+        `The free trial for ${school} has ended, so Amber has stopped answering.`,
+        link
+          ? `Add a card to keep the same number:\n\n${link}`
+          : "Reply to this email and we will send a link to add a card.",
+        `The number is held for ${receptionistConfig.trialNumberHoldDays} days.`,
+      ].join("\n\n"),
+    },
+  ];
+  if (grant) {
+    notices.push({
+      to: grant,
+      subject: `Amber trial ended: ${school}`,
+      text: `The free trial for ${school} ended without a card. The number is held for ${receptionistConfig.trialNumberHoldDays} days.\n\nClient: ${clientId}`,
+    });
+  }
+  return notices;
+}
+
+/** A card on the same subscription, or a paid Checkout for the same school, clears the hold. */
+export async function clearTrialHold(db: pg.PoolClient, clientId: string): Promise<void> {
+  const found = await db.query<{ status: ClientStatus; number_hold_reason: string | null }>(
+    "select status, number_hold_reason from clients where id = $1 for update",
+    [clientId],
+  );
+  const row = found.rows[0];
+  if (!row) return;
+  await db.query(
+    `update clients
+     set trial_ends_at = null, trial_lapsed_at = null, subscription_status = 'active',
+         number_hold_until = case when number_hold_reason = 'trial' then null else number_hold_until end,
+         number_hold_reason = case when number_hold_reason = 'trial' then null else number_hold_reason end,
+         updated_at = now()
+     where id = $1`,
+    [clientId],
+  );
+  await db.query(
+    `update number_pool set state = 'assigned', held_until = null
+     where state = 'held' and last_client_id = $1`,
+    [clientId],
+  );
+  if (row.status === "paused" || row.status === "payment_failed") {
+    if (canTransition(row.status, "active")) {
+      await applyTransition(db, { clientId, to: "active", actor: "system", meta: { reason: "card_added" } });
+    }
+  }
+}
+
+export async function remindTrials(db: pg.Pool | pg.PoolClient, now: Date): Promise<ReceptionistMail[]> {
+  const soon = addDays(now, 2);
+  const rows = await db.query<{ id: string; contact_email: string; school_name: string | null; trial_ends_at: Date }>(
+    `select id, contact_email, school_name, trial_ends_at from clients
+     where trial_ends_at > $1 and trial_ends_at <= $2 and trial_lapsed_at is null
+       and coalesce(subscription_status, 'trialing') <> 'active'
+       and not exists (
+         select 1 from audit_log a where a.client_id = clients.id and a.action = 'trial_reminder'
+       )`,
+    [now, soon],
+  );
+  const notices: ReceptionistMail[] = [];
+  for (const row of rows.rows) {
+    await db.query(
+      `insert into audit_log (actor, action, client_id, meta) values ('system', 'trial_reminder', $1, '{}'::jsonb)`,
+      [row.id],
+    );
+    const link = cardLink();
+    const when = row.trial_ends_at.toISOString().slice(0, 10);
+    notices.push({
+      to: row.contact_email,
+      subject: `Your Amber free trial ends soon`,
+      text: [
+        `The free trial for ${row.school_name || "your school"} ends on ${when}.`,
+        link ? `Add a card if you want to keep the number:\n\n${link}` : "Reply to this email if you want to add a card.",
+      ].join("\n\n"),
+    });
+  }
+  return notices;
+}
+
+/** Missed webhook, then the 7-day hold. Idempotent. */
+export async function expireTrials(db: pg.PoolClient, now: Date): Promise<ReceptionistMail[]> {
+  const due = await db.query<{ id: string }>(
+    `select id from clients
+     where trial_ends_at <= $1 and trial_lapsed_at is null and status <> 'closed'
+       and coalesce(subscription_status, '') <> 'active'
+     for update`,
+    [now],
+  );
+  const notices: ReceptionistMail[] = [];
+  for (const row of due.rows) notices.push(...(await lapseTrial(db, row.id, now)));
+
+  const finished = await db.query<{
+    id: string;
+    contact_email: string;
+    school_name: string | null;
+    status: ClientStatus;
+  }>(
+    `select id, contact_email, school_name, status from clients
+     where number_hold_reason = 'trial' and number_hold_until <= $1 and status <> 'closed'
+       and coalesce(subscription_status, '') <> 'active'
+     for update`,
+    [now],
+  );
+  for (const row of finished.rows) {
+    if (!canTransition(row.status, "closed")) continue;
+    await applyTransition(db, { clientId: row.id, to: "closed", actor: "system", meta: { reason: "trial_hold_ended" } });
+    await releaseNumber(db, row.id, now);
+    await db.query(
+      `insert into audit_log (actor, action, client_id, meta) values ('system', 'trial_number_returned', $1, '{}'::jsonb)`,
+      [row.id],
+    );
+    notices.push({
+      to: row.contact_email,
+      subject: `Amber number returned`,
+      text: `The number for ${row.school_name || "your school"} has been returned to the pool. Amber is no longer answering it.`,
+    });
+  }
+  return notices;
+}
+
+async function holdNumber(db: pg.PoolClient, clientId: string, until: Date): Promise<void> {
+  await db.query(
+    `update number_pool set state = 'held', held_until = $2, last_client_id = $1
+     where id in (select pool_id from client_numbers where client_id = $1 and pool_id is not null)
+        or (last_client_id = $1 and state = 'assigned')`,
+    [clientId, until],
+  );
+  await db.query(
+    `update client_numbers set release_after = $2 where client_id = $1 and released_at is null`,
+    [clientId, until],
+  );
+}
+
+async function releaseNumber(db: pg.PoolClient, clientId: string, now: Date): Promise<void> {
+  await db.query(
+    `update number_pool
+     set state = 'available', held_until = null, pooled_at = $2, last_client_id = $1
+     where last_client_id = $1 and state = 'held'`,
+    [clientId, now],
+  );
+}
+
+function schoolKey(name: string | null | undefined, postcode: string | null | undefined): string | null {
+  const cleaned = (name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+  const area = postcodeArea(postcode);
+  if (!cleaned || !area) return null;
+  return `school:${cleaned}|${area}`;
+}
+
+function postcodeArea(postcode: string | null | undefined): string | null {
+  const compact = (postcode ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const match = compact.match(/^([A-Z]{1,2}\d[A-Z\d]?)(\d[A-Z]{2})$/);
+  return match?.[1] ?? null;
+}
+
+function websiteDomain(website: string | null | undefined): string | null {
+  const raw = website?.trim();
+  if (!raw) return null;
+  try {
+    const withScheme = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    const host = new URL(withScheme).hostname.toLowerCase().replace(/^www\./, "");
+    return host && host.includes(".") ? host : null;
+  } catch {
+    return null;
+  }
+}
+
+function addDays(date: Date, days: number): Date {
+  return new Date(date.getTime() + days * 24 * 60 * 60 * 1000);
+}

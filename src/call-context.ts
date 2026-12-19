@@ -24,7 +24,7 @@ export function buildCallInstructions(input: {
 /**
  * Opening response instructions.
  * Unknown callers use the standard opening. A remembered name is inserted
- * before the question, after the recording notice. AMBER_GREETING_HINT itself
+ * before the question, after the transcription notice. AMBER_GREETING_HINT itself
  * is left unchanged.
  */
 export function buildGreetingInstructions(memory: CallerMemory | undefined, now = new Date()): string {
