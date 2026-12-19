@@ -18,7 +18,7 @@ export type Plan = {
 };
 
 export const PLANS: Record<PlanKey, Plan> = {
-  entry: { key: "entry", label: "Entry", pricePence: 2499, allowanceMinutes: 100, overagePence: 30 },
+  entry: { key: "entry", label: "Entry", pricePence: 2999, allowanceMinutes: 100, overagePence: 30 },
   plan200: { key: "plan200", label: "200 Minutes", pricePence: 4499, allowanceMinutes: 200, overagePence: 25 },
   plan300: { key: "plan300", label: "300 Minutes", pricePence: 5999, allowanceMinutes: 300, overagePence: 20 },
 };
@@ -41,7 +41,7 @@ export function planByKey(key: string): Plan | undefined {
   return isPlanKey(key) ? PLANS[key] : undefined;
 }
 
-/** "£24.99 a month". No VAT wording and no set-up fee. */
+/** "£29.99 a month". No VAT wording and no set-up fee. */
 export function formatMonthlyPrice(pricePence: number): string {
   return `${formatPence(pricePence)} a month`;
 }

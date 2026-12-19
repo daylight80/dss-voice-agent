@@ -55,7 +55,7 @@ test("webhooks reject a bad signature, create one client, and open the usage per
         assert.ok(clients.rows[0].terms);
         const setupMails = mails.filter((mail) => mail.subject === "Set up your Amber receptionist");
         assert.equal(setupMails.length, 1);
-        assert.match(setupMails[0].text, /£24\.99 a month/);
+        assert.match(setupMails[0].text, /£29\.99 a month/);
         assert.match(setupMails[0].text, /no VAT/i);
         assert.match(setupMails[0].text, /no set-up fee/i);
         assert.match(setupMails[0].text, /\/amber\/magic\?t=/);
@@ -173,7 +173,7 @@ test("a top-up payment stores the price paid and the welcome page does not echo 
         name: "Sam",
         postcode: null,
         termsAccepted: true,
-        amountTotal: 2499,
+        amountTotal: 2999,
         currency: "gbp",
       };
       const { base, close } = await listen(pool, stripe, mails, () => now);
@@ -262,7 +262,7 @@ function subscriptionEvent(id: string, customer: string, subscription: string, p
         metadata: { plan },
         consent: { terms_of_service: "accepted" },
         currency: "gbp",
-        amount_total: 2499,
+        amount_total: 2999,
       },
     },
   };

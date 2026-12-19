@@ -33,7 +33,7 @@ Use the Driving School Solutions Limited business account. The individual accoun
 Live keys are set only by Grant in Render, and only when he is ready. Development uses test mode.
 
 - [ ] Create three recurring monthly GBP prices, with tax behaviour left unset and Stripe Tax off. There is no set-up fee and no metered price.
-  - Entry, £24.99, 100 minutes, price id in `STRIPE_PRICE_ENTRY`
+  - Entry, £29.99, 100 minutes, price id in `STRIPE_PRICE_ENTRY`
   - 200 Minutes, £44.99, 200 minutes, price id in `STRIPE_PRICE_PLAN200`
   - 300 Minutes, £59.99, 300 minutes, price id in `STRIPE_PRICE_PLAN300`
 - [ ] Set the terms of service URL in the Stripe dashboard (Checkout asks the customer to accept it).
@@ -96,7 +96,7 @@ The existing route `POST /webhooks/xai/incoming` stays as it is.
 
 ## 6. What is already decided
 
-Prices £24.99 / £44.99 / £59.99, allowances 100 / 200 / 300 minutes, no VAT, no set-up fee. Paid plans keep answering past the allowance and bill overage at 30p / 25p / 20p, with an optional monthly spending limit. Top-up minutes last 90 days. Trial is 7 days, no card, Entry features, 30 minutes, one per school and email. Numbers are local first (areas that accept any UK address), mobile as fallback, and return to a pool rather than to Twilio. Cancellation is self-serve in the Stripe Customer Portal; the plan runs to the end of the paid month. DualControl posts are for Pro and Franchise schools only. The website scan is in version one. Google Business Profile is stored as a link only.
+Prices £29.99 / £44.99 / £59.99, allowances 100 / 200 / 300 minutes, no VAT, no set-up fee. Paid plans keep answering past the allowance and bill overage at 30p / 25p / 20p, with an optional monthly spending limit. Top-up minutes last 90 days. Trial is 7 days, no card, Entry features, 30 minutes, one per school and email. Numbers are local first (areas that accept any UK address), mobile as fallback, and return to a pool rather than to Twilio. Cancellation is self-serve in the Stripe Customer Portal; the plan runs to the end of the paid month. DualControl posts are for Pro and Franchise schools only. The website scan is in version one. Google Business Profile is stored as a link only.
 
 ## 7. Still open (defaults are in code)
 
