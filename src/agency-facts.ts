@@ -158,7 +158,7 @@ Only quote these. Do not invent others. If a price or package is not listed, say
 - 300 minutes: ${PRICES.voice300} a month, then ${PRICES.voiceMinute300} a minute.
 - Includes a 7-day free trial, with no set-up fee.
 - Rolling monthly plan, with 30 days' notice to cancel. No VAT is added.
-- Calls are recorded and transcribed, held for 30 days, then deleted.
+- Call transcripts are kept for 30 days, then deleted. Calls are transcribed and monitored, but not recorded.
 - For more detail, offer a callback with a member of the team.
 
 ### ChatGPT Business Hub

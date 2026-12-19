@@ -23,7 +23,7 @@ import { buildXaiBody, readModelOutput, type Completer } from "../src/mirra-xai.
 import { listLeads, notifyGrant, type LeadRecord } from "../src/notify.js";
 
 const APPROVED_AMBER_SCRIPT =
-  "33ec6c3334e8d1aac7960a459f9622c51a89b354d475821cc9804162f55a2815";
+  "d1d53b02cbd27c7c4a256110cd478de8fda9da8064c83dbe0f9d98b5d35b9fbc";
 
 test("Amber's approved script is unchanged and Mirra quotes the same facts", () => {
   const hash = crypto.createHash("sha256").update(AMBER_INSTRUCTIONS).digest("hex");
@@ -72,6 +72,9 @@ test("Amber's approved script is unchanged and Mirra quotes the same facts", () 
   assert.match(voiceFacts, /100 minutes/);
   assert.match(voiceFacts, /200 minutes/);
   assert.match(voiceFacts, /300 minutes/);
+  assert.match(voiceFacts, /Call transcripts are kept for 30 days, then deleted/);
+  assert.match(voiceFacts, /Calls are transcribed and monitored, but not recorded/);
+  assert.doesNotMatch(voiceFacts, /Calls are recorded and transcribed/);
   assert.equal(
     mentionsUnknownPrice(
       `Entry is ${PRICES.voiceEntry} a month for 100 minutes, then ${PRICES.voiceMinuteEntry} a minute. ` +
