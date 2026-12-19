@@ -659,6 +659,7 @@ provisioning -> provisioning_blocked   (bundle not approved, number unavailable,
 provisioning_blocked -> provisioning   (Grant retries from the admin area, or the step recovers)
 provisioning -> testing                (number registered with xAI)
 testing -> awaiting_approval           (test call finished; approval email sent)
+testing -> provisioning_blocked        (a required test call check failed; section 13.1)
 awaiting_approval -> active            (Grant approves; welcome email sent)
 awaiting_approval -> provisioning      (Grant requests changes: details edited, script re-rendered, retest)
 awaiting_approval -> rejected          (Grant rejects; Stripe subscription cancelled and refunded by Grant, manually)

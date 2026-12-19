@@ -90,6 +90,7 @@ export async function requestApproval(
   clientId: string,
   now: Date,
   send?: (message: { to: string; subject: string; text: string }) => Promise<void>,
+  testCallId?: string,
 ): Promise<{ token: string }> {
   const version = await pool.query<{ version: number; greeting: string; instructions: string }>(
     `select version, greeting, instructions from script_versions where client_id = $1 order by version desc limit 1`,
@@ -101,8 +102,8 @@ export async function requestApproval(
   const expires = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
   await withTransaction(pool, async (db) => {
     await db.query(
-      `insert into approvals (client_id, script_version, requested_at) values ($1, $2, $3)`,
-      [clientId, script.version, now],
+      `insert into approvals (client_id, script_version, test_call_id, requested_at) values ($1, $2, $3, $4)`,
+      [clientId, script.version, testCallId ?? null, now],
     );
     await db.query(
       `insert into magic_links (client_id, purpose, token_hash, expires_at) values ($1, 'approval', $2, $3)`,
