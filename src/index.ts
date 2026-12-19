@@ -18,6 +18,7 @@ import { sendTopupExpiryReminders } from "./receptionist/calls/usage.js";
 import { createLiveStripeGateway } from "./receptionist/stripe/gateway.js";
 import { runBillingMaintenance } from "./receptionist/stripe/maintenance.js";
 import { defaultStripeMail } from "./receptionist/stripe/handle.js";
+import { canChargeOverage, chargeOverage } from "./receptionist/stripe/overage.js";
 import { startRetentionJob } from "./receptionist/admin/retention.js";
 import type { ReceptionistRuntime } from "./receptionist/runtime.js";
 
@@ -175,6 +176,16 @@ async function start(): Promise<void> {
     const billing = setInterval(maintain, 24 * 60 * 60 * 1000);
     billing.unref?.();
     startRetentionJob(pool);
+    const { stripe } = receptionist;
+    if (canChargeOverage(stripe)) {
+      const sweep = () => {
+        void chargeOverage(pool, stripe).catch((err: unknown) => {
+          console.error("[overage] sweep failed", err instanceof Error ? err.message : "error");
+        });
+      };
+      sweep();
+      setInterval(sweep, 60 * 60 * 1000).unref?.();
+    }
   }
 
   void startBankHolidayRefresh({
