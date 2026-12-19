@@ -40,10 +40,9 @@ export const PRICES = {
   dcPro: "£11.99",
   dcFranchise: "£13.99",
   dcExtra: "£9.99",
-  voiceEntry: "£24.99",
+  voiceEntry: "£29.99",
   voice200: "£44.99",
   voice300: "£59.99",
-  voiceSetup: "£49",
   voiceMinuteEntry: "30p",
   voiceMinute200: "25p",
   voiceMinute300: "20p",
@@ -157,7 +156,7 @@ Only quote these. Do not invent others. If a price or package is not listed, say
 - Entry: ${PRICES.voiceEntry} a month for 100 minutes, then ${PRICES.voiceMinuteEntry} a minute.
 - 200 minutes: ${PRICES.voice200} a month, then ${PRICES.voiceMinute200} a minute.
 - 300 minutes: ${PRICES.voice300} a month, then ${PRICES.voiceMinute300} a minute.
-- One-off ${PRICES.voiceSetup} set-up, done within 48 hours.
+- Includes a 7-day free trial, with no set-up fee.
 - Rolling monthly plan, with 30 days' notice to cancel. No VAT is added.
 - Calls are recorded and transcribed, held for 30 days, then deleted.
 - For more detail, offer a callback with a member of the team.

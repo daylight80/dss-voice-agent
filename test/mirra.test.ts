@@ -23,7 +23,7 @@ import { buildXaiBody, readModelOutput, type Completer } from "../src/mirra-xai.
 import { listLeads, notifyGrant, type LeadRecord } from "../src/notify.js";
 
 const APPROVED_AMBER_SCRIPT =
-  "c6348faaf67d8d77ba8ed459879ba5f631f636252b4e26851e1bd69acd3fd21a";
+  "33ec6c3334e8d1aac7960a459f9622c51a89b354d475821cc9804162f55a2815";
 
 test("Amber's approved script is unchanged and Mirra quotes the same facts", () => {
   const hash = crypto.createHash("sha256").update(AMBER_INSTRUCTIONS).digest("hex");
@@ -56,17 +56,35 @@ test("Amber's approved script is unchanged and Mirra quotes the same facts", () 
   assert.match(facts, /There is no published price/);
   assert.match(mirra, /You may quote the published AI Voice Receptionist prices/);
   assert.doesNotMatch(mirra, /Do not quote a price for AI Voice Receptionist/);
+  assert.equal(PRICES.voiceEntry, "£29.99");
+  assert.equal(PRICES.voice200, "£44.99");
+  assert.equal(PRICES.voice300, "£59.99");
+  assert.equal(PRICES.voiceMinuteEntry, "30p");
+  assert.equal(PRICES.voiceMinute200, "25p");
+  assert.equal(PRICES.voiceMinute300, "20p");
+  assert.equal(PRICES.chatgptHub, "£49");
+  assert.equal("voiceSetup" in PRICES, false);
+  assert.equal((Object.values(PRICES) as readonly string[]).includes("£24.99"), false);
+  const voiceFacts = facts.split("### AI Voice Receptionist")[1]?.split("### ChatGPT Business Hub")[0] ?? "";
+  assert.match(voiceFacts, /7-day free trial/);
+  assert.match(voiceFacts, /no set-up fee/i);
+  assert.doesNotMatch(voiceFacts, /One-off .* set-up|£49|done within 48 hours/i);
+  assert.match(voiceFacts, /100 minutes/);
+  assert.match(voiceFacts, /200 minutes/);
+  assert.match(voiceFacts, /300 minutes/);
   assert.equal(
     mentionsUnknownPrice(
       `Entry is ${PRICES.voiceEntry} a month for 100 minutes, then ${PRICES.voiceMinuteEntry} a minute. ` +
         `200 minutes is ${PRICES.voice200}, then ${PRICES.voiceMinute200} a minute. ` +
         `300 minutes is ${PRICES.voice300}, then ${PRICES.voiceMinute300} a minute. ` +
-        `Set-up is ${PRICES.voiceSetup}. ChatGPT Business Hub is ${PRICES.chatgptHub}. ` +
+        `ChatGPT Business Hub is ${PRICES.chatgptHub}. ` +
         `An extra Starter area is ${PRICES.seoExtraArea} a month.`,
     ),
     false,
   );
-  assert.equal(mentionsUnknownPrice("Set-up is £49, or £49.00. An extra area is £30 a month."), false);
+  assert.equal(mentionsUnknownPrice("The AI Voice Receptionist is £29.99 a month."), false);
+  assert.equal(mentionsUnknownPrice("The AI Voice Receptionist is £24.99 a month."), true);
+  assert.equal(mentionsUnknownPrice("ChatGPT Business Hub is £49, or £49.00. An extra area is £30 a month."), false);
   assert.equal(mentionsUnknownPrice("After the included minutes it is £0.30, £0.25 or £0.20 a minute."), false);
   assert.equal(mentionsUnknownPrice("It is 30 pence a minute after that."), false);
   assert.equal(mentionsUnknownPrice("That overage is 15p a minute."), true);
@@ -285,9 +303,13 @@ test("conversation length and invented prices never reach the visitor as fact", 
     "The five-page website is £299.99 at the moment.",
   );
   const quoted =
-    `Amber is ${PRICES.voiceEntry} a month, then ${PRICES.voiceMinuteEntry} a minute, with a ${PRICES.voiceSetup} set-up. ` +
+    `Amber is ${PRICES.voiceEntry} a month, then ${PRICES.voiceMinuteEntry} a minute. ` +
     `ChatGPT Business Hub is ${PRICES.chatgptHub}. An extra area is ${PRICES.seoExtraArea}.`;
   assert.equal(finalReply(quoted, []), quoted);
+  assert.equal(
+    finalReply("The AI Voice Receptionist is £29.99 a month.", []),
+    "The AI Voice Receptionist is £29.99 a month.",
+  );
   assert.match(finalReply("The chat bot is £19.99 a month, then 15p.", []), /only quote the prices published/);
 });
 
