@@ -54,6 +54,9 @@ export class TranscriptLog {
   private byId = new Map<string, Turn>();
   private order = 0;
 
+  /** Spoken label for the assistant. Amber's calls, and the tests, use "Amber". */
+  constructor(private readonly speakerLabel = "Amber") {}
+
   ingest(event: unknown): void {
     const record = asRecord(event);
     if (!record) return;
@@ -141,7 +144,7 @@ export class TranscriptLog {
     for (const turn of this.turns) {
       const text = turn.text.replace(/\s+/g, " ").trim();
       if (!text) continue;
-      lines.push(`${turn.role === "caller" ? "Caller" : "Amber"}: ${text}`);
+      lines.push(`${turn.role === "caller" ? "Caller" : this.speakerLabel}: ${text}`);
     }
     return lines;
   }

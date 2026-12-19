@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DSS_OPENING_HOURS, isOpenNow, officeAssessment, officeStatusLine } from "../src/opening-hours.js";
+import {
+  DSS_OPENING_HOURS,
+  FORMULA_JON_OPENING_HOURS,
+  isOpenNow,
+  officeAssessment,
+  officeStatusLine,
+} from "../src/opening-hours.js";
 import { DSS_OFFICE_CLOSURES, loadOfficeClosures } from "../src/office-closures.js";
 
 const CHRISTMAS = "We're closed for Christmas from 24 December and back at 9am on Monday 4 January.";
@@ -29,6 +35,9 @@ test("Christmas closure boundaries, with the weekly hours otherwise unchanged", 
   assert.equal(isOpenNow(london("2027-01-02T10:00")), false);
   assert.equal(isOpenNow(london("2027-01-04T08:59")), false);
   assert.equal(isOpenNow(london("2027-01-04T09:00")), true);
+  // Formula Jon keeps its own hours. The DSS Christmas list is not applied to that school.
+  assert.equal(isOpenNow(london("2026-12-24T10:00"), FORMULA_JON_OPENING_HOURS), true);
+  assert.equal(officeAssessment(london("2026-12-24T10:00"), FORMULA_JON_OPENING_HOURS).closure, null);
 
   const newYear = london("2027-01-01T10:00");
   assert.equal(isOpenNow(newYear), false);
@@ -51,6 +60,13 @@ test("Amber mentions Christmas from 10 December until the office reopens", () =>
   const lastOpenAfternoon = officeStatusLine(london("2026-12-23T16:59"));
   assert.match(lastOpenAfternoon, /The office is currently open/);
   assert.ok(lastOpenAfternoon.includes(`If they ask when you are open, also say: "${CHRISTMAS}"`));
+
+  // 19 December 2026 is a Saturday, inside the announcement window that started on 10 December.
+  const today = officeStatusLine(london("2026-12-19T10:00"));
+  assert.match(today, /Saturday 19 December 2026, 10:00/);
+  assert.match(today, /The office is currently closed/);
+  assert.ok(today.includes(CHRISTMAS));
+  assert.equal(isOpenNow(london("2026-12-19T10:00")), false);
 
   const closed = officeAssessment(london("2026-12-24T10:00"));
   assert.equal(closed.open, false);

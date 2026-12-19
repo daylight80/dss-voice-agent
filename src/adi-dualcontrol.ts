@@ -37,8 +37,11 @@ export type DualControlEnquiryBody = {
 
 export type DualControlSendResult = "sent" | "skipped" | "failed";
 
-/** Turn an ADI enquiry into the DualControl body, or undefined when it cannot be sent. */
-export function mapAdiEnquiryToDualControl(source: AdiEnquirySource): DualControlEnquiryBody | undefined {
+/** Turn an enquiry into the DualControl body, or undefined when it cannot be sent. */
+export function mapAdiEnquiryToDualControl(
+  source: AdiEnquirySource,
+  via = "Via ADI website chat",
+): DualControlEnquiryBody | undefined {
   const phone = clip(source.phone, 30);
   const name = clip(source.name, 100);
   if (!phone || !name) return undefined;
@@ -57,7 +60,7 @@ export function mapAdiEnquiryToDualControl(source: AdiEnquirySource): DualContro
     name,
     phone,
     email: "",
-    message: clip(["Via ADI website chat", ...leftovers].join(". "), MESSAGE_CAP) ?? "Via ADI website chat",
+    message: clip([via, ...leftovers].join(". "), MESSAGE_CAP) ?? via,
     consent: "Happy to be contacted",
     company_website: "",
   };
@@ -73,17 +76,33 @@ export function mapAdiEnquiryToDualControl(source: AdiEnquirySource): DualContro
  * Missing key, missing phone, or missing name skips the call.
  * A network or HTTP failure is logged and swallowed.
  */
+export type DualControlSendOptions = {
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  /**
+   * Form key for this post. When omitted, ADI_DUALCONTROL_FORM_KEY is used.
+   * An empty string skips the post.
+   */
+  formKey?: string;
+  /** First sentence of the message. Defaults to the website chat label. */
+  via?: string;
+  /** Log prefix. The form key is never written. */
+  logTag?: string;
+};
+
 export async function sendAdiEnquiryToDualControl(
   source: AdiEnquirySource,
-  options?: { fetchImpl?: typeof fetch; timeoutMs?: number },
+  options?: DualControlSendOptions,
 ): Promise<DualControlSendResult> {
-  const key = config.adiDualControlFormKey;
+  const key = (options && "formKey" in options ? options.formKey : config.adiDualControlFormKey)?.trim() ?? "";
   if (!key) return "skipped";
-  const body = mapAdiEnquiryToDualControl(source);
+  const via = options?.via?.trim() || "Via ADI website chat";
+  const body = mapAdiEnquiryToDualControl(source, via);
   if (!body) return "skipped";
 
   const fetchImpl = options?.fetchImpl ?? fetch;
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const logTag = options?.logTag?.trim() || "adi";
   const base = config.adiDualControlApiBase.replace(/\/$/, "");
   const url = `${base}/public/enquiries/${encodeURIComponent(key)}`;
   try {
@@ -94,13 +113,13 @@ export async function sendAdiEnquiryToDualControl(
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
-      console.error("[adi] DualControl enquiry was not accepted", response.status);
+      console.error(`[${logTag}] DualControl enquiry was not accepted`, response.status);
       return "failed";
     }
     return "sent";
   } catch (err) {
     const reason = err instanceof Error ? err.name : "error";
-    console.error("[adi] DualControl enquiry failed", reason);
+    console.error(`[${logTag}] DualControl enquiry failed`, reason);
     return "failed";
   }
 }
@@ -165,7 +184,7 @@ function transmissionFor(value: string | undefined, leftovers: string[]): "Manua
   const lower = cleaned.toLowerCase();
   if (lower === "automatic" || lower === "auto") return "Automatic";
   if (lower === "manual") return "Manual";
-  if (lower === "not sure" || lower === "unsure" || lower === "either") {
+  if (lower === "not sure" || lower === "not_sure" || lower === "unsure" || lower === "either") {
     leftovers.push("Lesson type: not sure");
     return undefined;
   }

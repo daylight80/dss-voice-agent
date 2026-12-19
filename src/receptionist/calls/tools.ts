@@ -1,0 +1,69 @@
+/** Tools for a school's receptionist. transfer_call never receives a destination. */
+export const CLIENT_TOOLS = [
+  {
+    type: "function" as const,
+    name: "save_lead",
+    description:
+      "Save an enquiry from a pupil or parent who wants lessons. Call this after you have a name and a phone number, and after you have asked whether they are happy to be contacted on that number.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Caller's name" },
+        phone: { type: "string", description: "Best phone number" },
+        email: { type: "string", description: "Email address, if they gave one" },
+        area: { type: "string", description: "Area they want lessons in" },
+        interest: { type: "string", description: "What they need, in a few words" },
+        consent_to_contact: {
+          type: "boolean",
+          description: "True only when the caller agreed to be contacted on this number",
+        },
+        notes: { type: "string" },
+      },
+      required: ["name", "phone", "consent_to_contact"],
+    },
+  },
+  {
+    type: "function" as const,
+    name: "book_callback",
+    description: "Book a callback from the school. Need a name, a phone number, and when they would like the call.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        phone: { type: "string" },
+        preferred_time: { type: "string", description: "When the school should ring back" },
+        consent_to_contact: { type: "boolean" },
+        notes: { type: "string" },
+      },
+      required: ["name", "phone"],
+    },
+  },
+  {
+    type: "function" as const,
+    name: "leave_message",
+    description: "Take a message for the school.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        phone: { type: "string" },
+        message: { type: "string" },
+        consent_to_contact: { type: "boolean" },
+      },
+      required: ["name", "message"],
+    },
+  },
+  {
+    type: "function" as const,
+    name: "transfer_call",
+    description:
+      "Transfer this live call to the school, only during opening hours. Do not pass a phone number. Tell the caller you are putting them through, then call this tool. If it is closed, take a message instead.",
+    parameters: {
+      type: "object",
+      properties: {
+        reason: { type: "string", description: "Short reason for the transfer" },
+      },
+      required: [],
+    },
+  },
+];

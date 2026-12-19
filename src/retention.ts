@@ -11,12 +11,28 @@ import {
   memoryName,
   memoryNumbers,
 } from "./caller-memory.js";
+import { FORMULA_JON_CALLS_FILE, FORMULA_JON_LEADS_FILE, FORMULA_JON_NAMES_FILE } from "./formula-jon-store.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CALLS_FILE = "calls.jsonl";
 const LEADS_FILE = "leads.jsonl";
 const META_FILE = "retention-meta.json";
-const KNOWN_FILES = new Set([CALLS_FILE, LEADS_FILE, CALLER_NAMES_FILE, META_FILE, ".gitkeep"]);
+const KNOWN_FILES = new Set([
+  CALLS_FILE,
+  LEADS_FILE,
+  CALLER_NAMES_FILE,
+  FORMULA_JON_CALLS_FILE,
+  FORMULA_JON_LEADS_FILE,
+  FORMULA_JON_NAMES_FILE,
+  META_FILE,
+  ".gitkeep",
+]);
+
+/** Each receptionist has its own call file, lead file and name memory. */
+const RETENTION_STORES = [
+  { calls: CALLS_FILE, leads: LEADS_FILE, names: CALLER_NAMES_FILE },
+  { calls: FORMULA_JON_CALLS_FILE, leads: FORMULA_JON_LEADS_FILE, names: FORMULA_JON_NAMES_FILE },
+] as const;
 
 export const RETENTION_INTERVAL_MS = DAY_MS;
 
@@ -191,15 +207,19 @@ async function purgeLocked(
 
   result.tempFilesRemoved = await removeStaleTemps(dataDir);
 
-  const callsPath = path.join(dataDir, CALLS_FILE);
-  const leadsPath = path.join(dataDir, LEADS_FILE);
-  const namesPath = path.join(dataDir, CALLER_NAMES_FILE);
   const metaPath = path.join(dataDir, META_FILE);
-
-  const [calls, leads, existingNames, meta] = await Promise.all([
-    readLines(callsPath),
-    readLines(leadsPath),
-    readNameFile(namesPath),
+  const [stores, meta] = await Promise.all([
+    Promise.all(
+      RETENTION_STORES.map(async (store) => ({
+        store,
+        callsPath: path.join(dataDir, store.calls),
+        leadsPath: path.join(dataDir, store.leads),
+        namesPath: path.join(dataDir, store.names),
+        calls: await readLines(path.join(dataDir, store.calls)),
+        leads: await readLines(path.join(dataDir, store.leads)),
+        existingNames: await readNameFile(path.join(dataDir, store.names)),
+      })),
+    ),
     readMeta(metaPath),
   ]);
 
@@ -207,31 +227,36 @@ async function purgeLocked(
 
   const cutoff = now.getTime() - days * DAY_MS;
   const nowIso = now.toISOString();
-  const names = new Map<string, NameAcc>();
+  const keptHashes: Array<Set<string>> = [];
 
-  const callsOut = settleFile(calls, cutoff, nowIso, names, result, "callsPurged", meta);
-  const leadsOut = settleFile(leads, cutoff, nowIso, names, result, "leadsPurged", meta);
+  for (const loaded of stores) {
+    const names = new Map<string, NameAcc>();
+    const callsOut = settleFile(loaded.calls, cutoff, nowIso, names, result, "callsPurged", meta);
+    const leadsOut = settleFile(loaded.leads, cutoff, nowIso, names, result, "leadsPurged", meta);
+    keptHashes.push(callsOut.keptHashes, leadsOut.keptHashes);
 
-  if (existingNames.ok) {
-    absorbNameFile(existingNames.entries, names);
+    if (loaded.existingNames.ok) {
+      absorbNameFile(loaded.existingNames.entries, names);
+    }
+
+    const nextNames = nameStoreToKeep(names, cutoff, now, result);
+    const previousKeys = loaded.existingNames.ok ? Object.keys(loaded.existingNames.entries) : [];
+    const droppedNames = new Set<string>();
+    for (const rawKey of previousKeys) {
+      const key = normalNameKey(rawKey);
+      if (!key || !nextNames[key]) droppedNames.add(key ?? rawKey);
+    }
+    result.namesPurged += droppedNames.size;
+    if (!loaded.existingNames.ok && loaded.existingNames.existed) {
+      result.unreadablePurged += 1;
+    }
+
+    await writeNameFile(loaded.namesPath, nextNames, loaded.existingNames.existed);
+    await writeJsonl(loaded.callsPath, loaded.calls.existed, loaded.calls.text, callsOut.lines);
+    await writeJsonl(loaded.leadsPath, loaded.leads.existed, loaded.leads.text, leadsOut.lines);
   }
 
-  const nextNames = nameStoreToKeep(names, cutoff, now, result);
-  const previousKeys = existingNames.ok ? Object.keys(existingNames.entries) : [];
-  const droppedNames = new Set<string>();
-  for (const rawKey of previousKeys) {
-    const key = normalNameKey(rawKey);
-    if (!key || !nextNames[key]) droppedNames.add(key ?? rawKey);
-  }
-  result.namesPurged += droppedNames.size;
-  if (!existingNames.ok && existingNames.existed) {
-    result.unreadablePurged += 1;
-  }
-
-  const nextMeta = compactMeta(meta, callsOut.keptHashes, leadsOut.keptHashes);
-  await writeNameFile(namesPath, nextNames, existingNames.existed);
-  await writeJsonl(callsPath, calls.existed, calls.text, callsOut.lines);
-  await writeJsonl(leadsPath, leads.existed, leads.text, leadsOut.lines);
+  const nextMeta = compactMeta(meta, ...keptHashes);
   await writeMeta(metaPath, nextMeta, meta.existed);
 
   result.otherFiles = await countOtherFiles(dataDir);

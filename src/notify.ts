@@ -47,6 +47,11 @@ export type LeadRecord = {
    * Absent on Amber and Mirra records.
    */
   details?: Array<{ key: string; label: string; value: string }>;
+  /**
+   * Formula Jon phone lesson enquiries only. Absent on Amber, Mirra, ADI,
+   * and on Formula Jon messages that are not copied.
+   */
+  dualcontrol?: "sent" | "skipped" | "failed";
 };
 
 export function leadTypeLabel(type: string | undefined): string {
@@ -64,13 +69,13 @@ async function ensureDataDir(): Promise<void> {
   await fs.mkdir(config.dataDir, { recursive: true });
 }
 
-export async function persistRecord(record: LeadRecord): Promise<string> {
-  return appendDataFile("leads.jsonl", record);
+export async function persistRecord(record: LeadRecord, filename = "leads.jsonl"): Promise<string> {
+  return appendDataFile(filename, record);
 }
 
-/** One JSON line per call, including hangups, under DATA_DIR/calls.jsonl. */
-export async function persistCallRecord(record: unknown): Promise<string> {
-  return appendDataFile("calls.jsonl", record);
+/** One JSON line per call, including hangups. Amber uses calls.jsonl. */
+export async function persistCallRecord(record: unknown, filename = "calls.jsonl"): Promise<string> {
+  return appendDataFile(filename, record);
 }
 
 export type LeadQuery = {
@@ -253,6 +258,7 @@ function subjectFor(record: LeadRecord): string {
 }
 
 function subjectPrefix(record: LeadRecord): string {
+  if (record.client === "formula_jon") return "Formula Jon call";
   if (record.client === "adi") return "ADI (Formula Jon)";
   return record.source === "website_chat" ? "Mirra" : "Amber";
 }
@@ -271,12 +277,20 @@ function areaLine(record: LeadRecord): string | null {
   if (!record.school_or_area) return null;
   const pickup = record.details?.find((detail) => detail.key === "pickup_postcode");
   if (pickup && pickup.value === record.school_or_area) return null;
-  return `${record.client === "adi" ? "Area" : "School / area"}: ${record.school_or_area}`;
+  const label = record.client === "adi" || record.client === "formula_jon" ? "Area" : "School / area";
+  return `${label}: ${record.school_or_area}`;
 }
 
 function oneLine(value: string | undefined): string {
   if (!value) return "";
   return value.replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
+function dualControlLine(status: LeadRecord["dualcontrol"]): string | null {
+  if (status === "sent") return "DualControl: copied";
+  if (status === "skipped") return "DualControl: not copied";
+  if (status === "failed") return "DualControl: could not be reached";
+  return null;
 }
 
 function bodyFor(record: LeadRecord): string {
@@ -302,12 +316,15 @@ function bodyFor(record: LeadRecord): string {
     record.message ? `Message: ${record.message}` : null,
     record.notes ? `Notes: ${record.notes}` : null,
     record.reason ? `Transfer reason: ${record.reason}` : null,
+    dualControlLine(record.dualcontrol),
     "",
-    record.client === "adi"
-      ? "— ADI, Formula Jon Driving School website chat"
-      : website
-        ? "— Mirra, Driving School Solutions website chat"
-        : "— Amber, Driving School Solutions",
+    record.client === "formula_jon"
+      ? `— ${config.formulaJonAgentName}, Formula Jon Driving School`
+      : record.client === "adi"
+        ? "— ADI, Formula Jon Driving School website chat"
+        : website
+          ? "— Mirra, Driving School Solutions website chat"
+          : "— Amber, Driving School Solutions",
   ];
   return lines.filter((l) => l !== null).join("\n");
 }

@@ -34,7 +34,7 @@ test("Amber's spoken script does not name Grant", async () => {
   for (const line of callerLines) assert.doesNotMatch(line, /Grant/);
   const afternoon = new Date("2026-11-05T13:03:00.000Z");
   const opening =
-    "Good Afternoon. Thank you for calling Driving School Solutions, Amber speaking. Just so you know calls are recorded and transcribed for quality and training. How may I assist you today?";
+    "Good Afternoon. Thank you for calling Driving School Solutions, Amber speaking. Just so you know calls are transcribed and monitored for quality and training. How may I assist you today?";
   assert.equal(amberOpeningLine(afternoon), opening);
   assert.equal(AMBER_GREETING_HINT(afternoon), `Open with this exact script and no other words: "${opening}"`);
   assert.equal(
@@ -47,7 +47,7 @@ test("Amber's spoken script does not name Grant", async () => {
   );
   assert.match(
     AMBER_INSTRUCTIONS,
-    /Good Morning\/Good Afternoon\/Good Evening\. Thank you for calling Driving School Solutions, Amber speaking\. Just so you know calls are recorded and transcribed for quality and training\. How may I assist you today\?/,
+    /Good Morning\/Good Afternoon\/Good Evening\. Thank you for calling Driving School Solutions, Amber speaking\. Just so you know calls are transcribed and monitored for quality and training\. How may I assist you today\?/,
   );
 
   assert.match(session, /a member of our team will ring them back/);
