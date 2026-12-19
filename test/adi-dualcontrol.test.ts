@@ -142,7 +142,7 @@ test("a DualControl failure does not undo a saved ADI enquiry", async () => {
       args: { name: "Alex Patel", phone: "07790 333444", lesson_type: "manual" },
     });
     assert.equal(saved.saved, true);
-    const lines = (await fs.readFile(path.join(dir, "leads.jsonl"), "utf8")).trim().split("\n");
+    const lines = (await fs.readFile(path.join(dir, "formula-jon/chat-leads.jsonl"), "utf8")).trim().split("\n");
     assert.equal(lines.length, 1);
   } finally {
     globalThis.fetch = originalFetch;

@@ -434,6 +434,7 @@ test("an enquiry is stored apart from DSS leads and emailed to the school, with 
     assert.equal(saved.client, "formula_jon");
     assert.equal(saved.phone, "+447700900687");
     await assert.rejects(fs.access(path.join(dir, "leads.jsonl")));
+    await assert.rejects(fs.access(path.join(dir, "dss/leads.jsonl")));
 
     ws.emit("close", 1000, Buffer.from(""));
     await waitFor(() => posts.some((post) => String(post.subject).startsWith("Formula Jon call: +447700900687")));
@@ -443,6 +444,7 @@ test("an enquiry is stored apart from DSS leads and emailed to the school, with 
     const calls = await fs.readFile(path.join(dir, FORMULA_JON_CALLS_FILE), "utf8");
     assert.match(calls, /formula_jon/);
     await assert.rejects(fs.access(path.join(dir, "calls.jsonl")));
+    await assert.rejects(fs.access(path.join(dir, "dss/calls.jsonl")));
   } finally {
     globalThis.fetch = original;
     restore();
@@ -460,6 +462,7 @@ test("Formula Jon caller memory and retention stay off the DSS files", async () 
       path.join(dir, "leads.jsonl"),
       `${JSON.stringify({ name: "Jane Smith", phone: "+447700900687", receivedAt: recent })}\n`,
     );
+    await fs.mkdir(path.dirname(path.join(dir, FORMULA_JON_LEADS_FILE)), { recursive: true });
     await fs.writeFile(
       path.join(dir, FORMULA_JON_LEADS_FILE),
       `${JSON.stringify({ client: "formula_jon", name: "Priya Shah", phone: "+447700900687", receivedAt: recent })}\n${JSON.stringify({ client: "formula_jon", name: "Old Pupil", phone: "+447700900111", receivedAt: old })}\n`,

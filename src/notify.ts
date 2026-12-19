@@ -1,8 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import nodemailer from "nodemailer";
-import { config, hasEmailConfigured } from "./config.js";
+import { config, hasEmailConfigured, mailProfile, type MailBusiness } from "./config.js";
 import { withDataLock } from "./data-lock.js";
+import { DSS_LEADS_FILE, resolveDataRelative } from "./data-layout.js";
 
 const EMAIL_TIMEOUT_MS = 10_000;
 
@@ -65,10 +66,6 @@ export function leadSourceOf(record: { source?: unknown }): LeadSource {
   return record.source === "website_chat" ? "website_chat" : "phone";
 }
 
-async function ensureDataDir(): Promise<void> {
-  await fs.mkdir(config.dataDir, { recursive: true });
-}
-
 export async function persistRecord(record: LeadRecord, filename = "leads.jsonl"): Promise<string> {
   return appendDataFile(filename, record);
 }
@@ -90,6 +87,13 @@ export type LeadQuery = {
   since?: string;
   limit?: number;
   dataDir?: string;
+  /**
+   * JSONL paths relative to dataDir. Defaults to the DSS lead file.
+   * ADI passes the chat file and then the legacy root file.
+   */
+  files?: string[];
+  /** Drop a later row that is the same enquiry as an earlier one. */
+  dedupe?: boolean;
 };
 
 /**
@@ -99,39 +103,73 @@ export type LeadQuery = {
 export async function listLeads(query: LeadQuery = {}): Promise<Record<string, unknown>[]> {
   const limit = clampLimit(query.limit);
   const sinceMs = query.since ? Date.parse(query.since) : Number.NaN;
+  const files = query.files?.length ? query.files : [DSS_LEADS_FILE];
   return withDataLock(async () => {
-    const file = path.join(query.dataDir ?? config.dataDir, "leads.jsonl");
-    let text = "";
-    try {
-      text = await fs.readFile(file, "utf8");
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw err;
-    }
     const matched: Record<string, unknown>[] = [];
-    for (const line of text.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(trimmed);
-      } catch {
-        continue;
+    const seen = new Set<string>();
+    for (const relative of files) {
+      const records = await readLeadFile(path.join(query.dataDir ?? config.dataDir, relative));
+      for (const record of records) {
+        if (query.type && record.type !== query.type) continue;
+        if (query.source && leadSourceOf(record) !== query.source) continue;
+        if (query.client && !clientMatches(record, query.client)) continue;
+        if (query.since) {
+          const at = typeof record.receivedAt === "string" ? Date.parse(record.receivedAt) : Number.NaN;
+          if (!Number.isFinite(at) || !Number.isFinite(sinceMs) || at < sinceMs) continue;
+        }
+        if (query.dedupe) {
+          const key = leadDedupeKey(record);
+          if (seen.has(key)) continue;
+          seen.add(key);
+        }
+        matched.push(record);
       }
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-      const record = parsed as Record<string, unknown>;
-      if (query.type && record.type !== query.type) continue;
-      if (query.source && leadSourceOf(record) !== query.source) continue;
-      if (query.client && !clientMatches(record, query.client)) continue;
-      if (query.since) {
-        const at = typeof record.receivedAt === "string" ? Date.parse(record.receivedAt) : Number.NaN;
-        if (!Number.isFinite(at) || !Number.isFinite(sinceMs) || at < sinceMs) continue;
-      }
-      matched.push(record);
     }
-    matched.reverse();
+    if (query.dedupe) matched.sort((a, b) => leadTime(b) - leadTime(a));
+    else matched.reverse();
     return matched.slice(0, limit);
   });
+}
+
+async function readLeadFile(file: string): Promise<Record<string, unknown>[]> {
+  let text = "";
+  try {
+    text = await fs.readFile(file, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw err;
+  }
+  const records: Record<string, unknown>[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+    records.push(parsed as Record<string, unknown>);
+  }
+  return records;
+}
+
+function leadDedupeKey(record: Record<string, unknown>): string {
+  const client = typeof record.client === "string" ? record.client : "";
+  const type = typeof record.type === "string" ? record.type : "";
+  const id =
+    (typeof record.conversationId === "string" && record.conversationId) ||
+    (typeof record.callId === "string" && record.callId) ||
+    "";
+  const at = typeof record.receivedAt === "string" ? record.receivedAt : "";
+  if (id && at) return `${client}|${type}|${id}|${at}`;
+  return JSON.stringify(record);
+}
+
+function leadTime(record: Record<string, unknown>): number {
+  const at = typeof record.receivedAt === "string" ? Date.parse(record.receivedAt) : Number.NaN;
+  return Number.isFinite(at) ? at : 0;
 }
 
 function clampLimit(limit: number | undefined): number {
@@ -141,8 +179,8 @@ function clampLimit(limit: number | undefined): number {
 
 async function appendDataFile(filename: string, record: unknown): Promise<string> {
   return withDataLock(async () => {
-    await ensureDataDir();
-    const file = path.join(config.dataDir, filename);
+    const file = path.join(config.dataDir, resolveDataRelative(filename));
+    await fs.mkdir(path.dirname(file), { recursive: true });
     await fs.appendFile(file, `${JSON.stringify(record)}\n`, "utf8");
     return file;
   });
@@ -157,6 +195,8 @@ type EmailMessage = {
   to?: string;
   /** Extra copy. Omitted when empty or the same as To. Amber sends none. */
   bcc?: string;
+  /** Which sender and transport to use. Defaults from the record, otherwise DSS. */
+  business?: MailBusiness;
 };
 
 export async function deliverEmail(
@@ -165,9 +205,10 @@ export async function deliverEmail(
   const { subject, text: body, record } = message;
   const recipient = message.to?.trim() || config.notifyToEmail || undefined;
   const bcc = bccBesides(recipient, message.bcc);
+  const profile = mailProfile(message.business ?? businessOf(record));
 
-  if (config.emailWebhookUrl) {
-    const res = await fetch(config.emailWebhookUrl, {
+  if (profile.webhookUrl) {
+    const res = await fetch(profile.webhookUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       // A live caller is waiting on this, so give up fast instead of hanging.
@@ -175,7 +216,7 @@ export async function deliverEmail(
       body: JSON.stringify({
         to: recipient,
         ...(bcc ? { bcc } : {}),
-        from: config.notifyFromEmail,
+        from: profile.from,
         subject,
         text: body,
         record,
@@ -188,21 +229,21 @@ export async function deliverEmail(
     return { emailed: true, detail: `Posted to EMAIL_WEBHOOK_URL (${res.status})` };
   }
 
-  if (config.smtp.host && recipient) {
+  if (profile.smtp.host && recipient) {
     const transporter = nodemailer.createTransport({
-      host: config.smtp.host,
-      port: config.smtp.port,
-      secure: config.smtp.secure,
+      host: profile.smtp.host,
+      port: profile.smtp.port,
+      secure: profile.smtp.secure,
       connectionTimeout: EMAIL_TIMEOUT_MS,
       greetingTimeout: EMAIL_TIMEOUT_MS,
       socketTimeout: EMAIL_TIMEOUT_MS,
       auth:
-        config.smtp.user && config.smtp.pass
-          ? { user: config.smtp.user, pass: config.smtp.pass }
+        profile.smtp.user && profile.smtp.pass
+          ? { user: profile.smtp.user, pass: profile.smtp.pass }
           : undefined,
     });
     await transporter.sendMail({
-      from: config.notifyFromEmail,
+      from: profile.from,
       to: recipient,
       bcc,
       subject,
@@ -233,6 +274,13 @@ export async function notifyGrant(
     bcc: options?.bcc,
     logContext: { type: record.type, client: record.client },
   });
+}
+
+function businessOf(record: unknown): MailBusiness {
+  if (!record || typeof record !== "object" || Array.isArray(record)) return "dss";
+  const client = (record as { client?: unknown }).client;
+  if (client === "adi" || client === "formula_jon") return "formula_jon";
+  return "dss";
 }
 
 function bccBesides(to: string | undefined, bcc: string | undefined): string | undefined {

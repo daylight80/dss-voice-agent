@@ -1,6 +1,7 @@
 import { config } from "./config.js";
 import { cleanCallerName } from "./caller-memory.js";
 import { durationSeconds, formatDuration, formatLondonDateTime } from "./london-time.js";
+import type { MailBusiness } from "./config.js";
 import { deliverEmail, persistCallRecord } from "./notify.js";
 
 export type CapturedTool = {
@@ -330,6 +331,8 @@ export type CallSummaryOptions = {
   notifyTo?: string;
   notifyBcc?: string;
   clientId?: string;
+  /** Sender and transport. Formula Jon voice sets formula_jon. Receptionist sets receptionist. */
+  mailBusiness?: MailBusiness;
   /** When set, this replaces the JSONL write. Omitted for Amber and Formula Jon. */
   persist?: (record: CallSummaryRecord) => Promise<void>;
   /** Default true. A test call sets this false. */
@@ -422,6 +425,7 @@ export async function publishCallSummary(
         record,
         to: options?.notifyTo,
         bcc: options?.notifyBcc,
+        business: options?.mailBusiness ?? (options?.clientId === "formula_jon" ? "formula_jon" : "dss"),
         logContext: { type: "call_summary", callId: input.callId, outcome, client: options?.clientId },
       });
       console.log(`[call ${input.callId}] call summary email: ${sent.detail}`);

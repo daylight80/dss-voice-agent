@@ -313,7 +313,8 @@ test("an unreadable line is kept for one period and then deleted, without being 
 test("an append during the purge is not lost", async () => {
   await withDir(async (dir) => {
     const now = new Date();
-    await writeJsonl(dir, "calls.jsonl", [
+    await fs.mkdir(path.join(dir, "dss"));
+    await writeJsonl(dir, "dss/calls.jsonl", [
       { type: "call_summary", callId: "old", callerNumber: NUMBER, startedAt: ago(now, 40), transcript: "secret transcript" },
       { type: "call_summary", callId: "kept", callerNumber: "+447700900222", startedAt: ago(now, 2), transcript: "keep me" },
     ]);
@@ -350,7 +351,7 @@ test("an append during the purge is not lost", async () => {
       release();
       await purgeP;
       await appendP;
-      const text = await readText(dir, "calls.jsonl");
+      const text = await readText(dir, "dss/calls.jsonl");
       assert.equal(text.includes("secret transcript"), false);
       assert.equal(text.includes("keep me"), true);
       assert.equal(text.includes("arrived during purge"), true);
