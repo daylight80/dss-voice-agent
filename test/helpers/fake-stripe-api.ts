@@ -30,11 +30,18 @@ export function fakeStripeApi() {
     }
     if (path === "/v1/invoices") {
       if (method === "GET") return json(list(invoices, url.searchParams.get("customer")));
-      const invoice = { id: `in_${invoices.length + 1}`, ...body };
+      const invoice = { id: `in_${invoices.length + 1}`, status: "draft", ...body };
       invoices.push(invoice);
       return json(invoice);
     }
+    const one = path.match(/^\/v1\/invoices\/([^/]+)$/);
+    if (one && method === "GET") {
+      const found = invoices.find((invoice) => invoice.id === one[1]);
+      return found ? json({ id: found.id, status: found.status }) : json({ error: { message: "missing" } }, 404);
+    }
     if (path.endsWith("/send")) {
+      const sentInvoice = invoices.find((invoice) => invoice.id === path.split("/")[3]);
+      if (sentInvoice) sentInvoice.status = "open";
       sent.push(path.split("/")[3]);
       return json({ id: path.split("/")[3] });
     }

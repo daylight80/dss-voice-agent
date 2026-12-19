@@ -94,7 +94,8 @@ async function chargePeriod(
     const subscription = period.stripe_subscription_id
       ? await gateway.retrieveSubscription(period.stripe_subscription_id)
       : undefined;
-    const cancelled = !subscription || subscription.status === "canceled";
+    // "incomplete_expired" is final too: that subscription never started and will never renew.
+    const cancelled = !subscription || subscription.status === "canceled" || subscription.status === "incomplete_expired";
     // An active school waits for its renewal draft.
     if (!cancelled && !draft) return false;
 

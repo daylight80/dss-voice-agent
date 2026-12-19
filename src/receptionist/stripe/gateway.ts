@@ -158,6 +158,10 @@ export function createLiveStripeGateway(secretKey: string, fetchImpl?: typeof fe
       return { id: invoice.id as string };
     },
     async sendInvoice(invoiceId) {
+      // Only a draft is sent. After a lost save the next sweep arrives here again, and a second send would
+      // email the school twice, or fail on an invoice already paid.
+      const invoice = await stripe.invoices.retrieve(invoiceId);
+      if (invoice.status !== "draft") return;
       await stripe.invoices.sendInvoice(invoiceId);
     },
   };

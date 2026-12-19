@@ -269,3 +269,29 @@ test("overage: a cancellation given as a date is noticed", { skip: databaseSkip 
     else process.env.STRIPE_WEBHOOK_SECRET = saved;
   }
 });
+
+test("overage: a school whose subscription never started is billed like a cancelled one", { skip: databaseSkip }, async () => {
+  await run(async ({ pool, api, charge }) => {
+    api.subscription.status = "incomplete_expired";
+    await school(pool);
+    assert.equal(await charge(), 1);
+    assert.equal(api.invoices.length, 1);
+    assert.deepEqual(api.sent, [api.invoices[0].id]);
+  });
+});
+
+test("overage: a lost save after the closing invoice went out does not send it again", { skip: databaseSkip }, async () => {
+  await run(async ({ pool, api, charge }) => {
+    api.subscription.status = "canceled";
+    await school(pool);
+    // The invoice is sent, then the reply is lost, so the period is not marked as charged.
+    api.faults.push({ path: /\/send$/, after: true });
+    assert.equal(await charge(), 0);
+    assert.equal((await billed(pool)).overage_billed_at, null);
+    assert.equal(api.sent.length, 1);
+    assert.equal(await charge(), 1);
+    assert.equal(api.sent.length, 1);
+    assert.equal(api.items.length, 1);
+    assert.notEqual((await billed(pool)).overage_billed_at, null);
+  });
+});
