@@ -209,7 +209,7 @@ function paidEvent(id: string, customer: string, subscription: string, email: st
         metadata: { plan: "entry" },
         consent: { terms_of_service: "accepted" },
         currency: "gbp",
-        amount_total: 2499,
+        amount_total: 2999,
       },
     },
   };
