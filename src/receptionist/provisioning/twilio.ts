@@ -62,8 +62,10 @@ export function createTwilioProvider(deps: TwilioDeps): TwilioProvider {
       return e164 ? { e164 } : undefined;
     },
 
-    async findOwned(friendlyName) {
-      const found = (await incoming({ FriendlyName: friendlyName })).find((n) => n.friendly_name === friendlyName);
+    async findOwned(friendlyName, known) {
+      const found = (await incoming({ FriendlyName: friendlyName })).find(
+        (n) => n.friendly_name === friendlyName && !known?.has(n.phone_number),
+      );
       return found ? { sid: found.sid, e164: found.phone_number } : undefined;
     },
 

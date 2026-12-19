@@ -12,8 +12,11 @@ export type NumberKind = "local" | "mobile";
 
 export type NumberProvider = {
   checkBundle(sid: string): Promise<{ status: string }>;
-  /** A number this account already holds under the name, so a lost purchase reply is not paid for twice. */
-  findOwned?(friendlyName: string): Promise<{ sid: string; e164: string } | undefined>;
+  /**
+   * A number this account already holds under the name, so a lost purchase reply is not paid for twice.
+   * `known` lists numbers Amber already has on record: they are earlier purchases, not a lost reply.
+   */
+  findOwned?(friendlyName: string, known?: ReadonlySet<string>): Promise<{ sid: string; e164: string } | undefined>;
   owns?(numberSid: string): Promise<boolean>;
   search(kind: NumberKind, areaCode?: string): Promise<{ e164: string } | undefined>;
   buy(input: { e164: string; bundleSid: string; addressSid?: string; friendlyName: string }): Promise<{ sid: string }>;
@@ -239,7 +242,10 @@ async function buyNumber(
   const friendlyName = `amber-client-${clientId}`;
   // One purchase at a time across clients, so the daily cap cannot be raced.
   return (await withLock(pool, "number-purchase", true, async () => {
-    const earlier = await provider.findOwned?.(friendlyName);
+    // A school that returns later still has its old number on Twilio under the same name. If that number is
+    // already on record it belongs to the pool or another school, so it is not a lost purchase.
+    const known = new Set((await pool.query<{ e164: string }>("select e164 from number_pool")).rows.map((row) => row.e164));
+    const earlier = await provider.findOwned?.(friendlyName, known);
     if (earlier) {
       const kind = earlier.e164.startsWith("+447") ? "mobile" : "local";
       await recordPurchase(pool, clientId, earlier, kind, bundles[kind] ?? "", config);

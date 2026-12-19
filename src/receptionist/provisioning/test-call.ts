@@ -51,6 +51,9 @@ export async function startTestCall(pool: pg.Pool, clientId: string, deps: Provi
       await block(pool, deps, clientId, "The test call could not be placed. Check TWILIO_TEST_CALLER_NUMBER and the Twilio settings.");
       return;
     }
+    // Recorded before the call goes out. If the save after it were lost, the step would still read "running"
+    // and the call would not be placed again; the worst case is a five-minute wait and a block for Grant.
+    await markRunning(pool, clientId, null, now);
     let call: { sid: string };
     try {
       call = await provider.placeCall({ to: client.e164, from, twiml: testCallTwiml(client.facts?.areas?.[0] ?? "") });
@@ -61,13 +64,17 @@ export async function startTestCall(pool: pg.Pool, clientId: string, deps: Provi
       await block(pool, deps, clientId, reason);
       return;
     }
-    await pool.query(
-      `insert into provisioning_steps (client_id, step, status, external_id, updated_at)
-       values ($1, 'test_call', 'running', $2, $3)
-       on conflict (client_id, step) do update set status = 'running', external_id = excluded.external_id, error = null, updated_at = excluded.updated_at`,
-      [clientId, call.sid, now],
-    );
+    await markRunning(pool, clientId, call.sid, now);
   });
+}
+
+async function markRunning(pool: pg.Pool, clientId: string, callSid: string | null, now: Date): Promise<void> {
+  await pool.query(
+    `insert into provisioning_steps (client_id, step, status, external_id, updated_at)
+     values ($1, 'test_call', 'running', $2, $3)
+     on conflict (client_id, step) do update set status = 'running', external_id = excluded.external_id, error = null, updated_at = excluded.updated_at`,
+    [clientId, callSid, now],
+  );
 }
 
 /** Reads the finished test call, if there is one, and either asks for approval or blocks. */

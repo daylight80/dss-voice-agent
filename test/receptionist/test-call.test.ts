@@ -21,7 +21,10 @@ const PLACED = new Date("2026-06-01T09:00:00Z");
 const later = (seconds: number) => new Date(PLACED.getTime() + seconds * 1000);
 const GREETING = "Hello, Alpha, I'm Amber, the AI receptionist. Calls are transcribed and monitored. How can I help?";
 
-async function placed(fn: (ctx: { pool: pg.Pool; fake: FakeTelephony; id: string; deps: any }) => Promise<void>) {
+async function placed(
+  fn: (ctx: { pool: pg.Pool; fake: FakeTelephony; id: string; deps: any }) => Promise<void>,
+  wrapFetch?: (fetchImpl: typeof fetch, pool: pg.Pool) => typeof fetch,
+) {
   const saved = Object.fromEntries(Object.keys(ENV).map((k) => [k, process.env[k]]));
   Object.assign(process.env, ENV);
   try {
@@ -37,7 +40,12 @@ async function placed(fn: (ctx: { pool: pg.Pool; fake: FakeTelephony; id: string
          values ($1, '+441737000001', 'PN1', 'BUlocal', 'active')`,
         [id],
       );
-      const deps = { encryptionKey: testEncryptionKey(), fetchImpl: fake.fetchImpl, now: () => PLACED, sleep: async () => {} };
+      const deps = {
+        encryptionKey: testEncryptionKey(),
+        fetchImpl: wrapFetch ? wrapFetch(fake.fetchImpl, pool) : fake.fetchImpl,
+        now: () => PLACED,
+        sleep: async () => {},
+      };
       await startTestCall(pool, id, deps);
       await fn({ pool, fake, id, deps });
     });
@@ -125,4 +133,24 @@ test("live test call: retrying after a failed check places a new call and buys n
     assert.equal(await status(pool), "testing");
     assert.equal(fake.requests.filter((r) => r.url.pathname.includes("IncomingPhoneNumbers")).length, 0);
   });
+});
+
+test("the test call is recorded as running before it is placed, so a lost save cannot ring twice", { skip: databaseSkip }, async () => {
+  let during: string | undefined;
+  const watch = (inner: typeof fetch, pool: pg.Pool) =>
+    (async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).endsWith("/Calls.json")) {
+        during = (await pool.query("select status from provisioning_steps where step = 'test_call'")).rows[0]?.status;
+      }
+      return inner(input, init);
+    }) as typeof fetch;
+  await placed(async ({ pool, fake, id, deps }) => {
+    assert.equal(during, "running");
+    assert.equal(fake.calls.length, 1);
+    const step = await pool.query("select status, external_id from provisioning_steps where client_id = $1 and step = 'test_call'", [id]);
+    assert.equal(step.rows[0].status, "running");
+    assert.match(step.rows[0].external_id, /^CA/);
+    await startTestCall(pool, id, deps);
+    assert.equal(fake.calls.length, 1);
+  }, watch);
 });

@@ -186,3 +186,21 @@ test("live: six schools at once do not use up the database connections", { skip:
     else process.env.MAX_NUMBER_PURCHASES_PER_DAY = cap;
   }
 });
+
+test("live: a returning school is not given the old number that now sits in the pool", { skip: databaseSkip }, async () => {
+  await live(async ({ pool, fake, deps }) => {
+    const id = await submitted(pool);
+    // An earlier purchase for this school, since released and held in the pool, still carries its name on Twilio.
+    fake.numbers.push({ sid: "PNold", phone_number: "+441737000777", friendly_name: `amber-client-${id}`, trunk_sid: null });
+    await pool.query(
+      `insert into number_pool (e164, number_type, twilio_number_sid, twilio_bundle_sid, state)
+       values ('+441737000777', 'local', 'PNold', 'BUlocal', 'quarantine')`,
+    );
+    await runProvisioning(pool, id, deps);
+    assert.equal(await status(pool, id), "testing");
+    assert.equal(bought(fake).length, 1);
+    assert.equal((await number(pool, id)).e164, "+441737000001");
+    const old = await pool.query("select state from number_pool where e164 = '+441737000777'");
+    assert.equal(old.rows[0].state, "quarantine");
+  });
+});
