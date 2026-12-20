@@ -432,6 +432,7 @@ export async function defaultStripeMail(message: ReceptionistMail): Promise<void
     business: "receptionist",
     subject: message.subject,
     text: message.text,
+    ...(message.html ? { html: message.html } : {}),
     record: { type: "amber_billing" },
     logContext: { type: "amber_billing" },
   });

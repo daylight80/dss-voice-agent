@@ -5,8 +5,18 @@ import { joinCall } from "../../call-session.js";
 import type { CallerMemory } from "../../caller-memory.js";
 import { resolveToolPhone } from "../../caller-number.js";
 import { callerNameFromTools, publishCallSummary, summariseTranscript } from "../../call-summary.js";
-import { formatLondonDateTime } from "../../london-time.js";
+import { durationSeconds, formatLondonDateTime } from "../../london-time.js";
 import { receptionistConfig } from "../config.js";
+import { companionCallUrl, renderCallNotificationEmail } from "../companion/email.js";
+import { sendClientPush } from "../companion/push.js";
+import {
+  callReasonFor,
+  companionOutcome,
+  needsYouCopy,
+  turnsFromLines,
+  upsertCallTranscript,
+} from "../companion/transcripts.js";
+import { clientVoiceId } from "../companion/voices.js";
 import {
   finishCall,
   insertCallRow,
@@ -77,7 +87,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
     now: deps.now,
     profile: {
       speakerLabel: assistantName,
-      voice: deps.client.voice || "eve",
+      voice: clientVoiceId(deps.client),
       tools: limited ? CLIENT_TOOLS.filter((tool) => tool.name === "leave_message") : CLIENT_TOOLS,
       keyterms: deps.script.keyterms,
       replace: CLIENT_REPLACE,
@@ -103,6 +113,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
               callerNumber,
               memory,
               bankHolidays: receptionistConfig.bankHolidaysEnabled,
+              availabilityOverride: deps.client.availability_override,
             }),
       buildGreeting: (memory, now) =>
         limited ? limitedGreetingHint(schoolName, assistantName) : greetingForCall({ facts: deps.facts, now, memory }),
@@ -137,17 +148,47 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
         let emailed = false;
         if (!deps.isTest) {
           const note = details.consent_to_contact === true ? "" : "\nDualControl was not used because the caller did not agree to be contacted.";
+          const office = clientOfficeOpen(
+            now,
+            deps.facts,
+            receptionistConfig.bankHolidaysEnabled,
+            deps.client.availability_override,
+          );
+          const outcome = leadType === "message" || !office.open ? "out_of_hours_message" : "enquiry";
+          const callerName = clip(args.name, 200);
+          const summaryBits = [
+            callerName ? `${callerName} called ${deps.facts.school_name}.` : `A caller rang ${deps.facts.school_name}.`,
+            typeof details.interest === "string" ? String(details.interest) : "",
+            typeof details.message === "string" ? String(details.message) : "",
+            phone ? `The callback number is ${phone}.` : "",
+          ]
+            .filter(Boolean)
+            .join(" ");
+          const needs = needsYouCopy({ outcome, callerName, summary: summaryBits });
+          const mail = renderCallNotificationEmail({
+            receptionistName: deps.facts.assistant_name,
+            schoolName: deps.facts.school_name,
+            needsYouHeadline: needs.headline,
+            needsYouSummary: needs.summary,
+            phoneNumber: phone || callerNumber || "Unknown",
+            callReason: leadType === "callback" ? "Appointments" : outcome === "enquiry" ? "New enquiry" : "Out-of-hours message",
+            startedAt: now,
+            summaryHeadline: needs.headline,
+            summaryBody: `${summaryBits}${note}`.trim(),
+            openInAmberUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
+            viewCallUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
+          });
           try {
             await handoffLead(deps.pool, {
               leadId,
               clientId: deps.client.id,
               school: deps.facts.school_name,
               recipients: deps.facts.notify_emails,
-              subject: `New enquiry for ${deps.facts.school_name}: ${clip(args.name, 80) || "caller"}`,
-              text: `${leadEmailBody({
+              subject: mail.subject,
+              text: `${mail.text}\n\n${leadEmailBody({
                 school: deps.facts.school_name,
                 type: leadType,
-                name: clip(args.name, 200),
+                name: callerName,
                 phone,
                 area: details.area,
                 interest: details.interest,
@@ -157,7 +198,9 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
                 when: now,
                 consent: details.consent_to_contact === true,
               })}${note}`,
-              name: clip(args.name, 200),
+              html: mail.html,
+              emailEnabled: deps.client.email_notifications_enabled !== false,
+              name: callerName,
               phone,
               consent: details.consent_to_contact === true,
               linked: deps.client.dualcontrol_linked,
@@ -165,6 +208,20 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
               encryptionKey: deps.encryptionKey,
               fetchImpl,
             });
+            if (outcome === "enquiry" || outcome === "out_of_hours_message") {
+              await sendClientPush(
+                deps.pool,
+                deps.client.id,
+                {
+                  title: needs.headline,
+                  body: needs.summary,
+                  data: { leadId, callSid: meta.callId },
+                },
+                fetchImpl,
+              ).catch((err: unknown) => {
+                console.error(`[call ${meta.callId}] push failed`, err instanceof Error ? err.message : "error");
+              });
+            }
             const marked = await deps.pool.query<{ emailed_at: Date | null }>("select emailed_at from leads where id = $1", [leadId]);
             emailed = Boolean(marked.rows[0]?.emailed_at);
           } catch (err) {
@@ -204,7 +261,24 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
             notifyTo: deps.facts.notify_emails.join(", "),
             clientId: deps.client.id,
             mailBusiness: "receptionist",
-            sendEmail: !deps.isTest,
+            sendEmail: !deps.isTest && deps.client.email_notifications_enabled !== false,
+            buildEmail: ({ summary, callerName, callerNumber: number, startedAt: started }) => {
+              const outcome = companionOutcome(tools);
+              const needs = needsYouCopy({ outcome, callerName, summary });
+              return renderCallNotificationEmail({
+                receptionistName: assistantName,
+                schoolName,
+                needsYouHeadline: needs.headline,
+                needsYouSummary: needs.summary,
+                phoneNumber: number || "Unknown",
+                callReason: callReasonFor(outcome, tools),
+                startedAt: started,
+                summaryHeadline: needs.headline,
+                summaryBody: summary,
+                openInAmberUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
+                viewCallUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
+              });
+            },
             summarise: async (input) => {
               const summarised = await (deps.summarise ?? defaultSummarise)(input);
               return { ...summarised, summary: redactUnknownPrices(summarised.summary, allowedPence) };
@@ -212,6 +286,33 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
             persist: async (record) => {
               const minutes = billableMinutes(record.durationSeconds, deps.isTest || limited);
               const now = endedAt;
+              const outcome = companionOutcome(tools);
+              const callerName = callerNameFromTools(tools);
+              const needs = needsYouCopy({ outcome, callerName, summary: record.summary });
+              const lead = await deps.pool.query<{ phone: string | null; dualcontrol_status: string }>(
+                `select phone, dualcontrol_status from leads where client_id = $1 and call_id = (
+                   select id from calls where xai_call_id = $2
+                 ) order by created_at desc limit 1`,
+                [deps.client.id, meta.callId],
+              );
+              await upsertCallTranscript(deps.pool, {
+                clientId: deps.client.id,
+                callSid: meta.callId,
+                callerNumber,
+                callbackNumber: lead.rows[0]?.phone ?? callerNumber,
+                callReason: callReasonFor(outcome, tools),
+                outcome,
+                needsYouHeadline: needs.headline,
+                needsYouSummary: needs.summary,
+                summaryHeadline: needs.headline,
+                summaryBody: record.summary,
+                turns: turnsFromLines(redactedLines, assistantName),
+                dualcontrolSynced: lead.rows[0]?.dualcontrol_status === "sent",
+                startedAt: openedAt,
+                durationSeconds: durationSeconds(openedAt, endedAt),
+              }).catch((err: unknown) => {
+                console.error(`[call ${meta.callId}] could not store the companion transcript`, err);
+              });
               const alerts = await withTransaction(deps.pool, async (client) => {
                 await finishCall(client, {
                   xaiCallId: meta.callId,
@@ -278,7 +379,7 @@ async function transferToSchool(
   now: Date,
   fetchImpl: typeof fetch,
 ): Promise<Record<string, unknown>> {
-  const office = clientOfficeOpen(now, deps.facts, receptionistConfig.bankHolidaysEnabled);
+  const office = clientOfficeOpen(now, deps.facts, receptionistConfig.bankHolidaysEnabled, deps.client.availability_override);
   if (!office.open) {
     return {
       ok: false,

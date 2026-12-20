@@ -1,0 +1,180 @@
+import type pg from "pg";
+import { assistantNameError, cleanText, parseFacts, WEEKDAYS, type ClientFacts, type DayHours } from "../clients/facts.js";
+import { ownNumbers } from "../clients/repo.js";
+import { checkTransferNumber, transferRejectionMessage } from "../clients/transfer-number.js";
+import { receptionistConfig } from "../config.js";
+import { assertSpendingLimitPence, SpendingLimitError } from "../plans.js";
+import { isAvailabilityOverride, isVoiceId } from "./voices.js";
+
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export type SettingsPatch = {
+  voice_id?: unknown;
+  receptionist_name?: unknown;
+  availability_override?: unknown;
+  opening_hours?: unknown;
+  transfer_number?: unknown;
+  overage_spend_limit_gbp?: unknown;
+  push_notifications_enabled?: unknown;
+  email_notifications_enabled?: unknown;
+};
+
+export async function applyCompanionSettings(
+  pool: pg.Pool,
+  clientId: string,
+  patch: SettingsPatch,
+): Promise<{ ok: true } | { ok: false; errors: Record<string, string> }> {
+  const errors: Record<string, string> = {};
+  const current = await pool.query<{
+    assistant_name: string | null;
+    transfer_number: string | null;
+    facts: unknown;
+    voice_id: string;
+  }>("select assistant_name, transfer_number, facts, voice_id from clients where id = $1", [clientId]);
+  const row = current.rows[0];
+  if (!row) return { ok: false, errors: { form: "This school could not be found." } };
+
+  const parsed = parseFacts(row.facts);
+  const facts: Record<string, unknown> =
+    row.facts && typeof row.facts === "object" && !Array.isArray(row.facts)
+      ? { ...(row.facts as Record<string, unknown>) }
+      : {};
+
+  let voiceId: string | undefined;
+  if (patch.voice_id !== undefined) {
+    const value = typeof patch.voice_id === "string" ? patch.voice_id.trim().toLowerCase() : "";
+    if (!isVoiceId(value)) errors.voice_id = "Choose eve, sal, rex, leo or ara.";
+    else voiceId = value;
+  }
+
+  let receptionist: string | undefined;
+  if (patch.receptionist_name !== undefined) {
+    receptionist = cleanText(patch.receptionist_name, 20);
+    const nameError = assistantNameError(receptionist, receptionistConfig.reservedAssistantNames);
+    if (nameError) errors.receptionist_name = nameError;
+  }
+
+  let availability: string | undefined;
+  if (patch.availability_override !== undefined) {
+    const value = typeof patch.availability_override === "string" ? patch.availability_override.trim() : "";
+    if (!isAvailabilityOverride(value)) {
+      errors.availability_override = "Choose answering, on_lesson or out_of_hours.";
+    } else availability = value;
+  }
+
+  let hours: ClientFacts["opening_hours"] | undefined;
+  if (patch.opening_hours !== undefined) {
+    const checked = parseOpeningHours(patch.opening_hours);
+    if (!checked.ok) errors.opening_hours = checked.error;
+    else hours = checked.hours;
+  }
+
+  let transfer: string | null | undefined;
+  if (patch.transfer_number !== undefined) {
+    if (patch.transfer_number === null || patch.transfer_number === "") transfer = null;
+    else if (typeof patch.transfer_number !== "string") errors.transfer_number = "Enter a UK phone number.";
+    else {
+      const checked = checkTransferNumber(patch.transfer_number, {
+        ownNumbers: await ownNumbers(pool, clientId),
+        verifyOwnership: receptionistConfig.verifyTransferNumber,
+      });
+      if (!checked.ok) errors.transfer_number = transferRejectionMessage(checked.reason);
+      else transfer = checked.e164;
+    }
+  }
+
+  let spending: number | null | undefined;
+  if (patch.overage_spend_limit_gbp !== undefined) {
+    if (patch.overage_spend_limit_gbp === null) spending = null;
+    else if (typeof patch.overage_spend_limit_gbp !== "number" || !Number.isInteger(patch.overage_spend_limit_gbp)) {
+      errors.overage_spend_limit_gbp = "Enter a whole number of pounds from £0 to £100.";
+    } else {
+      try {
+        spending = assertSpendingLimitPence(patch.overage_spend_limit_gbp * 100);
+      } catch (err) {
+        errors.overage_spend_limit_gbp =
+          err instanceof SpendingLimitError ? err.message : "Enter a whole number of pounds from £0 to £100.";
+      }
+    }
+  }
+
+  let push: boolean | undefined;
+  if (patch.push_notifications_enabled !== undefined) {
+    if (typeof patch.push_notifications_enabled !== "boolean") {
+      errors.push_notifications_enabled = "Use true or false.";
+    } else push = patch.push_notifications_enabled;
+  }
+
+  let email: boolean | undefined;
+  if (patch.email_notifications_enabled !== undefined) {
+    if (typeof patch.email_notifications_enabled !== "boolean") {
+      errors.email_notifications_enabled = "Use true or false.";
+    } else email = patch.email_notifications_enabled;
+  }
+
+  if (Object.keys(errors).length) return { ok: false, errors };
+
+  if (receptionist) {
+    facts.assistant_name = receptionist;
+  }
+  if (hours) facts.opening_hours = hours;
+  if (transfer !== undefined) facts.transfer_number = transfer ?? undefined;
+
+  await pool.query(
+    `update clients set
+       voice_id = coalesce($2, voice_id),
+       voice = coalesce($2, voice),
+       assistant_name = coalesce($3, assistant_name),
+       availability_override = coalesce($4, availability_override),
+       transfer_number = case when $5::boolean then $6 else transfer_number end,
+       spending_limit_pence = case when $7::boolean then $8 else spending_limit_pence end,
+       push_notifications_enabled = coalesce($9, push_notifications_enabled),
+       email_notifications_enabled = coalesce($10, email_notifications_enabled),
+       facts = $11::jsonb,
+       updated_at = now()
+     where id = $1`,
+    [
+      clientId,
+      voiceId ?? null,
+      receptionist ?? null,
+      availability ?? null,
+      transfer !== undefined,
+      transfer ?? null,
+      spending !== undefined,
+      spending ?? null,
+      push ?? null,
+      email ?? null,
+      JSON.stringify(parsed.ok ? { ...parsed.facts, ...facts } : facts),
+    ],
+  );
+  return { ok: true };
+}
+
+function parseOpeningHours(
+  value: unknown,
+): { ok: true; hours: ClientFacts["opening_hours"] } | { ok: false; error: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return { ok: false, error: "Enter opening hours for each day." };
+  }
+  const source = value as Record<string, unknown>;
+  const hours = {} as ClientFacts["opening_hours"];
+  for (const day of WEEKDAYS) {
+    const entry = source[day];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return { ok: false, error: "Enter opening hours for each day." };
+    }
+    const record = entry as Record<string, unknown>;
+    if (record.closed === true) {
+      hours[day] = { closed: true };
+      continue;
+    }
+    if (record.closed !== false || typeof record.open !== "string" || typeof record.close !== "string") {
+      return { ok: false, error: "Enter opening hours for each day." };
+    }
+    if (!TIME.test(record.open) || !TIME.test(record.close) || record.open >= record.close) {
+      return { ok: false, error: "Opening hours must use 24-hour times, and close after open." };
+    }
+    hours[day] = { closed: false, open: record.open, close: record.close } satisfies DayHours;
+  }
+  return { ok: true, hours };
+}

@@ -21,6 +21,8 @@ export async function handoffLead(
     recipients: string[];
     subject: string;
     text: string;
+    html?: string;
+    emailEnabled?: boolean;
     name?: string;
     phone?: string;
     consent: boolean;
@@ -32,6 +34,9 @@ export async function handoffLead(
 ): Promise<void> {
   const addresses = input.recipients.map((item) => item.trim()).filter(Boolean);
   let emailed = false;
+  if (input.emailEnabled === false) {
+    addresses.length = 0;
+  }
   for (const to of addresses) {
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       try {
@@ -39,6 +44,7 @@ export async function handoffLead(
           business: "receptionist",
           subject: input.subject,
           text: input.text,
+          ...(input.html ? { html: input.html } : {}),
           record: { type: "lead", client: input.clientId, leadId: input.leadId },
           to,
           logContext: { type: "lead", client: input.clientId, attempt },

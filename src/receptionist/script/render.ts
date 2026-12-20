@@ -75,8 +75,9 @@ export function instructionsForCall(input: {
   callerNumber?: string;
   memory?: CallerMemory;
   bankHolidays: boolean;
+  availabilityOverride?: string;
 }): string {
-  const extras: string[] = [clientOfficeLine(input.now, input.facts, input.bankHolidays)];
+  const extras: string[] = [clientOfficeLine(input.now, input.facts, input.bankHolidays, input.availabilityOverride)];
   if (input.callerNumber) extras.push(callerNumberLine(input.callerNumber));
   if (input.callerNumber && input.memory) {
     const at = new Date(input.memory.calledAt);
@@ -89,7 +90,11 @@ export function clientOfficeOpen(
   now: Date,
   facts: ClientFacts,
   bankHolidays: boolean,
+  availabilityOverride?: string,
 ): { open: boolean; bankHoliday: boolean } {
+  if (availabilityOverride === "on_lesson" || availabilityOverride === "out_of_hours") {
+    return { open: false, bankHoliday: false };
+  }
   const clock = zonedClock(now, "Europe/London");
   const bankHoliday = bankHolidays && isBankHoliday(clock.isoDate, "england-and-wales");
   const day = facts.opening_hours[BY_WEEKDAY[clock.weekday] ?? "monday"];
@@ -127,8 +132,14 @@ function withCallerName(line: string, first: string): string {
   return `${line} ${named}`;
 }
 
-function clientOfficeLine(now: Date, facts: ClientFacts, bankHolidays: boolean): string {
-  const { open, bankHoliday } = clientOfficeOpen(now, facts, bankHolidays);
+function clientOfficeLine(now: Date, facts: ClientFacts, bankHolidays: boolean, availabilityOverride?: string): string {
+  if (availabilityOverride === "on_lesson") {
+    return "The instructor is on a lesson. The office is not taking live transfers. Take a message or book a callback.";
+  }
+  if (availabilityOverride === "out_of_hours") {
+    return "The office is currently closed. Take a message or book a callback.";
+  }
+  const { open, bankHoliday } = clientOfficeOpen(now, facts, bankHolidays, availabilityOverride);
   if (open) return "The office is currently open.";
   if (bankHoliday) return "The office is currently closed for a bank holiday.";
   return "The office is currently closed.";

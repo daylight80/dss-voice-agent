@@ -13,6 +13,10 @@ export type ClientRow = {
   contact_email: string;
   assistant_name: string | null;
   voice: string;
+  voice_id: string;
+  availability_override: string;
+  push_notifications_enabled: boolean;
+  email_notifications_enabled: boolean;
   transfer_number: string | null;
   notify_emails: string[];
   facts: ClientFacts | Record<string, unknown>;
@@ -73,7 +77,8 @@ export async function insertClient(
 
 export async function getClient(pool: pg.Pool, clientId: string): Promise<ClientRow | undefined> {
   const result = await pool.query<ClientRow>(
-    `select id, status, plan, school_name, contact_name, contact_email, assistant_name, voice,
+    `select id, status, plan, school_name, contact_name, contact_email, assistant_name, voice, voice_id,
+            availability_override, push_notifications_enabled, email_notifications_enabled,
             transfer_number, notify_emails, facts, dualcontrol_linked, retention_days,
             spending_limit_pence, trial_ends_at, trial_lapsed_at
      from clients where id = $1`,

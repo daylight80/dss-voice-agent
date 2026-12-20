@@ -197,6 +197,8 @@ type EmailMessage = {
   bcc?: string;
   /** Which sender and transport to use. Defaults from the record, otherwise DSS. */
   business?: MailBusiness;
+  /** Optional HTML body. Amber and Formula Jon leave this unset and stay plain text. */
+  html?: string;
 };
 
 export async function deliverEmail(
@@ -219,6 +221,7 @@ export async function deliverEmail(
         from: profile.from,
         subject,
         text: body,
+        ...(message.html ? { html: message.html } : {}),
         record,
       }),
     });
@@ -248,6 +251,7 @@ export async function deliverEmail(
       bcc,
       subject,
       text: body,
+      ...(message.html ? { html: message.html } : {}),
     });
     return { emailed: true, detail: bcc ? `SMTP to ${recipient} bcc ${bcc}` : `SMTP to ${recipient}` };
   }

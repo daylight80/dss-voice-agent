@@ -7,6 +7,7 @@ export type ReceptionistMail = {
   bcc?: string;
   subject: string;
   text: string;
+  html?: string;
 };
 
 export type ReceptionistRuntime = {
