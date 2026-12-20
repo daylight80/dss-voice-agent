@@ -54,7 +54,7 @@ test("onboarding uses a one-time link, escapes input, and submits to the thank-y
         const websiteHtml = await website.text();
         assert.equal(website.status, 200);
         assert.match(website.headers.get("content-security-policy") ?? "", /font-src 'self'/);
-        assert.match(websiteHtml, /\/amber\/static\/amber.css/);
+        assert.match(websiteHtml, /\/amber\/static\/amber\.css\?v=[0-9a-f]{12}/);
         assert.equal(websiteHtml.includes("fonts.googleapis.com"), false);
         const css = await fetch(`${base}/amber/static/amber.css`);
         const font = await fetch(`${base}/amber/static/urbanist-latin-400-normal.woff2`);
@@ -156,6 +156,14 @@ test("onboarding uses a one-time link, escapes input, and submits to the thank-y
         });
         assert.equal(done.status, 303);
         assert.equal(done.headers.get("location"), "https://example.test/thank-you");
+        const resubmitted = await fetch(`${base}/amber/onboarding/submit`, {
+          method: "POST",
+          headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ csrf, prices_confirmed: "yes", terms_accepted: "yes" }),
+          redirect: "manual",
+        });
+        assert.equal(resubmitted.status, 303);
+        assert.equal(resubmitted.headers.get("location"), "https://example.test/thank-you");
         const status = await pool.query<{ status: string }>("select status from clients where id = $1", [clientId]);
         assert.equal(status.rows[0].status, "awaiting_approval");
         const submitted = await pool.query(

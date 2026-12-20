@@ -57,7 +57,7 @@ test("decided defaults are used until an environment variable overrides them", (
   assert.equal(receptionistConfig.trialMinutes, 30);
   assert.equal(receptionistConfig.trialRequiresCard, false);
   assert.equal(receptionistConfig.numberPoolHoldDays, 30);
-  assert.equal(receptionistConfig.trialNumberHoldDays, 7);
+  assert.equal(receptionistConfig.trialNumberHoldDays, 1);
   assert.equal(receptionistConfig.paymentFailedGraceDays, 7);
   assert.equal(receptionistConfig.provisioningDryRun, true);
   assert.equal(receptionistConfig.verifyTransferNumber, false);

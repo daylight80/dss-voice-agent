@@ -14,6 +14,7 @@ import { escapeHtml, sendAmberPage } from "../web/html.js";
 import { requestCancelAtPeriodEnd } from "../stripe/billing.js";
 import { provisionAndTest } from "../provisioning/resume.js";
 import { eraseCaller, purgeExpired } from "./retention.js";
+import { addPoolNumber, listPoolNumbers, markPoolAvailable, updatePoolSecret } from "./pool.js";
 import type pg from "pg";
 
 const END = (tag: string) => "<" + "/" + tag + ">";
@@ -108,7 +109,14 @@ export async function handleAdmin(req: express.Request, res: express.Response, r
       send(res, 400, "Please try again", "<p>The form expired.</p>");
       return;
     }
-    await act(runtime, clientId, String(req.body?.action ?? ""), String(req.body?.value ?? ""), now);
+    const poolError = await actPool(runtime, req.body ?? {});
+    if (poolError) {
+      send(res, 400, "Number pool", `<p>${escapeHtml(poolError)}</p><p><a href="/amber/admin">Back to admin</a></p>`);
+      return;
+    }
+    if (!isPoolAction(String(req.body?.action ?? ""))) {
+      await act(runtime, clientId, String(req.body?.action ?? ""), String(req.body?.value ?? ""), now);
+    }
     res.redirect(303, clientId ? `/amber/admin/clients/${clientId}` : "/amber/admin");
     return;
   }
@@ -116,7 +124,49 @@ export async function handleAdmin(req: express.Request, res: express.Response, r
     await detail(res, runtime.pool, clientId, csrfToken(session.csrfSecret));
     return;
   }
-  await list(res, runtime.pool, csrfToken(session.csrfSecret));
+  await list(res, runtime, csrfToken(session.csrfSecret));
+}
+
+function isPoolAction(action: string): boolean {
+  return action === "add_pool" || action === "update_pool_secret" || action === "mark_pool_available";
+}
+
+async function actPool(runtime: ReceptionistRuntime, body: Record<string, unknown>): Promise<string | undefined> {
+  const action = String(body.action ?? "");
+  if (!isPoolAction(action)) return undefined;
+  if (action === "add_pool") {
+    const added = await addPoolNumber(runtime.pool, {
+      e164: String(body.e164 ?? ""),
+      numberType: String(body.number_type ?? ""),
+      twilioNumberSid: String(body.twilio_number_sid ?? ""),
+      xaiPhoneId: String(body.xai_phone_id ?? ""),
+      webhookSecret: String(body.webhook_secret ?? ""),
+      encryptionKey: runtime.encryptionKey,
+    });
+    if (!added.ok) return added.error;
+    await runtime.pool.query(
+      `insert into audit_log (actor, action, meta) values ('grant', 'pool_number_added', $1::jsonb)`,
+      [JSON.stringify({ pool_id: added.id })],
+    );
+    return undefined;
+  }
+  const poolId = String(body.pool_id ?? "");
+  if (action === "update_pool_secret") {
+    const updated = await updatePoolSecret(runtime.pool, poolId, String(body.webhook_secret ?? ""), runtime.encryptionKey);
+    if (!updated.ok) return updated.error;
+    await runtime.pool.query(
+      `insert into audit_log (actor, action, meta) values ('grant', 'pool_secret_updated', $1::jsonb)`,
+      [JSON.stringify({ pool_id: poolId })],
+    );
+    return undefined;
+  }
+  const marked = await markPoolAvailable(runtime.pool, poolId);
+  if (!marked.ok) return marked.error;
+  await runtime.pool.query(
+    `insert into audit_log (actor, action, meta) values ('grant', 'pool_marked_available', $1::jsonb)`,
+    [JSON.stringify({ pool_id: poolId })],
+  );
+  return undefined;
 }
 
 async function act(runtime: ReceptionistRuntime, clientId: string, action: string, value: string, now: Date): Promise<void> {
@@ -163,8 +213,8 @@ async function act(runtime: ReceptionistRuntime, clientId: string, action: strin
   );
 }
 
-async function list(res: express.Response, pool: pg.Pool, csrf: string): Promise<void> {
-  const rows = await pool.query<{ id: string; school_name: string | null; plan: string; status: string; e164: string | null; used: string }>(
+async function list(res: express.Response, runtime: ReceptionistRuntime, csrf: string): Promise<void> {
+  const rows = await runtime.pool.query<{ id: string; school_name: string | null; plan: string; status: string; e164: string | null; used: string }>(
     `select c.id, c.school_name, c.plan::text, c.status::text, n.e164,
             coalesce((select used_minutes from usage_periods u where u.client_id = c.id order by period_start desc limit 1), 0)::text as used
      from clients c
@@ -177,7 +227,63 @@ async function list(res: express.Response, pool: pg.Pool, csrf: string): Promise
         `<li><a href="/amber/admin/clients/${row.id}">${escapeHtml(row.school_name || "Unnamed school")}</a> ${escapeHtml(row.plan)} ${escapeHtml(row.status)} ${escapeHtml(row.e164 || "no number")} ${escapeHtml(row.used)} minutes</li>`,
     )
     .join("");
-  send(res, 200, "Schools", `${banner()}${settings()}<ul>${items || "<li>No schools yet.</li>"}</ul>${purgeForm(csrf)}`);
+  send(
+    res,
+    200,
+    "Schools",
+    `${banner()}${settings()}<ul>${items || "<li>No schools yet.</li>"}</ul>${await poolSection(runtime, csrf)}${purgeForm(csrf)}`,
+  );
+}
+
+async function poolSection(runtime: ReceptionistRuntime, csrf: string): Promise<string> {
+  const numbers = await listPoolNumbers(runtime.pool);
+  const base = receptionistConfig.publicBaseUrl;
+  const items = numbers
+    .map((row) => {
+      const webhook = `${base}/webhooks/xai/pool/${row.id}`;
+      const school = row.state === "assigned" ? row.school_name || "Assigned school" : "";
+      const held = row.state === "held" && row.held_until ? ` held until ${row.held_until.toISOString()}` : "";
+      const wired = row.pre_wired ? "pre-wired" : "not pre-wired";
+      return [
+        "<li>",
+        `${escapeHtml(row.e164)} ${escapeHtml(row.number_type)} ${escapeHtml(row.state)}`,
+        school ? ` ${escapeHtml(school)}` : "",
+        escapeHtml(held),
+        ` ${escapeHtml(wired)}`,
+        `<br>Webhook URL: <input readonly value="${escapeHtml(webhook)}" size="64">`,
+        `<form method="post" action="/amber/admin">`,
+        `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`,
+        `<input type="hidden" name="action" value="update_pool_secret">`,
+        `<input type="hidden" name="pool_id" value="${escapeHtml(row.id)}">`,
+        `<label>New webhook secret <input name="webhook_secret" type="password" autocomplete="off"></label>`,
+        `<button type="submit">Update webhook secret</button>`,
+        END("form"),
+        row.state === "assigned"
+          ? ""
+          : `<form method="post" action="/amber/admin"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><input type="hidden" name="action" value="mark_pool_available"><input type="hidden" name="pool_id" value="${escapeHtml(row.id)}"><button type="submit">Mark available</button>${END("form")}`,
+        "</li>",
+      ].join("");
+    })
+    .join("");
+  return [
+    "<h2>Number pool</h2>",
+    `<ul>${items || "<li>No pool numbers yet.</li>"}</ul>`,
+    `<form method="post" action="/amber/admin">`,
+    `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`,
+    `<input type="hidden" name="action" value="add_pool">`,
+    `<label for="e164">UK number (E.164)</label>`,
+    `<input id="e164" name="e164" required>`,
+    `<label for="number_type">Type</label>`,
+    `<select id="number_type" name="number_type"><option value="local">local</option><option value="mobile">mobile</option></select>`,
+    `<label for="twilio_number_sid">Twilio number SID (optional)</label>`,
+    `<input id="twilio_number_sid" name="twilio_number_sid">`,
+    `<label for="xai_phone_id">xAI phone ID (optional)</label>`,
+    `<input id="xai_phone_id" name="xai_phone_id">`,
+    `<label for="webhook_secret">xAI webhook secret</label>`,
+    `<input id="webhook_secret" name="webhook_secret" type="password" autocomplete="off" required>`,
+    `<button type="submit">Add pre-wired number</button>`,
+    END("form"),
+  ].join("");
 }
 
 async function detail(res: express.Response, pool: pg.Pool, clientId: string, csrf: string): Promise<void> {

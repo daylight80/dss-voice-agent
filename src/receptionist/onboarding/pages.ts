@@ -227,9 +227,16 @@ async function review(req: express.Request, res: express.Response, runtime: Rece
   ].join(""), { step: "review" });
 }
 
+const ALREADY_SUBMITTED = new Set(["details_submitted", "provisioning", "testing", "awaiting_approval", "active"]);
+
 async function submit(req: express.Request, res: express.Response, runtime: ReceptionistRuntime, session: ClientSession): Promise<void> {
   if (!csrfMatches(session.csrfSecret, String(req.body?.csrf ?? ""))) {
     send(res, 400, "Please try again", "<p>The form expired. Go back and try again.</p>", { step: "review" });
+    return;
+  }
+  const current = await runtime.pool.query<{ status: string }>("select status from clients where id = $1", [session.clientId]);
+  if (ALREADY_SUBMITTED.has(current.rows[0]?.status ?? "")) {
+    finishSubmit(res);
     return;
   }
   const draft = await loadDraft(runtime, session.clientId);
@@ -288,6 +295,10 @@ async function submit(req: express.Request, res: express.Response, runtime: Rece
   } catch (err) {
     console.error("[provisioning]", err instanceof Error ? err.message : "error");
   }
+  finishSubmit(res);
+}
+
+function finishSubmit(res: express.Response): void {
   const thanks = receptionistConfig.wpThankYouUrl;
   if (!thanks) {
     send(res, 200, "Thank you", `<p>Your details are saved. ${readySentence()}</p>`, { step: "done" });

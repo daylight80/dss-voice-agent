@@ -95,7 +95,7 @@ export const receptionistConfig = {
     return intEnv("FAILED_PAYMENT_NUMBER_HOLD_DAYS", 30, 0, 3650);
   },
   get trialNumberHoldDays(): number {
-    return intEnv("TRIAL_NUMBER_HOLD_DAYS", 7, 0, 3650);
+    return intEnv("TRIAL_NUMBER_HOLD_DAYS", 1, 0, 3650);
   },
   get numberPoolHoldDays(): number {
     return intEnv("NUMBER_POOL_HOLD_DAYS", 30, 0, 3650);

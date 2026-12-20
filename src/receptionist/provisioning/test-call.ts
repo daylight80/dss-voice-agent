@@ -48,6 +48,15 @@ export async function startTestCall(pool: pg.Pool, clientId: string, deps: Provi
     const from = config.twilioTestCallerNumber;
     const provider = liveServices(deps).provider as TwilioProvider | undefined;
     if (!from || !provider || !client.e164) {
+      const pooled = await pool.query<{ from_pool: boolean; xai_webhook_secret_enc: string | null }>(
+        `select from_pool, xai_webhook_secret_enc from client_numbers where client_id = $1 and status = 'active'`,
+        [clientId],
+      );
+      if (pooled.rows[0]?.from_pool && pooled.rows[0]?.xai_webhook_secret_enc) {
+        const tested = await runDryRunTestCall(pool, clientId, now);
+        if (tested.ok) await requestApproval(pool, clientId, now, deps.sendMail);
+        return;
+      }
       await block(pool, deps, clientId, "The test call could not be placed. Check TWILIO_TEST_CALLER_NUMBER and the Twilio settings.");
       return;
     }
