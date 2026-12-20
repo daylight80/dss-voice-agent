@@ -1,4 +1,5 @@
 import type express from "express";
+import { receptionistConfig } from "../config.js";
 
 /** Escape text that is placed in HTML. The default for every page. */
 export function escapeHtml(value: string): string {
@@ -10,44 +11,123 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-const HEADERS = {
-  "Content-Type": "text/html; charset=utf-8",
-  "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-  "Referrer-Policy": "same-origin",
-  "X-Content-Type-Options": "nosniff",
-};
+const STRIPE_FORM_ORIGINS = ["https://checkout.stripe.com", "https://billing.stripe.com"];
 
 /**
- * A short page. No third-party fonts or scripts. Onboarding styling, including
- * the self-hosted Urbanist files, arrives with the onboarding pages.
+ * Chromium applies form-action to redirect targets of a form POST.
+ * Allow only this site, the configured WordPress origins, and Stripe.
  */
-export function sendPage(
+export function amberContentSecurityPolicy(): string {
+  const origins = uniqueOrigins([
+    originOf(receptionistConfig.wpThankYouUrl),
+    originOf(receptionistConfig.wpProductUrl),
+    ...STRIPE_FORM_ORIGINS,
+  ]);
+  const formAction = ["'self'", ...origins].join(" ");
+  return `default-src 'self'; font-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action ${formAction}`;
+}
+
+export function amberPageHeaders(): Record<string, string> {
+  return {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Security-Policy": amberContentSecurityPolicy(),
+    "Referrer-Policy": "same-origin",
+    "X-Content-Type-Options": "nosniff",
+  };
+}
+
+export type AmberOnboardingStep = "website" | "details" | "review" | "done";
+
+export type AmberPageOptions = {
+  step?: AmberOnboardingStep;
+  headHtml?: string;
+};
+
+const STEPS: Array<{ id: AmberOnboardingStep; label: string }> = [
+  { id: "website", label: "Website" },
+  { id: "details", label: "Details" },
+  { id: "review", label: "Review" },
+  { id: "done", label: "Done" },
+];
+
+/** Shared Amber HTML: self-hosted Urbanist, brand header, optional onboarding steps. */
+export function amberPageHtml(title: string, bodyHtml: string, options: AmberPageOptions = {}): string {
+  const safeTitle = escapeHtml(title);
+  return [
+    "<!DOCTYPE html>",
+    '<html lang="en-GB">',
+    "<head>",
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<title>${safeTitle}</title>`,
+    '<link rel="stylesheet" href="/amber/static/amber.css">',
+    options.headHtml ?? "",
+    "</head>",
+    "<body>",
+    '<header class="site-header"><div class="site-header-inner"><p class="brand">Amber by Driving School Solutions</p></div></header>',
+    '<div class="page">',
+    '<main class="card">',
+    options.step ? stepList(options.step) : "",
+    `<h1>${safeTitle}</h1>`,
+    bodyHtml,
+    "</main>",
+    "</div>",
+    "</body>",
+    "</html>",
+  ].join("");
+}
+
+export function sendAmberPage(
   res: express.Response,
   status: number,
   title: string,
   bodyHtml: string,
+  options: AmberPageOptions = {},
 ): void {
-  const safeTitle = escapeHtml(title);
-  const html = `<!DOCTYPE html>
-<html lang="en-GB">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${safeTitle}</title>
-<style>
-  body { margin: 2rem; color: #0b3665; background: #fff; font: 18px/1.5 Georgia, serif; }
-  button { font: inherit; color: #fff; background: #0b3665; border: 0; padding: 0.6rem 1rem; }
-</style>
-</head>
-<body>
-<h1>${safeTitle}</h1>
-${bodyHtml}
-</body>
-</html>`;
-  res.status(status).set(HEADERS).send(html);
+  res.status(status).set(amberPageHeaders()).send(amberPageHtml(title, bodyHtml, options));
+}
+
+/**
+ * A short status page. Uses the same self-hosted Urbanist stylesheet as the
+ * rest of Amber.
+ */
+export function sendPage(res: express.Response, status: number, title: string, bodyHtml: string): void {
+  sendAmberPage(res, status, title, bodyHtml);
 }
 
 export function sendParagraphs(res: express.Response, status: number, title: string, paragraphs: string[]): void {
   const body = paragraphs.map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join("");
   sendPage(res, status, title, body);
+}
+
+function stepList(current: AmberOnboardingStep): string {
+  const currentIndex = STEPS.findIndex((step) => step.id === current);
+  const items = STEPS.map((step, index) => {
+    const state = index < currentIndex ? "is-complete" : index === currentIndex ? "is-current" : "";
+    const currentAttr = index === currentIndex ? ' aria-current="step"' : "";
+    return `<li class="${state}"${currentAttr}>${step.label}</li>`;
+  }).join("");
+  return `<ol class="steps" aria-label="Set-up progress">${items}</ol>`;
+}
+
+function originOf(raw: string): string | undefined {
+  if (!raw) return undefined;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
+    return url.origin;
+  } catch {
+    return undefined;
+  }
+}
+
+function uniqueOrigins(values: Array<string | undefined>): string[] {
+  const seen = new Set<string>();
+  const origins: string[] = [];
+  for (const value of values) {
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    origins.push(value);
+  }
+  return origins;
 }

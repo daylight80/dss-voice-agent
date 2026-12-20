@@ -64,6 +64,12 @@ test("onboarding uses a one-time link, escapes input, and submits to the thank-y
         assert.match(websiteHtml, /<label for="website_url">/);
         assert.match(websiteHtml, /pupils/);
         assert.match(websiteHtml, /Pro or Franchise/);
+        assert.match(websiteHtml, /Amber by Driving School Solutions/);
+        assert.match(websiteHtml, /Website/);
+        assert.match(websiteHtml, /Details/);
+        assert.match(websiteHtml, /Review/);
+        assert.match(websiteHtml, /Done/);
+        assert.equal(websiteHtml.includes("Georgia"), false);
         const csrf = websiteHtml.match(/name="csrf" value="([^"]+)"/)?.[1] ?? "";
 
         const skipped = await fetch(`${base}/amber/onboarding/website`, {
@@ -78,6 +84,8 @@ test("onboarding uses a one-time link, escapes input, and submits to the thank-y
         const detailsHtml = await detailsPage.text();
         assert.equal(detailsPage.status, 200);
         assert.match(detailsHtml, /<label for="contact_mobile">Mobile number<\/label>/);
+        assert.match(detailsHtml, /Amber by Driving School Solutions/);
+        assert.match(detailsHtml, /aria-current="step"/);
 
         const hostile = "<script>alert(1)</script>";
         const form = new URLSearchParams({
@@ -121,14 +129,24 @@ test("onboarding uses a one-time link, escapes input, and submits to the thank-y
         assert.equal(posted.status, 303);
         const review = await fetch(`${base}/amber/onboarding/review`, { headers: { cookie } });
         const reviewHtml = await review.text();
+        const reviewCsp = review.headers.get("content-security-policy") ?? "";
         assert.match(reviewHtml, /AI receptionist/);
         assert.match(reviewHtml, /no set-up fee/);
         assert.match(reviewHtml, /£40.00/);
         assert.match(reviewHtml, /Mobile number: 07700900123/);
         assert.match(reviewHtml, /Google Business Profile: https:\/\/maps.example\/place/);
         assert.match(reviewHtml, /Website: Not provided/);
+        assert.match(reviewHtml, /Areas covered/);
+        assert.match(reviewHtml, /Reigate/);
+        assert.match(reviewHtml, /Opening hours/);
+        assert.match(reviewHtml, /Monday: 09:00 to 17:00/);
+        assert.match(reviewHtml, /Saturday: Closed/);
+        assert.equal(reviewHtml.includes("school_name"), false);
+        assert.equal(reviewHtml.includes("opening_hours"), false);
         assert.equal(reviewHtml.includes(hostile), false);
         assert.match(reviewHtml, /&lt;script&gt;/);
+        assert.match(reviewCsp, /form-action 'self' https:\/\/example\.test/);
+        assert.match(reviewCsp, /https:\/\/billing\.stripe\.com/);
 
         const done = await fetch(`${base}/amber/onboarding/submit`, {
           method: "POST",
@@ -179,4 +197,98 @@ test("onboarding uses a one-time link, escapes input, and submits to the thank-y
     if (savedAdmin === undefined) delete process.env.ADMIN_EMAIL;
     else process.env.ADMIN_EMAIL = savedAdmin;
   }
+});
+
+test("details and review pages label website findings in plain English", { skip: databaseSkip }, async () => {
+  await withSchema(async (pool) => {
+    const clientId = await insertClient(pool, {
+      plan: "entry",
+      contactEmail: "sam@alpha.test",
+      contactName: "Sam",
+    });
+    await pool.query("update clients set onboarding_draft = $2::jsonb where id = $1", [
+      clientId,
+      JSON.stringify({
+        no_website: false,
+        website_url: "https://alpha.test/",
+        school_name: "Alpha",
+        areas: ["Reigate", "Redhill"],
+        opening_hours: {
+          monday: { closed: false, open: "09:00", close: "17:00" },
+          tuesday: { closed: true },
+          wednesday: { closed: true },
+          thursday: { closed: true },
+          friday: { closed: true },
+          saturday: { closed: true },
+          sunday: { closed: true },
+        },
+        checks: [
+          {
+            field: "school_name",
+            sourceUrl: "https://alpha.test/",
+            evidence: "Alpha",
+            confidence: "high",
+            note: "Found on your website",
+          },
+          {
+            field: "opening_hours",
+            sourceUrl: "https://alpha.test/hours",
+            evidence: "Monday 9 to 5",
+            confidence: "medium",
+            note: "Please check",
+          },
+          {
+            field: "phone",
+            sourceUrl: "https://alpha.test/contact",
+            evidence: "01737 000000",
+            confidence: "high",
+            note: "Found on your website",
+          },
+        ],
+      }),
+    ]);
+    const { token: csrfSecret } = newToken();
+    const session = await pool.query<{ id: string }>(
+      `insert into sessions (client_id, role, csrf_secret, expires_at) values ($1, 'client', $2, now() + interval '1 day') returning id`,
+      [clientId, csrfSecret],
+    );
+    const app = createApp({
+      receptionist: { enabled: true, pool, encryptionKey: testEncryptionKey() },
+    });
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    const cookie = `amber_session=${encodeURIComponent(session.rows[0].id)}`;
+    try {
+      const details = await fetch(`http://127.0.0.1:${port}/amber/onboarding`, { headers: { cookie } });
+      const detailsHtml = await details.text();
+      assert.equal(details.status, 200);
+      assert.match(detailsHtml, /School name/);
+      assert.match(detailsHtml, /Opening hours/);
+      assert.match(detailsHtml, /Phone/);
+      assert.match(detailsHtml, /Please check/);
+      assert.match(detailsHtml, /View source/);
+      assert.equal(detailsHtml.includes("I have checked opening_hours"), false);
+      assert.equal((detailsHtml.match(/Found on your website/g) ?? []).length <= 3, true);
+      assert.equal(detailsHtml.includes(">Found on your website</a>"), false);
+
+      const review = await fetch(`http://127.0.0.1:${port}/amber/onboarding/review`, { headers: { cookie } });
+      const reviewHtml = await review.text();
+      assert.equal(review.status, 200);
+      assert.match(reviewHtml, /School name: Found on your website/);
+      assert.match(reviewHtml, /Opening hours: Please check/);
+      assert.match(reviewHtml, /Phone: Found on your website/);
+      assert.match(reviewHtml, /Areas covered/);
+      assert.match(reviewHtml, /Reigate/);
+      assert.match(reviewHtml, /Redhill/);
+      assert.match(reviewHtml, /Monday: 09:00 to 17:00/);
+      assert.match(reviewHtml, /Tuesday: Closed/);
+      assert.equal(reviewHtml.includes("school_name"), false);
+      assert.equal(reviewHtml.includes("opening_hours"), false);
+      assert.equal(reviewHtml.includes(">phone<"), false);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+    }
+  });
 });

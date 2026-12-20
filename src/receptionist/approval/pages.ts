@@ -2,7 +2,7 @@ import type express from "express";
 import { receptionistConfig } from "../config.js";
 import { planByKey, formatMonthlyPrice } from "../plans.js";
 import type { ReceptionistRuntime } from "../runtime.js";
-import { escapeHtml } from "../web/html.js";
+import { escapeHtml, sendAmberPage } from "../web/html.js";
 import {
   approvalCsrf,
   approvalCsrfMatches,
@@ -130,23 +130,5 @@ async function sendWelcome(runtime: ReceptionistRuntime, clientId: string): Prom
 }
 
 function send(res: express.Response, status: number, title: string, body: string): void {
-  const html = [
-    "<!DOCTYPE html><html lang=\"en-GB\"><head><meta charset=\"utf-8\">",
-    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
-    `<title>${escapeHtml(title)}</title>`,
-    `<link rel="stylesheet" href="/amber/static/amber.css">`,
-    END("head"),
-    "<body><main>",
-    `<h1>${escapeHtml(title)}</h1>`,
-    body,
-    END("main"),
-    END("body"),
-    END("html"),
-  ].join("");
-  res.status(status).set({
-    "Content-Type": "text/html; charset=utf-8",
-    "Content-Security-Policy": "default-src 'self'; font-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-    "Referrer-Policy": "same-origin",
-    "X-Content-Type-Options": "nosniff",
-  }).send(html);
+  sendAmberPage(res, status, title, body);
 }

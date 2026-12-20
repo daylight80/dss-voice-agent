@@ -13,7 +13,7 @@ import { blockingChecks, prefillFromFacts, type OnboardingDraft } from "../scan/
 import type { KeptFact } from "../scan/rules.js";
 import { checkScanUrl } from "../scan/url-safety.js";
 import { provisionAndTest } from "../provisioning/resume.js";
-import { escapeHtml } from "../web/html.js";
+import { escapeHtml, sendAmberPage, type AmberOnboardingStep, type AmberPageOptions } from "../web/html.js";
 import { consumeMagicLink, csrfMatches, csrfToken, readClientSession, writeSessionCookie, type ClientSession } from "./session.js";
 
 const END = (tag: string) => "<" + "/" + tag + ">";
@@ -73,7 +73,7 @@ async function website(req: express.Request, res: express.Response, runtime: Rec
   let error = "";
   if (req.method === "POST") {
     if (!csrfMatches(session.csrfSecret, String(req.body?.csrf ?? ""))) {
-      send(res, 400, "Please try again", "<p>The form expired. Go back and try again.</p>");
+      send(res, 400, "Please try again", "<p>The form expired. Go back and try again.</p>", { step: "website" });
       return;
     }
     const gbp = String(req.body?.gbp_url ?? "").trim();
@@ -116,15 +116,15 @@ async function website(req: express.Request, res: express.Response, runtime: Rec
     "<p>We store that link for our records. We do not read Google pages.</p>",
     `<button type="submit" name="choice" value="scan">Scan my website</button>${END("form")}`,
     formOpen("/amber/onboarding/website", token),
-    `<button type="submit" name="choice" value="skip">I don't have a website, I'll type my details</button>${END("form")}`,
-  ].join(""));
+    `<button class="secondary" type="submit" name="choice" value="skip">I don't have a website, I'll type my details</button>${END("form")}`,
+  ].join(""), { step: "website" });
 }
 
 async function progress(req: express.Request, res: express.Response, runtime: ReceptionistRuntime, session: ClientSession): Promise<void> {
   const id = typeof req.query.id === "string" ? req.query.id : "";
   const status = id ? await scanStatus(runtime.pool, session.clientId, id) : undefined;
   if (!status) {
-    send(res, 404, "Scan", "<p>That scan was not found.</p>");
+    send(res, 404, "Scan", "<p>That scan was not found.</p>", { step: "website" });
     return;
   }
   const finished = ["done", "partial", "failed", "blocked"].includes(status.status);
@@ -134,12 +134,17 @@ async function progress(req: express.Request, res: express.Response, runtime: Re
       ? "We read your website. Please check the details."
       : "We couldn't read enough from your website, so please fill in your details below."
     : "This usually takes one to three minutes.";
-  send(res, 200, "Reading your website", [
-    finished ? "" : `<meta http-equiv="refresh" content="3">`,
-    `<p>${escapeHtml(message)}</p>`,
-    `<p><a href="/amber/onboarding">Skip and type my details</a></p>`,
-    finished ? `<p><a href="/amber/onboarding">Continue to your details</a></p>` : `<p><a href="/amber/onboarding/scan?id=${escapeHtml(id)}">Refresh</a></p>`,
-  ].join(""));
+  send(
+    res,
+    200,
+    "Reading your website",
+    [
+      `<p>${escapeHtml(message)}</p>`,
+      `<p><a href="/amber/onboarding">Skip and type my details</a></p>`,
+      finished ? `<p><a href="/amber/onboarding">Continue to your details</a></p>` : `<p><a href="/amber/onboarding/scan?id=${escapeHtml(id)}">Refresh</a></p>`,
+    ].join(""),
+    { step: "website", headHtml: finished ? "" : `<meta http-equiv="refresh" content="3">` },
+  );
 }
 
 async function details(req: express.Request, res: express.Response, runtime: ReceptionistRuntime, session: ClientSession): Promise<void> {
@@ -151,7 +156,7 @@ async function details(req: express.Request, res: express.Response, runtime: Rec
   let errors: Record<string, string> = {};
   if (req.method === "POST") {
     if (!csrfMatches(session.csrfSecret, String(req.body?.csrf ?? ""))) {
-      send(res, 400, "Please try again", "<p>The form expired. Go back and try again.</p>");
+      send(res, 400, "Please try again", "<p>The form expired. Go back and try again.</p>", { step: "details" });
       return;
     }
     applyBody(draft, req.body ?? {});
@@ -173,7 +178,7 @@ async function details(req: express.Request, res: express.Response, runtime: Rec
       }
     }
   }
-  send(res, 200, "Your details", formHtml(draft, errors, csrfToken(session.csrfSecret), runtime.now?.() ?? new Date()));
+  send(res, 200, "Your details", formHtml(draft, errors, csrfToken(session.csrfSecret), runtime.now?.() ?? new Date()), { step: "details" });
 }
 
 async function review(req: express.Request, res: express.Response, runtime: ReceptionistRuntime, session: ClientSession): Promise<void> {
@@ -187,8 +192,10 @@ async function review(req: express.Request, res: express.Response, runtime: Rece
   });
   const prices = (draft.prices ?? []).map((price) => `<li>${escapeHtml(price.label)}: £${(price.amount_pence / 100).toFixed(2)}</li>`).join("");
   const sources = draft.checks
-    .map((check) => `<li>${escapeHtml(check.field)}: ${escapeHtml(check.note)}${check.sourceUrl ? ` <a href="${escapeHtml(check.sourceUrl)}">Source</a>` : ""}</li>`)
+    .map((check) => `<li>${escapeHtml(fieldLabel(check.field))}: ${escapeHtml(check.note)}${check.sourceUrl ? ` <a href="${escapeHtml(check.sourceUrl)}">View source</a>` : ""}</li>`)
     .join("");
+  const areas = (draft.areas ?? []).map((area) => `<li>${escapeHtml(area)}</li>`).join("");
+  const hours = WEEKDAYS.map((day) => `<li>${weekdayLabel(day)}: ${escapeHtml(hoursSummary(draft, day))}</li>`).join("");
   const dual = draft.uses_dualcontrol
     ? "You asked to copy enquiries to DualControl. That needs a DualControl Pro or Franchise plan."
     : "Email is always used. DualControl is optional and needs a Pro or Franchise plan. A Starter plan does not stop the email.";
@@ -208,29 +215,31 @@ async function review(req: express.Request, res: express.Response, runtime: Rece
       .map((line) => `<li>${escapeHtml(line)}</li>`)
       .join("")}</ul>`,
     `<p>Transfer number: ${escapeHtml(draft.transfer_number || "None")}</p>`,
+    `<h2>Areas covered</h2><ul>${areas || "<li>None listed.</li>"}</ul>`,
+    `<h2>Opening hours</h2><ul>${hours}</ul>`,
     `<ul>${prices || "<li>No prices confirmed. The receptionist will not quote a price.</li>"}</ul>`,
-    `<ul>${sources}</ul>`,
+    sources ? `<h2>Details found on your website</h2><ul>${sources}</ul>` : "",
     `<p><a href="/amber/onboarding">Change something</a></p>`,
     formOpen("/amber/onboarding/submit", csrfToken(session.csrfSecret)),
     `<label for="prices_confirmed"><input id="prices_confirmed" type="checkbox" name="prices_confirmed" value="yes"> I confirm these prices</label>`,
     `<label for="terms_accepted"><input id="terms_accepted" type="checkbox" name="terms_accepted" value="yes"> I accept the terms</label>`,
     `<button type="submit">Confirm and submit</button>${END("form")}`,
-  ].join(""));
+  ].join(""), { step: "review" });
 }
 
 async function submit(req: express.Request, res: express.Response, runtime: ReceptionistRuntime, session: ClientSession): Promise<void> {
   if (!csrfMatches(session.csrfSecret, String(req.body?.csrf ?? ""))) {
-    send(res, 400, "Please try again", "<p>The form expired. Go back and try again.</p>");
+    send(res, 400, "Please try again", "<p>The form expired. Go back and try again.</p>", { step: "review" });
     return;
   }
   const draft = await loadDraft(runtime, session.clientId);
   if (req.body?.prices_confirmed !== "yes" || req.body?.terms_accepted !== "yes") {
-    send(res, 400, "Check these details", `<p>Tick to confirm the prices and the terms.</p><p><a href="/amber/onboarding/review">Back</a></p>`);
+    send(res, 400, "Check these details", `<p>Tick to confirm the prices and the terms.</p><p><a href="/amber/onboarding/review">Back</a></p>`, { step: "review" });
     return;
   }
   const parsed = parseFacts(buildFacts(draft), { reservedNames: receptionistConfig.reservedAssistantNames });
   if (!parsed.ok || blockingChecks(draft, new Set(draft.confirmed ?? [])).length > 0) {
-    send(res, 400, "Check these details", `<p>Some details still need attention.</p><p><a href="/amber/onboarding">Change something</a></p>`);
+    send(res, 400, "Check these details", `<p>Some details still need attention.</p><p><a href="/amber/onboarding">Change something</a></p>`, { step: "review" });
     return;
   }
   const key = draft.dualcontrol_key?.trim() ?? "";
@@ -281,7 +290,7 @@ async function submit(req: express.Request, res: express.Response, runtime: Rece
   }
   const thanks = receptionistConfig.wpThankYouUrl;
   if (!thanks) {
-    send(res, 200, "Thank you", `<p>Your details are saved. ${readySentence()}</p>`);
+    send(res, 200, "Thank you", `<p>Your details are saved. ${readySentence()}</p>`, { step: "done" });
     return;
   }
   res.redirect(303, thanks);
@@ -306,10 +315,11 @@ function formHtml(draft: Draft, errors: Record<string, string>, token: string, n
   }).join("");
   const checks = draft.checks
     .map((check) => {
+      const label = fieldLabel(check.field);
       const must = check.confidence === "low" || check.flag;
-      const box = must ? ` <label><input type="checkbox" name="checked" value="${escapeHtml(check.field)}"> I have checked ${escapeHtml(check.field)}</label>` : "";
-      const link = check.sourceUrl ? ` <a href="${escapeHtml(check.sourceUrl)}">Found on your website</a>` : "";
-      return `<p>${escapeHtml(check.note)}${box}${link}</p>`;
+      const box = must ? ` <label><input type="checkbox" name="checked" value="${escapeHtml(check.field)}"> I have checked ${escapeHtml(label)}</label>` : "";
+      const link = check.sourceUrl ? ` <a href="${escapeHtml(check.sourceUrl)}">View source</a>` : "";
+      return `<p><strong>${escapeHtml(label)}:</strong> ${escapeHtml(check.note)}${box}${link}</p>`;
     })
     .join("");
   return [
@@ -344,7 +354,7 @@ function formHtml(draft: Draft, errors: Record<string, string>, token: string, n
     `<label><input type="checkbox" name="uses_dualcontrol" value="yes"${draft.uses_dualcontrol ? " checked" : ""}> Copy enquiries to DualControl</label>`,
     "<p>DualControl copying needs a DualControl Pro or Franchise plan. A Starter plan does not stop the email.</p>",
     labelled("dualcontrol_key", "DualControl form key, if you have one", "text", ""),
-    `<button type="submit" name="go" value="save">Save draft</button>`,
+    `<button class="secondary" type="submit" name="go" value="save">Save draft</button>`,
     `<button type="submit" name="go" value="review">Check these details</button>${END("form")}`,
   ].join("");
 }
@@ -514,28 +524,50 @@ function hoursOf(draft: Draft, day: Weekday): { closed?: boolean; open?: string;
   return hours?.[day];
 }
 
+function hoursSummary(draft: Draft, day: Weekday): string {
+  const value = hoursOf(draft, day);
+  if (!value || value.closed !== false) return "Closed";
+  return `${value.open ?? ""} to ${value.close ?? ""}`;
+}
+
+function weekdayLabel(day: Weekday): string {
+  return day.slice(0, 1).toUpperCase() + day.slice(1);
+}
+
+const FIELD_LABELS: Record<string, string> = {
+  school_name: "School name",
+  contact_name: "Your name",
+  contact_email: "Email",
+  contact_mobile: "Mobile number",
+  assistant_name: "Receptionist name",
+  areas: "Areas covered",
+  lesson_types: "Lesson types",
+  prices: "Prices",
+  opening_hours: "Opening hours",
+  transfer_number: "Transfer number",
+  notify_emails: "Email addresses for enquiries",
+  instructors: "Instructors",
+  faqs: "FAQs",
+  website_url: "Website",
+  gbp_url: "Google Business Profile",
+  phone: "Phone",
+  email: "Email",
+};
+
+function fieldLabel(field: string): string {
+  return FIELD_LABELS[field] ?? field.replace(/_/g, " ").replace(/^\w/, (letter) => letter.toUpperCase());
+}
+
 function closedWeek(): Record<Weekday, { closed: true }> {
   return { monday: { closed: true }, tuesday: { closed: true }, wednesday: { closed: true }, thursday: { closed: true }, friday: { closed: true }, saturday: { closed: true }, sunday: { closed: true } };
 }
 
-function send(res: express.Response, status: number, title: string, body: string): void {
-  const html = [
-    "<!DOCTYPE html><html lang=\"en-GB\"><head><meta charset=\"utf-8\">",
-    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
-    `<title>${escapeHtml(title)}</title>`,
-    `<link rel="stylesheet" href="/amber/static/amber.css">`,
-    END("head"),
-    "<body><main>",
-    `<h1>${escapeHtml(title)}</h1>`,
-    body,
-    END("main"),
-    END("body"),
-    END("html"),
-  ].join("");
-  res.status(status).set({
-    "Content-Type": "text/html; charset=utf-8",
-    "Content-Security-Policy": "default-src 'self'; font-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-    "Referrer-Policy": "same-origin",
-    "X-Content-Type-Options": "nosniff",
-  }).send(html);
+function send(
+  res: express.Response,
+  status: number,
+  title: string,
+  body: string,
+  options: AmberPageOptions & { step?: AmberOnboardingStep } = {},
+): void {
+  sendAmberPage(res, status, title, body, options);
 }

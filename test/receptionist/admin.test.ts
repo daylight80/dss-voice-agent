@@ -65,7 +65,11 @@ test("only an admin link opens the admin pages, and secrets are not shown", { sk
           (await pool.query<{ id: string }>("select id from sessions where role = 'client'")).rows[0].id,
         )}`;
         const denied = await fetch(`${base}/amber/admin`, { headers: { cookie: clientCookie } });
-        assert.equal(denied.status, 404);
+        const deniedHtml = await denied.text();
+        assert.equal(denied.status, 200);
+        assert.match(deniedHtml, /Send sign-in link/);
+        assert.equal(deniedHtml.includes("Schools"), false);
+        assert.equal(deniedHtml.includes("webhook-secret-value"), false);
 
         const opened = await fetch(`${base}/amber/admin/magic?t=${encodeURIComponent(token!)}`, { redirect: "manual" });
         assert.equal(opened.status, 302);
