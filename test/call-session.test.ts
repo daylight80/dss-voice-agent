@@ -280,14 +280,14 @@ test("every call is summarised once, tools still email, and the caller number is
     assert.equal(toolMails.length, 1);
     assert.match(String(toolMails[0].body.text), /Phone: \+447700900687/);
 
-    const calls = (await fs.readFile(path.join(dir, "calls.jsonl"), "utf8")).trim().split("\n");
+    const calls = (await fs.readFile(path.join(dir, "dss/calls.jsonl"), "utf8")).trim().split("\n");
     assert.equal(calls.length, 1);
     const saved = JSON.parse(calls[0]) as { callerName?: string; callerNumber?: string; type?: string };
     assert.equal(saved.type, "call_summary");
     assert.equal(saved.callerName, "Jane Smith");
     assert.equal(saved.callerNumber, "+447700900687");
 
-    const leads = JSON.parse((await fs.readFile(path.join(dir, "leads.jsonl"), "utf8")).trim()) as { phone?: string };
+    const leads = JSON.parse((await fs.readFile(path.join(dir, "dss/leads.jsonl"), "utf8")).trim()) as { phone?: string };
     assert.equal(leads.phone, "+447700900687");
 
     const again = fakeSocket();
@@ -334,7 +334,7 @@ test("a caller who says nothing still produces one summary email", async () => {
     assert.equal(posts[0].subject, "Amber call summary: unknown number at 13:03");
     assert.match(String(posts[0].text), /No speech was captured/);
     assert.match(String(posts[0].text), /Outcome: None/);
-    const saved = JSON.parse(await fs.readFile(path.join(dir, "calls.jsonl"), "utf8")) as { summarySource?: string };
+    const saved = JSON.parse(await fs.readFile(path.join(dir, "dss/calls.jsonl"), "utf8")) as { summarySource?: string };
     assert.equal(saved.summarySource, "fallback");
   } finally {
     globalThis.fetch = original;
@@ -373,7 +373,7 @@ test("a failed lead email is not reported to the caller as a failed save", async
     const result = JSON.parse((out!.item as { output: string }).output) as { ok: boolean; emailed: boolean };
     assert.equal(result.ok, true);
     assert.equal(result.emailed, false);
-    assert.match(await fs.readFile(path.join(dir, "leads.jsonl"), "utf8"), /Please ring me/);
+    assert.match(await fs.readFile(path.join(dir, "dss/leads.jsonl"), "utf8"), /Please ring me/);
     ws.emit("close", 1000, Buffer.from(""));
   } finally {
     spy.mock.restore();

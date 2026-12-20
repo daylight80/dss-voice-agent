@@ -2,7 +2,8 @@ import express from "express";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { config } from "./config.js";
-import { verifyXaiWebhookAny } from "./webhook-verify.js";
+import { copyLegacyBusinessData } from "./data-layout.js";
+import { verifyIncomingBusinessWebhook } from "./webhook-verify.js";
 import { joinCall } from "./call-session.js";
 import { callerNumberFrom } from "./caller-number.js";
 import { hasEmailConfigured } from "./notify.js";
@@ -64,13 +65,18 @@ export function createApp(options?: AppOptions): express.Express {
     };
 
     try {
-      const secrets = [config.xaiWebhookSecret()];
-      const formulaJonSecret = config.formulaJonWebhookSecret;
-      if (formulaJonSecret && formulaJonSecret !== secrets[0]) secrets.push(formulaJonSecret);
-      event = verifyXaiWebhookAny(
+      event = verifyIncomingBusinessWebhook(
         rawBody,
         req.headers as Record<string, string | string[] | undefined>,
-        secrets,
+        {
+          dssSecret: config.dssWebhookSecret(),
+          formulaJonSecret: config.formulaJonWebhookSecret,
+          isFormulaJonEvent: (verified) => {
+            const dialled = callerNumberFrom(sipHeader(verified, "to"));
+            const formulaJon = config.formulaJonTwilioNumber;
+            return Boolean(dialled && formulaJon && dialled === formulaJon);
+          },
+        },
       ) as typeof event;
     } catch (err) {
       console.error("[webhook] signature verification failed", err);
@@ -123,6 +129,14 @@ export function createApp(options?: AppOptions): express.Express {
   return app;
 }
 
+function sipHeader(event: unknown, name: string): string | undefined {
+  const data = (event as { data?: { sip_headers?: Array<{ name?: string; value?: string }> } } | null)?.data;
+  const headers = data?.sip_headers;
+  if (!Array.isArray(headers)) return undefined;
+  const found = headers.find((header) => header?.name?.toLowerCase() === name);
+  return typeof found?.value === "string" ? found.value : undefined;
+}
+
 function isDirectRun(): boolean {
   const entry = process.argv[1];
   if (!entry) return false;
@@ -138,6 +152,10 @@ if (isDirectRun()) {
 }
 
 async function start(): Promise<void> {
+  await copyLegacyBusinessData(config.dataDir).catch((err: unknown) => {
+    console.error("[data] could not copy legacy files into business folders", err);
+  });
+
   let receptionist: ReceptionistRuntime | undefined;
   if (receptionistConfig.enabled) {
     try {
@@ -198,8 +216,10 @@ async function start(): Promise<void> {
         "Email not configured — leads will be written to DATA_DIR only. Set EMAIL_WEBHOOK_URL or SMTP_* + NOTIFY_TO_EMAIL.",
       );
     }
-    if (!config.leadsReadToken) {
+    if (!config.dssLeadsReadToken) {
       console.warn("LEADS_READ_TOKEN is not set — GET /mirra/leads stays closed.");
+    } else if (!config.formulaJonLeadsReadToken) {
+      console.warn("FORMULA_JON_LEADS_READ_TOKEN is not set — GET /adi/leads stays closed.");
     }
     startPersonalDataRetention();
   });

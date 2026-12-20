@@ -19,6 +19,7 @@ import { cardRefusal, contactFallback, lengthLimitMessage, mirraInstructions, ra
 import { saveMirraEnquiry } from "./mirra-enquiry.js";
 import { mirraWidgetJs } from "./mirra-widget.js";
 import { MirraModelError } from "./mirra-xai.js";
+import { DSS_LEADS_FILE } from "./data-layout.js";
 import { LEAD_SOURCES, LEAD_TYPES, listLeads, type LeadSource, type LeadType } from "./notify.js";
 
 export type MirraRuntime = ChatDeps & {
@@ -41,6 +42,12 @@ export type ChatMount = {
   tools?: readonly unknown[];
   /** "mirra" keeps phone and Mirra lines and skips other clients. */
   leadsClient: string;
+  /** Bearer token for GET .../leads. Empty keeps the endpoint closed. */
+  leadsToken: () => string;
+  /** Lead files relative to DATA_DIR. Defaults to the DSS file. */
+  leadsFiles?: () => string[];
+  /** ADI merges the chat file with the legacy root file and drops duplicates. */
+  leadsDedupe?: boolean;
   ratePrefix: string;
   previewHtml?: () => string;
 };
@@ -62,6 +69,8 @@ const MIRRA_MOUNT: ChatMount = {
     lengthLimitMessage,
   },
   leadsClient: "mirra",
+  leadsToken: () => config.dssLeadsReadToken,
+  leadsFiles: () => [DSS_LEADS_FILE],
   ratePrefix: "MIRRA",
 };
 
@@ -167,7 +176,7 @@ export function createChatRouter(mount: ChatMount, runtime: MirraRuntime = {}): 
       return;
     }
 
-    const token = config.leadsReadToken;
+    const token = mount.leadsToken();
     if (!token) {
       res.status(503).json({ error: "LEADS_READ_TOKEN is not configured" });
       return;
@@ -209,6 +218,8 @@ export function createChatRouter(mount: ChatMount, runtime: MirraRuntime = {}): 
       since,
       limit,
       client: mount.leadsClient,
+      files: mount.leadsFiles?.() ?? [DSS_LEADS_FILE],
+      dedupe: mount.leadsDedupe,
     });
     res.json({ ok: true, count: leads.length, leads });
   });

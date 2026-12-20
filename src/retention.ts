@@ -11,28 +11,72 @@ import {
   memoryName,
   memoryNumbers,
 } from "./caller-memory.js";
-import { FORMULA_JON_CALLS_FILE, FORMULA_JON_LEADS_FILE, FORMULA_JON_NAMES_FILE } from "./formula-jon-store.js";
+import {
+  CALLS_FILE,
+  CHAT_LEADS_FILE,
+  DSS_DIR,
+  FORMULA_JON_DIR,
+  LEADS_FILE,
+  LEGACY_FORMULA_JON_CALLS_FILE,
+  LEGACY_FORMULA_JON_LEADS_FILE,
+  LEGACY_FORMULA_JON_NAMES_FILE,
+  NAMES_FILE,
+  RETENTION_META_FILE,
+} from "./data-layout.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const CALLS_FILE = "calls.jsonl";
-const LEADS_FILE = "leads.jsonl";
-const META_FILE = "retention-meta.json";
 const KNOWN_FILES = new Set([
   CALLS_FILE,
   LEADS_FILE,
   CALLER_NAMES_FILE,
-  FORMULA_JON_CALLS_FILE,
-  FORMULA_JON_LEADS_FILE,
-  FORMULA_JON_NAMES_FILE,
-  META_FILE,
+  CHAT_LEADS_FILE,
+  LEGACY_FORMULA_JON_CALLS_FILE,
+  LEGACY_FORMULA_JON_LEADS_FILE,
+  LEGACY_FORMULA_JON_NAMES_FILE,
+  RETENTION_META_FILE,
+  DSS_DIR,
+  FORMULA_JON_DIR,
   ".gitkeep",
 ]);
 
-/** Each receptionist has its own call file, lead file and name memory. */
-const RETENTION_STORES = [
-  { calls: CALLS_FILE, leads: LEADS_FILE, names: CALLER_NAMES_FILE },
-  { calls: FORMULA_JON_CALLS_FILE, leads: FORMULA_JON_LEADS_FILE, names: FORMULA_JON_NAMES_FILE },
-] as const;
+type BusinessScope = "dss" | "formula_jon";
+
+type StoreDef = {
+  calls: string;
+  leads: readonly string[];
+  names: string;
+  scope: BusinessScope;
+  /** Lead files that expire without feeding caller-name memory. */
+  namelessLeads: ReadonlySet<string>;
+};
+
+/** Legacy root files stay on the shared period. Business folders use their own. */
+const LEGACY_STORES: readonly StoreDef[] = [
+  { calls: CALLS_FILE, leads: [LEADS_FILE], names: NAMES_FILE, scope: "dss", namelessLeads: new Set() },
+  {
+    calls: LEGACY_FORMULA_JON_CALLS_FILE,
+    leads: [LEGACY_FORMULA_JON_LEADS_FILE],
+    names: LEGACY_FORMULA_JON_NAMES_FILE,
+    scope: "formula_jon",
+    namelessLeads: new Set(),
+  },
+];
+
+const DSS_STORE: StoreDef = {
+  calls: CALLS_FILE,
+  leads: [LEADS_FILE],
+  names: NAMES_FILE,
+  scope: "dss",
+  namelessLeads: new Set(),
+};
+
+const FORMULA_JON_STORE: StoreDef = {
+  calls: CALLS_FILE,
+  leads: [LEADS_FILE, CHAT_LEADS_FILE],
+  names: NAMES_FILE,
+  scope: "formula_jon",
+  namelessLeads: new Set([CHAT_LEADS_FILE]),
+};
 
 export const RETENTION_INTERVAL_MS = DAY_MS;
 
@@ -107,11 +151,19 @@ const EMPTY: PurgeResult = {
  */
 export async function purgePersonalData(options?: PurgeOptions): Promise<PurgeResult> {
   const now = options?.now ?? new Date();
-  const days =
+  const legacyDays =
     options?.retentionDays == null ? config.dataRetentionDays : parseRetentionDays(String(options.retentionDays));
+  const dssDays = options?.retentionDays == null ? config.dssDataRetentionDays : legacyDays;
+  const formulaJonDays = options?.retentionDays == null ? config.formulaJonDataRetentionDays : legacyDays;
   const dataDir = options?.dataDir ?? config.dataDir;
-  const result = await withDataLock(() => purgeLocked(dataDir, now, days, options?.afterRead));
-  console.log(formatPurgeLog(result, days));
+  const result = await withDataLock(() =>
+    purgeLocked(dataDir, now, { legacyDays, dssDays, formulaJonDays }, options?.afterRead),
+  );
+  let line = formatPurgeLog(result, legacyDays);
+  if (dssDays !== legacyDays || formulaJonDays !== legacyDays) {
+    line += `; dss ${formatDays(dssDays)} days, formula-jon ${formatDays(formulaJonDays)} days`;
+  }
+  console.log(line);
   return result;
 }
 
@@ -183,14 +235,28 @@ export function startPersonalDataRetention(options?: {
     },
   };
   active = controller;
-  console.log(`[retention] personal data retention is ${formatDays(config.dataRetentionDays)} days`);
+  const dssDays = config.dssDataRetentionDays;
+  const formulaJonDays = config.formulaJonDataRetentionDays;
+  let started = `[retention] personal data retention is ${formatDays(config.dataRetentionDays)} days`;
+  if (dssDays !== config.dataRetentionDays || formulaJonDays !== config.dataRetentionDays) {
+    started += `; dss ${formatDays(dssDays)} days, formula-jon ${formatDays(formulaJonDays)} days`;
+  }
+  console.log(started);
   return controller;
 }
+
+type RetentionDays = { legacyDays: number; dssDays: number; formulaJonDays: number };
+
+type LocationDef = {
+  dir: string;
+  days: number;
+  stores: readonly StoreDef[];
+};
 
 async function purgeLocked(
   dataDir: string,
   now: Date,
-  days: number,
+  days: RetentionDays,
   afterRead?: () => Promise<void> | void,
 ): Promise<PurgeResult> {
   const result: PurgeResult = { ...EMPTY };
@@ -205,72 +271,122 @@ async function purgeLocked(
     throw new Error("Data path is not a directory");
   }
 
-  result.tempFilesRemoved = await removeStaleTemps(dataDir);
-
-  const metaPath = path.join(dataDir, META_FILE);
-  const [stores, meta] = await Promise.all([
-    Promise.all(
-      RETENTION_STORES.map(async (store) => ({
-        store,
-        callsPath: path.join(dataDir, store.calls),
-        leadsPath: path.join(dataDir, store.leads),
-        namesPath: path.join(dataDir, store.names),
-        calls: await readLines(path.join(dataDir, store.calls)),
-        leads: await readLines(path.join(dataDir, store.leads)),
-        existingNames: await readNameFile(path.join(dataDir, store.names)),
-      })),
-    ),
-    readMeta(metaPath),
-  ]);
-
-  if (afterRead) await afterRead();
-
-  const cutoff = now.getTime() - days * DAY_MS;
-  const nowIso = now.toISOString();
-  const keptHashes: Array<Set<string>> = [];
-
-  for (const loaded of stores) {
-    const names = new Map<string, NameAcc>();
-    const callsOut = settleFile(loaded.calls, cutoff, nowIso, names, result, "callsPurged", meta);
-    const leadsOut = settleFile(loaded.leads, cutoff, nowIso, names, result, "leadsPurged", meta);
-    keptHashes.push(callsOut.keptHashes, leadsOut.keptHashes);
-
-    if (loaded.existingNames.ok) {
-      absorbNameFile(loaded.existingNames.entries, names);
-    }
-
-    const nextNames = nameStoreToKeep(names, cutoff, now, result);
-    const previousKeys = loaded.existingNames.ok ? Object.keys(loaded.existingNames.entries) : [];
-    const droppedNames = new Set<string>();
-    for (const rawKey of previousKeys) {
-      const key = normalNameKey(rawKey);
-      if (!key || !nextNames[key]) droppedNames.add(key ?? rawKey);
-    }
-    result.namesPurged += droppedNames.size;
-    if (!loaded.existingNames.ok && loaded.existingNames.existed) {
-      result.unreadablePurged += 1;
-    }
-
-    await writeNameFile(loaded.namesPath, nextNames, loaded.existingNames.existed);
-    await writeJsonl(loaded.callsPath, loaded.calls.existed, loaded.calls.text, callsOut.lines);
-    await writeJsonl(loaded.leadsPath, loaded.leads.existed, loaded.leads.text, leadsOut.lines);
+  const locations = await retentionLocations(dataDir, days);
+  for (const location of locations) {
+    result.tempFilesRemoved += await removeStaleTemps(location.dir);
   }
 
-  const nextMeta = compactMeta(meta, ...keptHashes);
-  await writeMeta(metaPath, nextMeta, meta.existed);
+  const loaded = await Promise.all(locations.map((location) => loadLocation(location)));
+  if (afterRead) await afterRead();
+
+  const nowIso = now.toISOString();
+  for (const location of loaded) {
+    const cutoff = now.getTime() - location.days * DAY_MS;
+    const keptHashes: Array<Set<string>> = [];
+    for (const store of location.stores) {
+      const names = new Map<string, NameAcc>();
+      const callsOut = settleFile(store.calls, cutoff, nowIso, names, result, "callsPurged", location.meta, store.scope);
+      keptHashes.push(callsOut.keptHashes);
+      for (const lead of store.leads) {
+        const remember = store.namelessLeads.has(lead.file) ? null : names;
+        const leadsOut = settleFile(lead.loaded, cutoff, nowIso, remember, result, "leadsPurged", location.meta, store.scope);
+        keptHashes.push(leadsOut.keptHashes);
+        await writeJsonl(lead.path, lead.loaded.existed, lead.loaded.text, leadsOut.lines);
+      }
+
+      if (store.existingNames.ok) absorbNameFile(store.existingNames.entries, names);
+      const nextNames = nameStoreToKeep(names, cutoff, now, result);
+      const previousKeys = store.existingNames.ok ? Object.keys(store.existingNames.entries) : [];
+      const droppedNames = new Set<string>();
+      for (const rawKey of previousKeys) {
+        const key = normalNameKey(rawKey);
+        if (!key || !nextNames[key]) droppedNames.add(key ?? rawKey);
+      }
+      result.namesPurged += droppedNames.size;
+      if (!store.existingNames.ok && store.existingNames.existed) result.unreadablePurged += 1;
+
+      await writeNameFile(store.namesPath, nextNames, store.existingNames.existed);
+      await writeJsonl(store.callsPath, store.calls.existed, store.calls.text, callsOut.lines);
+    }
+    const nextMeta = compactMeta(location.meta, ...keptHashes);
+    await writeMeta(location.metaPath, nextMeta, location.meta.existed);
+  }
 
   result.otherFiles = await countOtherFiles(dataDir);
   return result;
+}
+
+async function retentionLocations(dataDir: string, days: RetentionDays): Promise<LocationDef[]> {
+  const locations: LocationDef[] = [{ dir: dataDir, days: days.legacyDays, stores: LEGACY_STORES }];
+  if (await isDirectory(path.join(dataDir, DSS_DIR))) {
+    locations.push({ dir: path.join(dataDir, DSS_DIR), days: days.dssDays, stores: [DSS_STORE] });
+  }
+  if (await isDirectory(path.join(dataDir, FORMULA_JON_DIR))) {
+    locations.push({
+      dir: path.join(dataDir, FORMULA_JON_DIR),
+      days: days.formulaJonDays,
+      stores: [FORMULA_JON_STORE],
+    });
+  }
+  return locations;
+}
+
+async function isDirectory(dir: string): Promise<boolean> {
+  try {
+    return (await fs.stat(dir)).isDirectory();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw err;
+  }
+}
+
+type LoadedStore = Omit<StoreDef, "calls" | "leads"> & {
+  callsPath: string;
+  calls: LoadedLines;
+  leads: Array<{ file: string; path: string; loaded: LoadedLines }>;
+  namesPath: string;
+  existingNames: NameFile;
+};
+
+async function loadLocation(
+  location: LocationDef,
+): Promise<{ dir: string; days: number; metaPath: string; meta: MetaFile; stores: LoadedStore[] }> {
+  const metaPath = path.join(location.dir, RETENTION_META_FILE);
+  const [meta, stores] = await Promise.all([
+    readMeta(metaPath),
+    Promise.all(location.stores.map((store) => loadStore(location.dir, store))),
+  ]);
+  return { dir: location.dir, days: location.days, metaPath, meta, stores };
+}
+
+async function loadStore(dir: string, store: StoreDef): Promise<LoadedStore> {
+  return {
+    names: store.names,
+    scope: store.scope,
+    namelessLeads: store.namelessLeads,
+    callsPath: path.join(dir, store.calls),
+    calls: await readLines(path.join(dir, store.calls)),
+    leads: await Promise.all(
+      store.leads.map(async (file) => ({
+        file,
+        path: path.join(dir, file),
+        loaded: await readLines(path.join(dir, file)),
+      })),
+    ),
+    namesPath: path.join(dir, store.names),
+    existingNames: await readNameFile(path.join(dir, store.names)),
+  };
 }
 
 function settleFile(
   loaded: LoadedLines,
   cutoff: number,
   nowIso: string,
-  names: Map<string, NameAcc>,
+  names: Map<string, NameAcc> | null,
   result: PurgeResult,
   purgedKey: "callsPurged" | "leadsPurged",
   meta: MetaFile,
+  scope: BusinessScope,
 ): { lines: string[]; keptHashes: Set<string> } {
   const lines: string[] = [];
   const keptHashes = new Set<string>();
@@ -300,12 +416,12 @@ function settleFile(
     if (!at) {
       line.record.receivedAt = nowIso;
       result.timestampsBackfilled += 1;
-      considerRecord(names, line.record, nowIso);
+      if (names) considerRecord(names, line.record, nowIso, scope);
       lines.push(JSON.stringify(line.record));
       continue;
     }
 
-    considerRecord(names, line.record, at);
+    if (names) considerRecord(names, line.record, at, scope);
     if (Date.parse(at) < cutoff) {
       result[purgedKey] += 1;
       continue;
@@ -316,7 +432,13 @@ function settleFile(
   return { lines, keptHashes };
 }
 
-function considerRecord(names: Map<string, NameAcc>, record: Record<string, unknown>, atIso: string): void {
+function considerRecord(
+  names: Map<string, NameAcc>,
+  record: Record<string, unknown>,
+  atIso: string,
+  scope: BusinessScope,
+): void {
+  if (!nameAllowed(scope, record)) return;
   const atMs = Date.parse(atIso);
   if (!Number.isFinite(atMs)) return;
   const numbers = memoryNumbers(record);
@@ -331,6 +453,12 @@ function considerRecord(names: Map<string, NameAcc>, record: Record<string, unkn
     }
     names.set(number, acc);
   }
+}
+
+function nameAllowed(scope: BusinessScope, record: Record<string, unknown>): boolean {
+  if (scope !== "dss") return true;
+  const client = typeof record.client === "string" ? record.client.trim() : "";
+  return client === "" || client === "mirra" || client === "dss";
 }
 
 function absorbNameFile(entries: Record<string, unknown>, names: Map<string, NameAcc>): void {

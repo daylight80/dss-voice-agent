@@ -13,6 +13,15 @@ export const config = {
   port: Number(process.env.PORT ?? 10000),
   xaiApiKey: () => required("XAI_API_KEY"),
   xaiWebhookSecret: () => required("XAI_WEBHOOK_SECRET"),
+  /**
+   * Signing secret for Driving School Solutions calls.
+   * DSS_XAI_WEBHOOK_SECRET overrides XAI_WEBHOOK_SECRET when it is set.
+   */
+  dssWebhookSecret(): string {
+    const specific = process.env.DSS_XAI_WEBHOOK_SECRET?.trim() || "";
+    if (specific) return specific;
+    return required("XAI_WEBHOOK_SECRET");
+  },
   voice: process.env.XAI_VOICE?.trim() || "eve",
   dssPhoneNumber: process.env.DSS_PHONE_NUMBER?.trim() || "+442081941993",
   grantTransferNumber: () => required("GRANT_TRANSFER_NUMBER"),
@@ -48,6 +57,14 @@ export const config = {
   get dataRetentionDays(): number {
     return parseRetentionDays(process.env.DATA_RETENTION_DAYS);
   },
+  /** DSS files under DATA_DIR/dss. Unset uses DATA_RETENTION_DAYS. */
+  get dssDataRetentionDays(): number {
+    return retentionFrom(process.env.DSS_DATA_RETENTION_DAYS, process.env.DATA_RETENTION_DAYS);
+  },
+  /** Formula Jon files under DATA_DIR/formula-jon. Unset uses DATA_RETENTION_DAYS. */
+  get formulaJonDataRetentionDays(): number {
+    return retentionFrom(process.env.FORMULA_JON_DATA_RETENTION_DAYS, process.env.DATA_RETENTION_DAYS);
+  },
   logLevel: process.env.LOG_LEVEL?.trim() || "info",
   /** Text model for Mirra. The voice path does not read this. */
   get xaiChatModel(): string {
@@ -65,6 +82,20 @@ export const config = {
   /** Bearer token for GET /mirra/leads. Empty means the endpoint stays closed. */
   get leadsReadToken(): string {
     return process.env.LEADS_READ_TOKEN?.trim() || "";
+  },
+  /**
+   * GET /mirra/leads. DSS_LEADS_READ_TOKEN when set, otherwise LEADS_READ_TOKEN.
+   * Empty means the endpoint stays closed.
+   */
+  get dssLeadsReadToken(): string {
+    return process.env.DSS_LEADS_READ_TOKEN?.trim() || this.leadsReadToken;
+  },
+  /**
+   * GET /adi/leads. FORMULA_JON_LEADS_READ_TOKEN when set, otherwise LEADS_READ_TOKEN.
+   * Empty means the endpoint stays closed.
+   */
+  get formulaJonLeadsReadToken(): string {
+    return process.env.FORMULA_JON_LEADS_READ_TOKEN?.trim() || this.leadsReadToken;
   },
   /**
    * Comma-separated origins allowed to call Mirra. Empty uses the live site.
@@ -178,8 +209,9 @@ export const config = {
   },
   /**
    * Optional second webhook signing secret, if registering Formula Jon's
-   * number returns a different one. Unset means the shared XAI_WEBHOOK_SECRET
-   * verifies both numbers.
+   * number returns a different one. Unset means the DSS secret verifies every
+   * number. When this is set and differs from that secret, each secret is
+   * accepted only for its own dialled number.
    */
   get formulaJonWebhookSecret(): string {
     return process.env.FORMULA_JON_WEBHOOK_SECRET?.trim() || "";
@@ -202,8 +234,61 @@ export function parseRetentionDays(raw: string | undefined): number {
   return days;
 }
 
+/** A set per-business value wins. A blank or missing one uses the shared variable. */
+function retentionFrom(specific: string | undefined, shared: string | undefined): number {
+  if (specific?.trim()) return parseRetentionDays(specific);
+  return parseRetentionDays(shared);
+}
+
+export type MailBusiness = "dss" | "formula_jon" | "receptionist";
+
+const MAIL_PREFIX: Record<MailBusiness, string> = {
+  dss: "DSS",
+  formula_jon: "FORMULA_JON",
+  receptionist: "RECEPTIONIST",
+};
+
+export type MailProfile = {
+  from: string;
+  webhookUrl: string;
+  smtp: { host: string; port: number; secure: boolean; user: string; pass: string };
+};
+
+/**
+ * Sender and transport for one business. Each DSS_*, FORMULA_JON_* or
+ * RECEPTIONIST_* value overrides the shared NOTIFY_FROM_EMAIL, EMAIL_WEBHOOK_URL
+ * or SMTP_* variable. A blank override is treated as unset.
+ */
+export function mailProfile(business: MailBusiness): MailProfile {
+  const prefix = MAIL_PREFIX[business];
+  const portText = firstSet(`${prefix}_SMTP_PORT`, "SMTP_PORT") ?? "587";
+  const port = Number(portText);
+  return {
+    from: firstSet(`${prefix}_NOTIFY_FROM_EMAIL`, "NOTIFY_FROM_EMAIL") || "amber@drivingschoolsolutions.co.uk",
+    webhookUrl: firstSet(`${prefix}_EMAIL_WEBHOOK_URL`, "EMAIL_WEBHOOK_URL") || "",
+    smtp: {
+      host: firstSet(`${prefix}_SMTP_HOST`, "SMTP_HOST") || "",
+      port: Number.isFinite(port) ? port : 587,
+      secure: (firstSet(`${prefix}_SMTP_SECURE`, "SMTP_SECURE") ?? "") === "true",
+      user: firstSet(`${prefix}_SMTP_USER`, "SMTP_USER") || "",
+      pass: firstSet(`${prefix}_SMTP_PASS`, "SMTP_PASS") || "",
+    },
+  };
+}
+
+function firstSet(specificName: string, sharedName: string): string | undefined {
+  const specific = process.env[specificName];
+  if (specific !== undefined && specific.trim()) return specific.trim();
+  const shared = process.env[sharedName];
+  if (shared !== undefined && shared.trim()) return shared.trim();
+  return undefined;
+}
+
 export function hasEmailConfigured(): boolean {
-  if (config.emailWebhookUrl) return true;
-  if (config.smtp.host && config.notifyToEmail) return true;
+  for (const business of ["dss", "formula_jon", "receptionist"] as const) {
+    const profile = mailProfile(business);
+    if (profile.webhookUrl) return true;
+    if (profile.smtp.host && config.notifyToEmail) return true;
+  }
   return false;
 }

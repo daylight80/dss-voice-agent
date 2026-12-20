@@ -469,6 +469,7 @@ function formulaJonSummaryOptions(speakerLabel: string): CallSummaryOptions {
     notifyTo: config.formulaJonNotifyToEmail || undefined,
     notifyBcc: config.formulaJonNotifyBccEmail || undefined,
     clientId: "formula_jon",
+    mailBusiness: "formula_jon",
   };
 }
 
