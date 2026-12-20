@@ -63,7 +63,7 @@ Let a UK driving instructor (ADI) buy the AI Voice Receptionist from the Driving
 | 1 | Number ownership | DSS holds the numbers as the independent software vendor (ISV) on the DSS Twilio business account. |
 | 3 | Pilot client | Formula Jon Driving School. |
 | 4 | Data protection | DSS acts as processor under a data processing agreement with each ADI. Terms to be updated for usage, top-up packs and number release. |
-| 5 | Prices, rounding, VAT | Plans stay at £24.99, £44.99 and £59.99 a month. Usage is rounded up by the minute. No VAT is added while the company is not VAT-registered. |
+| 5 | Prices, rounding, VAT | Plans stay at £29.99, £44.99 and £59.99 a month. Usage is rounded up by the minute. No VAT is added while the company is not VAT-registered. |
 | 6 | Cap | Originally: usage capped at the plan allowance, with one-off 50-minute and 100-minute top-up packs priced per plan. Superseded later on 14 December 2026: paid plans keep answering past the allowance and bill overage at the plan rate, with an optional school-set spending limit (decision 23). |
 | 7 | Name and disclosure | The ADI chooses the receptionist's name, but the greeting must say it is an AI receptionist. |
 | 8 | Profile data source | Google Business Profile API with the ADI signing in. On 14 December 2026 Grant decided the website scan is in the first version. The Google Business Profile itself is optional in the flow: the school may give it, and a manual fallback exists (section 23.9). DECIDED on 14 December 2026: version one stores the link only; the API comes later. |
@@ -92,7 +92,7 @@ Plans (public, no VAT):
 
 | Plan key | Price per month | Allowance |
 |----------|-----------------|-----------|
-| `entry` | £24.99 (2499 pence) | 100 minutes |
+| `entry` | £29.99 (2999 pence) | 100 minutes |
 | `plan200` | £44.99 (4499 pence) | 200 minutes |
 | `plan300` | £59.99 (5999 pence) | 300 minutes |
 
@@ -915,7 +915,7 @@ Retrieve the Checkout Session from Stripe; require `status=complete`, `payment_s
 
 ### 10.6 Pricing text
 
-All Stripe line text, emails and pages say "£24.99 a month" and so on with no "plus VAT". If Grant registers for VAT later, a separate approved change adds tax handling; keep the price display in one place (`plans.ts`).
+All Stripe line text, emails and pages say "£29.99 a month" and so on with no "plus VAT". If Grant registers for VAT later, a separate approved change adds tax handling; keep the price display in one place (`plans.ts`).
 
 ### 10.7 Cancellation (DECIDED, final)
 
@@ -1119,7 +1119,7 @@ Context from the read-only look at the site: WordPress 7.1.5, en_GB, Europe/Lond
 ### 15.2 Product page 3028 (Elementor)
 
 0. Current state (read on 14 December 2026): the product page still says "Set-up is a one-off £49, done within 48 hours", lists "Then 30p a minute" style overage on the plan cards, and says "One-off £49 set-up ... cancel any time with 30 days' notice". The free trial is not mentioned.
-1. Pricing section: three plan cards for Entry (£24.99, 100 minutes), 200 Minutes (£44.99, 200 minutes) and 300 Minutes (£59.99, 300 minutes). Remove every mention of a £49 set-up fee. Keep the per-minute overage rates (30p, 25p and 20p), because paid plans now keep answering past the allowance and bill overage at the plan rate (decision 23); say that the school can set a monthly spending limit. Add: "No set-up fee. 7-day free trial, no card needed. Prices are shown with no VAT added. Usage is rounded up to the next minute. Your plan has a minute allowance; top up with a one-off pack if you need more." Top-up prices are confirmed, so packs can be mentioned: 50-minute packs £15.00, £12.50 and £10.00, and 100-minute packs £30.00, £25.00 and £20.00 for Entry, 200 Minutes and 300 Minutes. Top-up minutes last until used or 90 days from purchase, whichever comes first. Wording must match section 2.
+1. Pricing section: three plan cards for Entry (£29.99, 100 minutes), 200 Minutes (£44.99, 200 minutes) and 300 Minutes (£59.99, 300 minutes). Remove every mention of a £49 set-up fee. Keep the per-minute overage rates (30p, 25p and 20p), because paid plans now keep answering past the allowance and bill overage at the plan rate (decision 23); say that the school can set a monthly spending limit. Add: "No set-up fee. 7-day free trial, no card needed. Prices are shown with no VAT added. Usage is rounded up to the next minute. Your plan has a minute allowance; top up with a one-off pack if you need more." Top-up prices are confirmed, so packs can be mentioned: 50-minute packs £15.00, £12.50 and £10.00, and 100-minute packs £30.00, £25.00 and £20.00 for Entry, 200 Minutes and 300 Minutes. Top-up minutes last until used or 90 days from purchase, whichever comes first. Wording must match section 2.
 2. Each card gets a button: "Start Entry", "Start 200 Minutes" and "Start 300 Minutes", linking to `${PUBLIC_BASE_URL}/amber/checkout?plan=entry`, `...plan=plan200`, `...plan=plan300`. Same-tab links, no JavaScript. Add a "Start your free trial" button (placement and wording to be agreed with Grant) linking to `${PUBLIC_BASE_URL}/amber/checkout?plan=entry&trial=1`. Add an `id="pricing"` anchor on the pricing section (used as the Stripe cancel link).
 3. Keep "Hear Amber Now" (`tel:+442081941993`) as a secondary button: it is the DSS demo line and the live number. Do not change it.
 4. FAQ and small print: mention the scan in "How quickly can I start?" (enter your website address and we fill in your details for you to check), and update the "Getting set up" steps that mention the £49 fee. Other items: "How quickly can I start?" (usually within two working days after you complete your details; the AI receptionist number is set up for you), "Is it a robot?" (Yes, it is an AI receptionist; it says so at the start of every call), "How do I cancel?" (cancel any time; your plan runs to the end of the paid month; no refunds for part months), "What data do you keep?" (calls and transcripts kept for 30 days unless you ask otherwise; DSS acts as your processor). Keep to approved wording; do not promise features outside version one.
