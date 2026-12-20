@@ -55,22 +55,19 @@ Create a **new** project in the existing Driving School Solutions organisation (
 - [ ] Region: London, or another EU region if London is not offered.
 - [ ] Free projects pause after a week without use. Open the project occasionally while it is on the free plan, or plan the Pro upgrade before go-live.
 - [ ] The free plan does not include daily backups. Pro includes 7 days of daily backups. Point-in-time recovery is a paid add-on and is not assumed.
-- [ ] Copy the **session-mode pooler** connection string (port 5432 on the pooler host), not the direct host. The direct host may be IPv6-only. Put it in `DATABASE_URL`. It should request TLS (`sslmode=require` is fine; the service still verifies the certificate).
-- [ ] Do not put the Supabase service role key on the Amber service.
-- [ ] After the first migration has run, create a dedicated login role for the service, not the `postgres` superuser. Choose the password in the Supabase dashboard and keep it only inside `DATABASE_URL`.
+- [ ] **Before Amber first connects**, create its own login role (not the `postgres` superuser) in the SQL Editor. The service runs the migrations itself, so it then owns the tables and later migrations can change them. Keep the password in a password manager, never in git or chat.
 
 ```sql
-create role amber_service login password '<chosen in the dashboard, never in git>';
+create role amber_service login password 'CHOOSE-ONE';
 grant connect on database postgres to amber_service;
 grant usage, create on schema public to amber_service;
-grant all privileges on all tables in schema public to amber_service;
-grant all privileges on all sequences in schema public to amber_service;
-alter default privileges in schema public grant all on tables to amber_service;
-alter default privileges in schema public grant all on sequences to amber_service;
-alter role amber_service bypassrls;
 ```
 
-Row level security is enabled on every table, with no policies for `anon` or `authenticated`, so the Data API cannot read client data. `amber_service` needs `BYPASSRLS` (or must own the tables) because there is deliberately no policy for it. The companion app's access rules are designed with that app, not here.
+- [ ] Copy the **session-mode pooler** connection string (port 5432 on the pooler host), not the direct host, which may be IPv6-only. Change the user from `postgres.<project-ref>` to `amber_service.<project-ref>` and use that role's password. It goes in `DATABASE_URL`; `sslmode=require` is fine.
+- [ ] Download the SSL certificate from the project's Database settings. Supabase signs with its own certificate authority, which Node does not trust by default, and the service always verifies the certificate. On Render, add the file as a secret file (for example `supabase-ca.crt`) and set `NODE_EXTRA_CA_CERTS=/etc/secrets/supabase-ca.crt`. Do not turn verification off. Not yet tried against a real Supabase project.
+- [ ] Do not put the Supabase service role key on the Amber service.
+
+Row level security is enabled on every table, with no policies for `anon` or `authenticated`, so the Data API cannot read client data. `amber_service` can still read the tables because it owns them. If the migrations were ever run as `postgres` instead, ownership has to be moved to `amber_service` before the service can apply later ones. The companion app's access rules are designed with that app, not here.
 
 `DATABASE_POOLER_MODE` defaults to `session`. Do not set `transaction`. The `pg` driver sends parameters with prepared statements, which Supabase's transaction-mode pooler rejects.
 

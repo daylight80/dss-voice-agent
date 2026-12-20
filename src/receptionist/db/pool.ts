@@ -5,8 +5,9 @@ const LOCAL_HOSTS = new Set(["", "localhost", "127.0.0.1", "::1"]);
 export type Sql = pg.Pool | pg.PoolClient;
 
 /**
- * TLS for any host that is not local. Supabase's pooler presents a public
- * certificate, so rejectUnauthorised stays on. A local test database, or a
+ * TLS for any host that is not local, always verified. Supabase signs with its
+ * own authority, so production adds that certificate with NODE_EXTRA_CA_CERTS
+ * (see docs/runbook.md, Supabase). A local test database, or a
  * Unix socket, does not use TLS.
  *
  * Session mode is the supported pooler. node-postgres sends parameters with
