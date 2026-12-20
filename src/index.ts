@@ -20,6 +20,7 @@ import { createLiveStripeGateway } from "./receptionist/stripe/gateway.js";
 import { runBillingMaintenance } from "./receptionist/stripe/maintenance.js";
 import { resumeProvisioning } from "./receptionist/provisioning/resume.js";
 import { defaultStripeMail } from "./receptionist/stripe/handle.js";
+import { canChargeOverage, chargeOverage } from "./receptionist/stripe/overage.js";
 import { startRetentionJob } from "./receptionist/admin/retention.js";
 import type { ReceptionistRuntime } from "./receptionist/runtime.js";
 
@@ -203,6 +204,16 @@ async function start(): Promise<void> {
       };
       resume();
       setInterval(resume, 60_000).unref?.();
+    }
+    const { stripe } = receptionist;
+    if (canChargeOverage(stripe)) {
+      const sweep = () => {
+        void chargeOverage(pool, stripe).catch((err: unknown) => {
+          console.error("[overage] sweep failed", err instanceof Error ? err.message : "error");
+        });
+      };
+      sweep();
+      setInterval(sweep, 60 * 60 * 1000).unref?.();
     }
   }
 
