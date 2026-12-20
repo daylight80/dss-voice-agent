@@ -15,7 +15,7 @@ export const AMBER_TOOLS = [
         interest: {
           type: "string",
           description:
-            "What they need, e.g. website, SEO, DualControl, AI Voice Receptionist, GBP",
+            "What they need, e.g. website, SEO, DualControl, AI Voice Receptionist, ChatGPT Business Hub, AI Chat Bot, GBP",
         },
         school_or_area: {
           type: "string",
