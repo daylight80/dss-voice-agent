@@ -18,6 +18,7 @@ import { runStartupMigrations } from "./receptionist/db/migrate.js";
 import { sendTopupExpiryReminders } from "./receptionist/calls/usage.js";
 import { createLiveStripeGateway } from "./receptionist/stripe/gateway.js";
 import { runBillingMaintenance } from "./receptionist/stripe/maintenance.js";
+import { resumeProvisioning } from "./receptionist/provisioning/resume.js";
 import { defaultStripeMail } from "./receptionist/stripe/handle.js";
 import { canChargeOverage, chargeOverage } from "./receptionist/stripe/overage.js";
 import { startRetentionJob } from "./receptionist/admin/retention.js";
@@ -194,6 +195,16 @@ async function start(): Promise<void> {
     const billing = setInterval(maintain, 24 * 60 * 60 * 1000);
     billing.unref?.();
     startRetentionJob(pool);
+    if (!receptionistConfig.provisioningDryRun) {
+      const { encryptionKey } = receptionist;
+      const resume = () => {
+        void resumeProvisioning(pool, { encryptionKey, sendMail: defaultStripeMail }).catch((err: unknown) => {
+          console.error("[provisioning] resume failed", err instanceof Error ? err.message : "error");
+        });
+      };
+      resume();
+      setInterval(resume, 60_000).unref?.();
+    }
     const { stripe } = receptionist;
     if (canChargeOverage(stripe)) {
       const sweep = () => {

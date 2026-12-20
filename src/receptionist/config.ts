@@ -194,6 +194,24 @@ export const receptionistConfig = {
     const date = new Date(`${raw}T00:00:00Z`);
     return Number.isNaN(date.getTime()) ? undefined : date;
   },
+  get twilioAccountSid(): string {
+    return process.env.TWILIO_ACCOUNT_SID?.trim() ?? "";
+  },
+  get twilioApiKeySid(): string {
+    return process.env.TWILIO_API_KEY_SID?.trim() ?? "";
+  },
+  get twilioApiKeySecret(): string {
+    return process.env.TWILIO_API_KEY_SECRET?.trim() ?? "";
+  },
+  get twilioLocalBundleSid(): string {
+    return process.env.TWILIO_LOCAL_BUNDLE_SID?.trim() ?? "";
+  },
+  get twilioMobileBundleSid(): string {
+    return process.env.TWILIO_MOBILE_BUNDLE_SID?.trim() ?? "";
+  },
+  get twilioAddressSid(): string {
+    return process.env.TWILIO_ADDRESS_SID?.trim() ?? "";
+  },
   get twilioTestCallerNumber(): string {
     return normaliseNumber(process.env.TWILIO_TEST_CALLER_NUMBER);
   },

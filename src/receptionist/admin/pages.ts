@@ -10,7 +10,7 @@ import { hashToken, newToken } from "../tokens.js";
 import type { ReceptionistRuntime } from "../runtime.js";
 import { escapeHtml } from "../web/html.js";
 import { requestCancelAtPeriodEnd } from "../stripe/billing.js";
-import { runProvisioning } from "../provisioning/run.js";
+import { provisionAndTest } from "../provisioning/resume.js";
 import { eraseCaller, purgeExpired } from "./retention.js";
 import type pg from "pg";
 
@@ -115,7 +115,7 @@ async function act(runtime: ReceptionistRuntime, clientId: string, action: strin
   }
   if (action === "retry") {
     await transitionClient(runtime.pool, { clientId, to: "provisioning", actor: "grant" });
-    await runProvisioning(runtime.pool, clientId, { encryptionKey: runtime.encryptionKey, now: runtime.now, sendMail: runtime.sendMail });
+    await provisionAndTest(runtime.pool, clientId, { encryptionKey: runtime.encryptionKey, now: runtime.now, sendMail: runtime.sendMail });
   }
   if (action === "erase") await eraseCaller(runtime.pool, clientId, value, "grant");
   if (action === "rerender") {
