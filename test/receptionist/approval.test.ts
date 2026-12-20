@@ -21,6 +21,10 @@ async function ready(pool: Parameters<typeof insertClient>[0], school = "Alpha S
   await transitionClient(pool, { clientId: id, to: "provisioning", actor: "test" });
   await transitionClient(pool, { clientId: id, to: "testing", actor: "test" });
   await pool.query(
+    `update clients set contact_mobile = $2, website_url = $3, gbp_url = $4 where id = $1`,
+    [id, "+447700900123", "https://alpha.test/", "https://maps.example/alpha"],
+  );
+  await pool.query(
     `insert into client_numbers (client_id, e164, twilio_number_sid, twilio_bundle_sid, status) values ($1, $2, 'PN', 'B', 'active')`,
     [id, `+441737${serial}`],
   );
@@ -54,6 +58,9 @@ test("a greeting without the required phrase fails the check", () => {
 });
 
 test("the dry-run test call is not billed and approval only happens on POST", { skip: databaseSkip }, async () => {
+  const savedAdmin = process.env.ADMIN_EMAIL;
+  process.env.ADMIN_EMAIL = "grant@example.test";
+  try {
   await withSchema(async (pool) => {
     const key = testEncryptionKey();
     const id = await ready(pool);
@@ -68,10 +75,19 @@ test("the dry-run test call is not billed and approval only happens on POST", { 
     const leads = await pool.query("select 1 from leads where client_id = $1", [id]);
     assert.equal(leads.rowCount, 0);
 
-    const sent: string[] = [];
+    const sent: Array<{ to: string; subject: string; text: string }> = [];
     const { token } = await requestApproval(pool, id, new Date(), async (message) => {
-      sent.push(message.text);
+      sent.push(message);
     });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].to, "grant@example.test");
+    assert.equal(sent[0].subject, "Please approve a new receptionist");
+    assert.match(sent[0].text, /Client's name: Sam/);
+    assert.match(sent[0].text, /Driving school name: Alpha School/);
+    assert.match(sent[0].text, /Mobile number: \+447700900123/);
+    assert.match(sent[0].text, /Email address: sam-/);
+    assert.match(sent[0].text, /Website: https:\/\/alpha.test\//);
+    assert.match(sent[0].text, /Google Business Profile: https:\/\/maps.example\/alpha/);
     const app = createApp({ receptionist: { enabled: true, pool, encryptionKey: key } });
     const server = app.listen(0, "127.0.0.1");
     await new Promise<void>((resolve) => server.once("listening", () => resolve()));
@@ -149,11 +165,15 @@ test("the dry-run test call is not billed and approval only happens on POST", { 
         now: new Date(),
       });
       assert.equal(tampered.ok, false);
-      assert.equal(sent.length, 0);
+      assert.equal(sent.length, 1);
     } finally {
       await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
     }
   });
+  } finally {
+    if (savedAdmin === undefined) delete process.env.ADMIN_EMAIL;
+    else process.env.ADMIN_EMAIL = savedAdmin;
+  }
 });
 
 test("request changes and reject leave the school not live", { skip: databaseSkip }, async () => {

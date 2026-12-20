@@ -14,6 +14,7 @@ export function sampleFacts(overrides: Partial<ClientFacts> = {}): ClientFacts {
     school_name: "Alpha Driving School",
     contact_name: "Sam Taylor",
     contact_email: "sam@alpha.test",
+    contact_mobile: "+447700900123",
     assistant_name: "Amy",
     areas: ["Reigate"],
     lesson_types: {

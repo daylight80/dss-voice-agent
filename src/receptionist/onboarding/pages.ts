@@ -1,5 +1,6 @@
 import type express from "express";
 import { encryptSecret } from "../db/crypto.js";
+import { formatClientDetails } from "../clients/contact-details.js";
 import { parseFacts, WEEKDAYS, type Weekday } from "../clients/facts.js";
 import { insertScriptVersion } from "../clients/repo.js";
 import { transitionClient } from "../clients/state.js";
@@ -29,6 +30,7 @@ type Draft = OnboardingDraft & {
   no_website?: boolean;
   contact_name?: string;
   contact_email?: string;
+  contact_mobile?: string;
   assistant_name?: string;
   uses_dualcontrol?: boolean;
   dualcontrol_key?: string;
@@ -194,6 +196,17 @@ async function review(req: express.Request, res: express.Response, runtime: Rece
     `<p>${escapeHtml(greeting.line)}</p>`,
     `<p>Plan: ${escapeHtml(plan?.label ?? "")}, ${escapeHtml(plan ? formatMonthlyPrice(plan.pricePence) : "")}. There is no set-up fee, and no VAT is added.</p>`,
     `<p>Enquiries go to ${escapeHtml((draft.notify_emails ?? []).join(", "))}. ${escapeHtml(dual)}</p>`,
+    `<ul>${formatClientDetails({
+      contactName: draft.contact_name,
+      schoolName: draft.school_name,
+      contactMobile: draft.contact_mobile,
+      contactEmail: draft.contact_email,
+      websiteUrl: draft.no_website ? "" : draft.website_url,
+      gbpUrl: draft.gbp_url,
+    })
+      .split("\n")
+      .map((line) => `<li>${escapeHtml(line)}</li>`)
+      .join("")}</ul>`,
     `<p>Transfer number: ${escapeHtml(draft.transfer_number || "None")}</p>`,
     `<ul>${prices || "<li>No prices confirmed. The receptionist will not quote a price.</li>"}</ul>`,
     `<ul>${sources}</ul>`,
@@ -222,15 +235,16 @@ async function submit(req: express.Request, res: express.Response, runtime: Rece
   }
   const key = draft.dualcontrol_key?.trim() ?? "";
   await runtime.pool.query(
-    `update clients set school_name = $2, contact_name = $3, contact_email = $4, assistant_name = $5,
-       notify_emails = $6, facts = $7::jsonb, website_url = $8, gbp_url = $9, no_website = $10,
-       transfer_number = $11, dualcontrol_linked = $12, dualcontrol_form_key_enc = $13, updated_at = now()
+    `update clients set school_name = $2, contact_name = $3, contact_email = $4, contact_mobile = $5, assistant_name = $6,
+       notify_emails = $7, facts = $8::jsonb, website_url = $9, gbp_url = $10, no_website = $11,
+       transfer_number = $12, dualcontrol_linked = $13, dualcontrol_form_key_enc = $14, updated_at = now()
      where id = $1`,
     [
       session.clientId,
       parsed.facts.school_name,
       parsed.facts.contact_name,
       parsed.facts.contact_email,
+      parsed.facts.contact_mobile,
       parsed.facts.assistant_name,
       parsed.facts.notify_emails,
       JSON.stringify(parsed.facts),
@@ -252,6 +266,7 @@ async function submit(req: express.Request, res: express.Response, runtime: Rece
   });
   await markScanActions(runtime, session.clientId, draft);
   await transitionClient(runtime.pool, { clientId: session.clientId, to: "details_submitted", actor: `adi:${session.clientId}` });
+  await notifyGrantOfOnboarding(runtime, session.clientId, parsed.facts);
   try {
     await provisionAndTest(runtime.pool, session.clientId, {
       encryptionKey: runtime.encryptionKey,
@@ -309,6 +324,8 @@ function formHtml(draft: Draft, errors: Record<string, string>, token: string, n
     err(errors, "contact_name"),
     labelled("contact_email", "Email", "email", draft.contact_email ?? "", true),
     err(errors, "contact_email"),
+    labelled("contact_mobile", "Mobile number", "tel", draft.contact_mobile ?? "", true),
+    err(errors, "contact_mobile"),
     labelled("assistant_name", "Receptionist name", "text", draft.assistant_name ?? "", true),
     "<p>2 to 20 letters. The greeting always says this is an AI receptionist.</p>",
     err(errors, "assistant_name"),
@@ -336,6 +353,7 @@ function applyBody(draft: Draft, body: Record<string, unknown>): void {
   draft.school_name = String(body.school_name ?? "");
   draft.contact_name = String(body.contact_name ?? "");
   draft.contact_email = String(body.contact_email ?? "");
+  draft.contact_mobile = String(body.contact_mobile ?? "");
   draft.assistant_name = String(body.assistant_name ?? "");
   draft.areas = String(body.areas ?? "").split(/\n/).map((line) => line.trim()).filter(Boolean);
   draft.lesson_types = { manual: false, automatic: false, intensive: false, refresher: false, pass_plus: false, motorway: false };
@@ -363,6 +381,7 @@ function buildFacts(draft: Draft): Record<string, unknown> {
     school_name: draft.school_name ?? "",
     contact_name: draft.contact_name ?? "",
     contact_email: draft.contact_email ?? "",
+    contact_mobile: draft.contact_mobile ?? "",
     assistant_name: draft.assistant_name ?? "",
     areas: draft.areas ?? [],
     lesson_types: draft.lesson_types ?? {},
@@ -422,15 +441,54 @@ async function markScanActions(runtime: ReceptionistRuntime, clientId: string, d
 }
 
 async function loadDraft(runtime: ReceptionistRuntime, clientId: string): Promise<Draft> {
-  const row = await runtime.pool.query<{ onboarding_draft: Draft; contact_email: string; contact_name: string | null }>(
-    "select onboarding_draft, contact_email, contact_name from clients where id = $1",
+  const row = await runtime.pool.query<{
+    onboarding_draft: Draft;
+    contact_email: string;
+    contact_name: string | null;
+    contact_mobile: string | null;
+    website_url: string | null;
+    gbp_url: string | null;
+  }>(
+    "select onboarding_draft, contact_email, contact_name, contact_mobile, website_url, gbp_url from clients where id = $1",
     [clientId],
   );
   const draft = row.rows[0]?.onboarding_draft ?? { checks: [] };
   if (!draft.contact_email) draft.contact_email = row.rows[0]?.contact_email;
   if (!draft.contact_name && row.rows[0]?.contact_name) draft.contact_name = row.rows[0].contact_name ?? undefined;
+  if (!draft.contact_mobile && row.rows[0]?.contact_mobile) draft.contact_mobile = row.rows[0].contact_mobile ?? undefined;
+  if (!draft.website_url && row.rows[0]?.website_url) draft.website_url = row.rows[0].website_url ?? undefined;
+  if (!draft.gbp_url && row.rows[0]?.gbp_url) draft.gbp_url = row.rows[0].gbp_url ?? undefined;
   if (!draft.checks) draft.checks = [];
   return draft;
+}
+
+async function notifyGrantOfOnboarding(
+  runtime: ReceptionistRuntime,
+  clientId: string,
+  facts: { contact_name: string; school_name: string; contact_mobile: string; contact_email: string; website_url?: string; gbp_url?: string },
+): Promise<void> {
+  const to = receptionistConfig.adminFallbackEmail;
+  if (!to || !runtime.sendMail) return;
+  try {
+    await runtime.sendMail({
+      to,
+      subject: "Amber set-up details submitted",
+      text: [
+        "A school has submitted its Amber set-up details.",
+        "",
+        formatClientDetails({
+          contactName: facts.contact_name,
+          schoolName: facts.school_name,
+          contactMobile: facts.contact_mobile,
+          contactEmail: facts.contact_email,
+          websiteUrl: facts.website_url,
+          gbpUrl: facts.gbp_url,
+        }),
+      ].join("\n"),
+    });
+  } catch (err) {
+    console.error("[onboarding]", err instanceof Error ? err.message : "error");
+  }
 }
 
 async function saveDraft(runtime: ReceptionistRuntime, clientId: string, draft: Draft): Promise<void> {

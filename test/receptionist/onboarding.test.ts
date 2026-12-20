@@ -6,8 +6,10 @@ import { newToken } from "../../src/receptionist/tokens.js";
 import { databaseSkip, testEncryptionKey, withSchema } from "../helpers/receptionist.js";
 
 test("onboarding uses a one-time link, escapes input, and submits to the thank-you page", { skip: databaseSkip }, async () => {
-  const saved = process.env.WP_THANK_YOU_URL;
+  const savedThankYou = process.env.WP_THANK_YOU_URL;
+  const savedAdmin = process.env.ADMIN_EMAIL;
   process.env.WP_THANK_YOU_URL = "https://example.test/thank-you";
+  process.env.ADMIN_EMAIL = "grant@example.test";
   try {
     await withSchema(async (pool) => {
       const key = testEncryptionKey();
@@ -24,7 +26,17 @@ test("onboarding uses a one-time link, escapes input, and submits to the thank-y
       const stored = await pool.query<{ token_hash: string }>("select token_hash from magic_links");
       assert.equal(stored.rows.some((row) => row.token_hash === token), false);
 
-      const app = createApp({ receptionist: { enabled: true, pool, encryptionKey: key } });
+      const mails: Array<{ to: string; subject: string; text: string }> = [];
+      const app = createApp({
+        receptionist: {
+          enabled: true,
+          pool,
+          encryptionKey: key,
+          sendMail: async (message) => {
+            mails.push(message);
+          },
+        },
+      });
       const server = app.listen(0, "127.0.0.1");
       await new Promise<void>((resolve) => server.once("listening", () => resolve()));
       const address = server.address();
@@ -62,6 +74,11 @@ test("onboarding uses a one-time link, escapes input, and submits to the thank-y
         });
         assert.equal(skipped.status, 303);
 
+        const detailsPage = await fetch(`${base}/amber/onboarding`, { headers: { cookie } });
+        const detailsHtml = await detailsPage.text();
+        assert.equal(detailsPage.status, 200);
+        assert.match(detailsHtml, /<label for="contact_mobile">Mobile number<\/label>/);
+
         const hostile = "<script>alert(1)</script>";
         const form = new URLSearchParams({
           csrf,
@@ -69,6 +86,7 @@ test("onboarding uses a one-time link, escapes input, and submits to the thank-y
           school_name: hostile,
           contact_name: "Sam",
           contact_email: "sam@alpha.test",
+          contact_mobile: "07700900123",
           assistant_name: "Amber",
           areas: "Reigate",
           lesson_manual: "yes",
@@ -106,6 +124,9 @@ test("onboarding uses a one-time link, escapes input, and submits to the thank-y
         assert.match(reviewHtml, /AI receptionist/);
         assert.match(reviewHtml, /no set-up fee/);
         assert.match(reviewHtml, /£40.00/);
+        assert.match(reviewHtml, /Mobile number: 07700900123/);
+        assert.match(reviewHtml, /Google Business Profile: https:\/\/maps.example\/place/);
+        assert.match(reviewHtml, /Website: Not provided/);
         assert.equal(reviewHtml.includes(hostile), false);
         assert.match(reviewHtml, /&lt;script&gt;/);
 
@@ -126,14 +147,36 @@ test("onboarding uses a one-time link, escapes input, and submits to the thank-y
         assert.equal(submitted.rowCount, 1);
         const number = await pool.query<{ e164: string }>("select e164 from client_numbers where client_id = $1 and status = 'active'", [clientId]);
         assert.notEqual(number.rows[0]?.e164, "+442081941993");
-        const gbp = await pool.query<{ gbp_url: string }>("select gbp_url from clients where id = $1", [clientId]);
+        const gbp = await pool.query<{ gbp_url: string; contact_mobile: string }>(
+          "select gbp_url, contact_mobile from clients where id = $1",
+          [clientId],
+        );
         assert.equal(gbp.rows[0].gbp_url, "https://maps.example/place");
+        assert.equal(gbp.rows[0].contact_mobile, "+447700900123");
+        const submittedMail = mails.find((mail) => mail.subject === "Amber set-up details submitted");
+        assert.ok(submittedMail);
+        assert.equal(submittedMail.to, "grant@example.test");
+        assert.match(submittedMail.text, /Client's name: Sam/);
+        assert.match(submittedMail.text, /Driving school name: /);
+        assert.match(submittedMail.text, /Mobile number: \+447700900123/);
+        assert.match(submittedMail.text, /Email address: sam@alpha.test/);
+        assert.match(submittedMail.text, /Website: Not provided/);
+        assert.match(submittedMail.text, /Google Business Profile: https:\/\/maps.example\/place/);
+        const approvalMail = mails.find((mail) => mail.subject === "Please approve a new receptionist");
+        assert.ok(approvalMail);
+        assert.match(approvalMail.text, /Client's name: Sam/);
+        assert.match(approvalMail.text, /Mobile number: \+447700900123/);
+        assert.match(approvalMail.text, /Email address: sam@alpha.test/);
+        assert.match(approvalMail.text, /Website: Not provided/);
+        assert.match(approvalMail.text, /Google Business Profile: https:\/\/maps.example\/place/);
       } finally {
         await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
       }
     });
   } finally {
-    if (saved === undefined) delete process.env.WP_THANK_YOU_URL;
-    else process.env.WP_THANK_YOU_URL = saved;
+    if (savedThankYou === undefined) delete process.env.WP_THANK_YOU_URL;
+    else process.env.WP_THANK_YOU_URL = savedThankYou;
+    if (savedAdmin === undefined) delete process.env.ADMIN_EMAIL;
+    else process.env.ADMIN_EMAIL = savedAdmin;
   }
 });

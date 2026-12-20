@@ -49,6 +49,11 @@ test("a free trial is one per email and school, and ending it holds the number f
         assert.equal(started.length, 1);
         assert.match(started[0].text, /free trial/);
         assert.match(started[0].text, /No card has been taken/);
+        const grantTrial = mails.filter((mail) => mail.subject === "New Amber free trial");
+        assert.equal(grantTrial.length, 1);
+        assert.match(grantTrial[0].text, /Plan: Entry/);
+        assert.match(grantTrial[0].text, /Client: /);
+        assert.match(grantTrial[0].text, /Email: sam@alpha.test/);
 
         stripe.retrieved = {
           id: "cs_trial",
