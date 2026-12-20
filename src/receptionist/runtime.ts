@@ -5,6 +5,9 @@ import type { StripeGateway } from "./stripe/gateway.js";
 export type ReceptionistMail = {
   to: string;
   bcc?: string;
+  cc?: string;
+  replyTo?: string;
+  from?: string;
   subject: string;
   text: string;
   html?: string;

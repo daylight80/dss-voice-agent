@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import nodemailer from "nodemailer";
 import { config, hasEmailConfigured, mailProfile, type MailBusiness } from "./config.js";
+import { resendConfigured, resendFromEmail, sendViaResend } from "./resend.js";
 import { withDataLock } from "./data-lock.js";
 import { DSS_LEADS_FILE, resolveDataRelative } from "./data-layout.js";
 
@@ -186,15 +187,23 @@ async function appendDataFile(filename: string, record: unknown): Promise<string
   });
 }
 
+type EmailAddress = string | string[];
+
 type EmailMessage = {
   subject: string;
   text: string;
   record: unknown;
   logContext: Record<string, unknown>;
   /** Overrides NOTIFY_TO_EMAIL for this message. Amber leaves it unset. */
-  to?: string;
+  to?: EmailAddress;
   /** Extra copy. Omitted when empty or the same as To. Amber sends none. */
-  bcc?: string;
+  bcc?: EmailAddress;
+  /** Carbon copy. Omitted when empty. */
+  cc?: EmailAddress;
+  /** Reply-To address. Omitted when empty. */
+  replyTo?: EmailAddress;
+  /** Overrides the resolved sender, including a display name. */
+  from?: string;
   /** Which sender and transport to use. Defaults from the record, otherwise DSS. */
   business?: MailBusiness;
   /** Optional HTML body. Amber and Formula Jon leave this unset and stay plain text. */
@@ -205,9 +214,26 @@ export async function deliverEmail(
   message: EmailMessage,
 ): Promise<{ emailed: boolean; detail: string }> {
   const { subject, text: body, record } = message;
-  const recipient = message.to?.trim() || config.notifyToEmail || undefined;
+  const recipient = recipientOf(message.to) || config.notifyToEmail || undefined;
   const bcc = bccBesides(recipient, message.bcc);
+  const cc = addressBesides(recipient, message.cc);
+  const replyTo = addressValue(message.replyTo);
   const profile = mailProfile(message.business ?? businessOf(record));
+
+  if (resendConfigured() && recipient) {
+    const from = resendFromEmail(profile.from, message.from);
+    await sendViaResend({
+      from,
+      to: recipient,
+      subject,
+      text: body,
+      ...(message.html ? { html: message.html } : {}),
+      ...(replyTo ? { replyTo } : {}),
+      ...(cc ? { cc } : {}),
+      ...(bcc ? { bcc } : {}),
+    });
+    return { emailed: true, detail: bcc ? `Resend to ${formatAddress(recipient)} bcc ${formatAddress(bcc)}` : `Resend to ${formatAddress(recipient)}` };
+  }
 
   if (profile.webhookUrl) {
     const res = await fetch(profile.webhookUrl, {
@@ -253,16 +279,16 @@ export async function deliverEmail(
       text: body,
       ...(message.html ? { html: message.html } : {}),
     });
-    return { emailed: true, detail: bcc ? `SMTP to ${recipient} bcc ${bcc}` : `SMTP to ${recipient}` };
+    return { emailed: true, detail: bcc ? `SMTP to ${formatAddress(recipient)} bcc ${formatAddress(bcc)}` : `SMTP to ${formatAddress(recipient)}` };
   }
 
   console.warn(
-    "[notify] No email configured (set EMAIL_WEBHOOK_URL or SMTP_* + NOTIFY_TO_EMAIL). Record saved to disk only.",
+    "[notify] No email configured (set RESEND_API_KEY, EMAIL_WEBHOOK_URL or SMTP_* + NOTIFY_TO_EMAIL). Record saved to disk only.",
     message.logContext,
   );
   return {
     emailed: false,
-    detail: "Logged only — configure EMAIL_WEBHOOK_URL or SMTP_*",
+    detail: "Logged only — configure RESEND_API_KEY, EMAIL_WEBHOOK_URL or SMTP_*",
   };
 }
 
@@ -287,11 +313,40 @@ function businessOf(record: unknown): MailBusiness {
   return "dss";
 }
 
-function bccBesides(to: string | undefined, bcc: string | undefined): string | undefined {
-  const copy = bcc?.trim();
+function recipientOf(to: EmailAddress | undefined): EmailAddress | undefined {
+  return addressValue(to);
+}
+
+function addressValue(value: EmailAddress | undefined): EmailAddress | undefined {
+  if (Array.isArray(value)) {
+    const addresses = value.map((item) => item.trim()).filter(Boolean);
+    if (addresses.length === 0) return undefined;
+    return addresses.length === 1 ? addresses[0] : addresses;
+  }
+  const trimmed = value?.trim();
+  return trimmed || undefined;
+}
+
+function formatAddress(value: EmailAddress): string {
+  return Array.isArray(value) ? value.join(", ") : value;
+}
+
+function addressBesides(to: EmailAddress | undefined, extra: EmailAddress | undefined): EmailAddress | undefined {
+  const copy = addressValue(extra);
   if (!copy) return undefined;
-  if (to && copy.toLowerCase() === to.toLowerCase()) return undefined;
+  if (!to) return copy;
+  const taken = new Set((Array.isArray(to) ? to : [to]).map((item) => item.toLowerCase()));
+  if (Array.isArray(copy)) {
+    const kept = copy.filter((item) => !taken.has(item.toLowerCase()));
+    if (kept.length === 0) return undefined;
+    return kept.length === 1 ? kept[0] : kept;
+  }
+  if (taken.has(copy.toLowerCase())) return undefined;
   return copy;
+}
+
+function bccBesides(to: EmailAddress | undefined, bcc: EmailAddress | undefined): EmailAddress | undefined {
+  return addressBesides(to, bcc);
 }
 
 function subjectFor(record: LeadRecord): string {

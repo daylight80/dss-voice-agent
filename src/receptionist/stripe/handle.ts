@@ -429,6 +429,9 @@ export async function defaultStripeMail(message: ReceptionistMail): Promise<void
   await deliverEmail({
     to: message.to,
     bcc: message.bcc,
+    ...(message.cc ? { cc: message.cc } : {}),
+    ...(message.replyTo ? { replyTo: message.replyTo } : {}),
+    ...(message.from ? { from: message.from } : {}),
     business: "receptionist",
     subject: message.subject,
     text: message.text,

@@ -24,6 +24,10 @@ services:
         sync: false
       - key: NOTIFY_FROM_EMAIL
         value: amber@drivingschoolsolutions.co.uk
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        sync: false
       - key: EMAIL_WEBHOOK_URL
         sync: false
       - key: SMTP_HOST
