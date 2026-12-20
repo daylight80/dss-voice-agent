@@ -52,7 +52,11 @@ test("portal cancellation stores the exit reason and holds the number for 30 day
         assert.equal(page.status, 200);
         assert.equal(again.status, 200);
         assert.equal(stripe.portals.length, 0);
-        assert.match(await page.text(), /Manage billing/);
+        const billingHtml = await page.text();
+        assert.match(billingHtml, /Manage billing/);
+        assert.match(billingHtml, /\/amber\/static\/amber.css/);
+        assert.equal(billingHtml.includes("Georgia"), false);
+        assert.match(page.headers.get("content-security-policy") ?? "", /form-action 'self'[^;]*https:\/\/billing\.stripe\.com/);
         const post = await fetch(`${base}/amber/billing/portal?t=${encodeURIComponent(token)}`, { method: "POST", redirect: "manual" });
         assert.equal(post.status, 303);
         assert.equal(post.headers.get("location"), "https://billing.stripe.test/session");

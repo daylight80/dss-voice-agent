@@ -1,5 +1,7 @@
+import crypto from "node:crypto";
 import { formatPence } from "../plans.js";
 import type express from "express";
+import { createRateLimiter } from "../../mirra-guard.js";
 import { transitionClient } from "../clients/state.js";
 import { insertScriptVersion } from "../clients/repo.js";
 import { receptionistConfig } from "../config.js";
@@ -8,13 +10,22 @@ import type { ClientFacts } from "../clients/facts.js";
 import { csrfMatches, csrfToken } from "../onboarding/session.js";
 import { hashToken, newToken } from "../tokens.js";
 import type { ReceptionistRuntime } from "../runtime.js";
-import { escapeHtml } from "../web/html.js";
+import { escapeHtml, sendAmberPage } from "../web/html.js";
 import { requestCancelAtPeriodEnd } from "../stripe/billing.js";
 import { provisionAndTest } from "../provisioning/resume.js";
 import { eraseCaller, purgeExpired } from "./retention.js";
 import type pg from "pg";
 
 const END = (tag: string) => "<" + "/" + tag + ">";
+const LOGIN_COOKIE = "amber_admin_login";
+const LOGIN_CONFIRMATION = "If that email address is authorised, we've sent a sign-in link.";
+const LOGIN_RULES = [{ windowMs: 15 * 60_000, max: 5 }];
+
+let loginLimiter = createRateLimiter(LOGIN_RULES);
+
+export function resetAdminLoginLimitsForTests(): void {
+  loginLimiter = createRateLimiter(LOGIN_RULES);
+}
 
 export async function issueAdminLink(pool: pg.Pool, email: string, now: Date): Promise<string | undefined> {
   const allowed = receptionistConfig.adminEmail.trim().toLowerCase();
@@ -74,8 +85,20 @@ export async function handleAdmin(req: express.Request, res: express.Response, r
     res.redirect(302, "/amber/admin");
     return;
   }
+  if (req.path === "/amber/admin/login") {
+    if (req.method === "POST") {
+      await requestAdminLink(req, res, runtime, now);
+      return;
+    }
+    showLogin(res, runtime);
+    return;
+  }
   const session = await readAdmin(runtime.pool, req, now);
   if (!session) {
+    if (req.method === "GET") {
+      showLogin(res, runtime);
+      return;
+    }
     send(res, 404, "Not available", "<p>Not available.</p>");
     return;
   }
@@ -252,24 +275,97 @@ function settings(): string {
   return `<p>Number type ${escapeHtml(receptionistConfig.numberType)}. Trial minutes are set in configuration. Top-up prices are confirmed.</p>`;
 }
 
+function showLogin(res: express.Response, runtime: ReceptionistRuntime): void {
+  const nonce = newToken().token;
+  res.cookie(LOGIN_COOKIE, nonce, {
+    httpOnly: true,
+    secure: true,
+    sameSite: "lax",
+    path: "/amber",
+    maxAge: 60 * 60 * 1000,
+  });
+  const csrf = loginCsrf(nonce, runtime.encryptionKey);
+  send(
+    res,
+    200,
+    "Admin sign-in",
+    [
+      "<p>Enter the admin email address. If it is authorised, we will send a sign-in link.</p>",
+      `<form method="post" action="/amber/admin/login">`,
+      `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`,
+      `<label for="email">Email address</label>`,
+      `<input id="email" name="email" type="email" autocomplete="username">`,
+      `<button type="submit">Send sign-in link</button>`,
+      END("form"),
+    ].join(""),
+  );
+}
+
+async function requestAdminLink(
+  req: express.Request,
+  res: express.Response,
+  runtime: ReceptionistRuntime,
+  now: Date,
+): Promise<void> {
+  const nonce = readCookie(req, LOGIN_COOKIE);
+  if (!nonce || !loginCsrfMatches(nonce, runtime.encryptionKey, String(req.body?.csrf ?? ""))) {
+    send(res, 400, "Please try again", "<p>The form expired. Open the sign-in page again.</p>");
+    return;
+  }
+  const email = String(req.body?.email ?? "").trim().toLowerCase();
+  const visitor = req.ip || "unknown";
+  const ipDecision = loginLimiter.allow(`admin-login:${visitor}`);
+  const emailDecision = loginLimiter.allow(`admin-login-email:${email || "blank"}`);
+  if (!ipDecision.ok || !emailDecision.ok) {
+    const retry = Math.max(ipDecision.ok ? 0 : ipDecision.retryAfterSeconds, emailDecision.ok ? 0 : emailDecision.retryAfterSeconds);
+    res.setHeader("Retry-After", String(retry || 1));
+    send(res, 429, "Please wait a moment", "<p>Too many sign-in attempts. Try again shortly.</p>");
+    return;
+  }
+  const token = await issueAdminLink(runtime.pool, email, now);
+  if (token) await emailAdminLink(runtime, token);
+  send(res, 200, "Check your email", `<p>${escapeHtml(LOGIN_CONFIRMATION)}</p>`);
+}
+
+async function emailAdminLink(runtime: ReceptionistRuntime, token: string): Promise<void> {
+  const to = receptionistConfig.adminEmail;
+  if (!to || !runtime.sendMail) return;
+  const base = receptionistConfig.publicBaseUrl;
+  const link = base ? `${base}/amber/admin/magic?t=${encodeURIComponent(token)}` : "";
+  try {
+    await runtime.sendMail({
+      to,
+      subject: "Your Amber admin sign-in link",
+      text: link
+        ? `Use this link to sign in to Amber admin. It works for 15 minutes.\n\n${link}`
+        : "A sign-in was requested, but the public site address is not configured. Reply to this email if you still need a link.",
+    });
+  } catch (err) {
+    console.error("[admin]", err instanceof Error ? err.message : "error");
+  }
+}
+
+function loginCsrf(nonce: string, key: Buffer): string {
+  return crypto.createHmac("sha256", key).update(`admin-login:${nonce}`).digest("base64url");
+}
+
+function loginCsrfMatches(nonce: string, key: Buffer, given: string): boolean {
+  const expected = loginCsrf(nonce, key);
+  const left = Buffer.from(expected);
+  const right = Buffer.from(given);
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+function readCookie(req: express.Request, name: string): string {
+  const header = req.header("cookie") ?? "";
+  for (const part of header.split(";")) {
+    const trimmed = part.trim();
+    if (!trimmed.startsWith(`${name}=`)) continue;
+    return decodeURIComponent(trimmed.slice(name.length + 1));
+  }
+  return "";
+}
+
 function send(res: express.Response, status: number, title: string, body: string): void {
-  const html = [
-    "<!DOCTYPE html><html lang=\"en-GB\"><head><meta charset=\"utf-8\">",
-    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
-    `<title>${escapeHtml(title)}</title>`,
-    `<link rel="stylesheet" href="/amber/static/amber.css">`,
-    END("head"),
-    "<body><main>",
-    `<h1>${escapeHtml(title)}</h1>`,
-    body,
-    END("main"),
-    END("body"),
-    END("html"),
-  ].join("");
-  res.status(status).set({
-    "Content-Type": "text/html; charset=utf-8",
-    "Content-Security-Policy": "default-src 'self'; font-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-    "Referrer-Policy": "same-origin",
-    "X-Content-Type-Options": "nosniff",
-  }).send(html);
+  sendAmberPage(res, status, title, body);
 }

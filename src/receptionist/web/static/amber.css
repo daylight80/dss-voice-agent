@@ -17,55 +17,154 @@
 
 body {
   margin: 0;
-  background: #fff;
+  background: #f4f7fb;
   color: #0b3665;
   font: 400 18px/1.5 Urbanist, sans-serif;
 }
 
-main {
-  padding: 1rem;
-  max-width: 40rem;
+.site-header {
+  background: #0b3665;
+  color: #fff;
+  padding: 1rem 1.25rem;
 }
 
-h1, label, legend, button {
+.site-header-inner {
+  max-width: 40rem;
+  margin: 0 auto;
+}
+
+.brand {
+  margin: 0;
   font-weight: 700;
 }
 
-label, legend {
+.page {
+  padding: 1.5rem 1rem 2.5rem;
+}
+
+main,
+main.card {
+  max-width: 40rem;
+  margin: 0 auto;
+  background: #fff;
+  border: 1px solid #d5deea;
+  padding: 1.5rem;
+}
+
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 1rem;
+  list-style: none;
+  margin: 0 0 1.25rem;
+  padding: 0;
+}
+
+.steps li {
+  color: #5b7190;
+}
+
+.steps .is-complete {
+  color: #8559e6;
+  font-weight: 700;
+}
+
+.steps .is-current {
+  color: #0b3665;
+  font-weight: 700;
+}
+
+h1,
+label,
+legend,
+button {
+  font-weight: 700;
+}
+
+h1 {
+  margin-top: 0;
+}
+
+label,
+legend {
   display: block;
   margin-top: 1rem;
 }
 
-input, textarea {
+input,
+textarea,
+button {
+  font-family: Urbanist, sans-serif;
+}
+
+input,
+textarea {
   width: 100%;
   box-sizing: border-box;
-  font: inherit;
+  font-size: inherit;
+  line-height: inherit;
   color: #0b3665;
   background: #fff;
   border: 1px solid #0b3665;
+  padding: 0.55rem 0.65rem;
 }
 
 input[type="checkbox"] {
   width: auto;
+  padding: 0;
 }
 
 button {
-  background: #0b3665;
+  background: #4786ee;
   color: #fff;
   border: 0;
   padding: 0.7rem 1rem;
   margin-top: 1rem;
+  cursor: pointer;
+  font-size: inherit;
+  font-weight: 700;
+}
+
+button.secondary {
+  background: #fff;
+  color: #0b3665;
+  border: 1px solid #0b3665;
+}
+
+button + button {
+  margin-left: 0.75rem;
 }
 
 a {
   color: #0b3665;
 }
 
-a:focus, button:focus, input:focus, textarea:focus {
-  outline: 3px solid #0b3665;
+a:focus,
+button:focus,
+input:focus,
+textarea:focus {
+  outline: 3px solid #4786ee;
   outline-offset: 2px;
 }
 
 .error {
+  color: #0b3665;
   font-weight: 700;
+  border-left: 4px solid #ff7851;
+  padding-left: 0.75rem;
+}
+
+@media (max-width: 40rem) {
+  body {
+    font-size: 17px;
+  }
+
+  .page {
+    padding: 1rem 0.75rem 2rem;
+  }
+
+  main,
+  main.card {
+    padding: 1.15rem;
+  }
 }
