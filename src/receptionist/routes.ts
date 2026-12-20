@@ -9,6 +9,7 @@ import { handleMagicLink, handleOnboarding } from "./onboarding/pages.js";
 import { handleApproval } from "./approval/pages.js";
 import { handleAdmin } from "./admin/pages.js";
 import { runDryRunTestCall, requestApproval } from "./approval/flow.js";
+import { mountCompanionApi } from "./companion/routes.js";
 
 /**
  * Routes under /amber, plus the per-client xAI webhook.
@@ -17,6 +18,7 @@ import { runDryRunTestCall, requestApproval } from "./approval/flow.js";
 export function createReceptionistRouter(runtime?: ReceptionistRuntime): express.Router {
   const router = express.Router();
   router.use("/amber/static", express.static(staticDirectory(), { fallthrough: false, maxAge: "1d" }));
+  mountCompanionApi(router, runtime);
   const guard = (res: express.Response, run: () => Promise<void>) => {
     if (!runtime?.enabled) {
       res.status(404).type("text/plain").send("Not available");

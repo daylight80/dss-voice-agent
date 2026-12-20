@@ -1,7 +1,8 @@
 import type pg from "pg";
+import { purgeExpiredCallTranscripts } from "../companion/transcripts.js";
 import { withTransaction } from "../db/pool.js";
 
-export type PurgeCounts = { calls: number; leads: number; scans: number; memory: number };
+export type PurgeCounts = { calls: number; leads: number; scans: number; memory: number; transcripts: number };
 
 /** A surviving lead or approval must not block the removal of the call it points at. */
 async function unlinkCalls(db: pg.PoolClient, where: string, params: unknown[]): Promise<void> {
@@ -23,11 +24,13 @@ export async function purgeExpired(pool: pg.Pool, now: Date): Promise<PurgeCount
      where m.client_id = c.id and m.last_call_at <= $1::timestamptz - make_interval(days => c.retention_days)`,
     [now],
   );
+  const transcripts = await purgeExpiredCallTranscripts(pool, now);
   const counts = {
     calls: calls.rowCount ?? 0,
     leads: leads.rowCount ?? 0,
     scans: scans.rowCount ?? 0,
     memory: memory.rowCount ?? 0,
+    transcripts,
   };
   await pool.query(
     `insert into audit_log (actor, action, meta) values ('system', 'purge', $1::jsonb)`,

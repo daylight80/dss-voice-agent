@@ -337,6 +337,18 @@ export type CallSummaryOptions = {
   persist?: (record: CallSummaryRecord) => Promise<void>;
   /** Default true. A test call sets this false. */
   sendEmail?: boolean;
+  /** Receptionist HTML body. Amber and Formula Jon leave this unset. */
+  html?: string;
+  subject?: string;
+  text?: string;
+  /** Built after the summary is known. Used by provisioned schools only. */
+  buildEmail?: (input: {
+    summary: string;
+    outcome: string;
+    callerName?: string;
+    callerNumber?: string;
+    startedAt: Date;
+  }) => { subject: string; text: string; html?: string };
   summarise?: (
     input: { transcript: string; details: string; outcome: string; system?: string },
   ) => Promise<{ summary: string; source: "model" | "fallback" }>;
@@ -370,7 +382,7 @@ export async function publishCallSummary(
       outcome,
       system: options?.summarySystem,
     });
-    const email = renderCallSummaryEmail({
+    const fallback = renderCallSummaryEmail({
       callId: input.callId,
       callerNumber: input.callerNumber,
       callerName,
@@ -384,6 +396,18 @@ export async function publishCallSummary(
       subjectPrefix: options?.subjectPrefix,
       signOff: options?.signOff,
     });
+    const built = options?.buildEmail?.({
+      summary,
+      outcome,
+      callerName,
+      callerNumber: input.callerNumber,
+      startedAt: input.startedAt,
+    });
+    const email = {
+      subject: options?.subject ?? built?.subject ?? fallback.subject,
+      text: options?.text ?? built?.text ?? fallback.text,
+      html: options?.html ?? built?.html,
+    };
 
     const record: CallSummaryRecord = {
       type: "call_summary",
@@ -422,6 +446,7 @@ export async function publishCallSummary(
       const sent = await deliverEmail({
         subject: email.subject,
         text: email.text,
+        ...(email.html ? { html: email.html } : {}),
         record,
         to: options?.notifyTo,
         bcc: options?.notifyBcc,
