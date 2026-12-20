@@ -114,24 +114,39 @@ function stepList(current: AmberOnboardingStep): string {
   return `<ol class="steps" aria-label="Set-up progress">${items}</ol>`;
 }
 
+const AMBER_CSS_HREF = "/amber/static/amber.css";
+
 let cachedCssVersion: string | undefined;
+let cssLookupFailed = false;
 
 /** Stylesheet URL with a content hash so a 24-hour cache still picks up CSS changes. */
 export function amberCssHref(): string {
-  return `/amber/static/amber.css?v=${amberCssVersion()}`;
+  const version = amberCssVersion();
+  return version ? `${AMBER_CSS_HREF}?v=${version}` : AMBER_CSS_HREF;
 }
 
 export function amberCssVersion(): string {
   if (cachedCssVersion) return cachedCssVersion;
-  const file = cssFile();
-  cachedCssVersion = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex").slice(0, 12);
-  return cachedCssVersion;
+  if (cssLookupFailed) return "";
+  try {
+    const file = cssFile();
+    cachedCssVersion = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex").slice(0, 12);
+    return cachedCssVersion;
+  } catch (err) {
+    cssLookupFailed = true;
+    console.warn(
+      "[amber] could not read amber.css for cache-busting; serving /amber/static/amber.css without a version",
+      err instanceof Error ? err.message : "error",
+    );
+    return "";
+  }
 }
 
 function cssFile(): string {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const beside = path.join(here, "static/amber.css");
-  const fromSrc = path.join(here, "../../src/receptionist/web/static/amber.css");
+  // Compiled html.js lives in dist/receptionist/web, so the source stylesheet is three levels up.
+  const fromSrc = path.join(here, "../../../src/receptionist/web/static/amber.css");
   if (fs.existsSync(beside)) return beside;
   return fromSrc;
 }
