@@ -284,11 +284,28 @@ function firstSet(specificName: string, sharedName: string): string | undefined 
   return undefined;
 }
 
+export function resendConfigured(): boolean {
+  return Boolean(process.env.RESEND_API_KEY?.trim());
+}
+
 export function hasEmailConfigured(): boolean {
+  if (resendConfigured()) return true;
   for (const business of ["dss", "formula_jon", "receptionist"] as const) {
     const profile = mailProfile(business);
     if (profile.webhookUrl) return true;
     if (profile.smtp.host && config.notifyToEmail) return true;
   }
   return false;
+}
+
+/** Transport name for startup logs. Never includes secrets. */
+export function emailTransportLabel(): string {
+  if (resendConfigured()) return "Resend";
+  for (const business of ["dss", "formula_jon", "receptionist"] as const) {
+    if (mailProfile(business).webhookUrl) return "EMAIL_WEBHOOK_URL";
+  }
+  for (const business of ["dss", "formula_jon", "receptionist"] as const) {
+    if (mailProfile(business).smtp.host) return "SMTP";
+  }
+  return "none";
 }

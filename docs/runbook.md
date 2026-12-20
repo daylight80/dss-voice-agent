@@ -166,7 +166,7 @@ The Twilio bundles and the Supabase project are still required before `RECEPTION
 
 ## 12. Email and the website draft
 
-Enquiry email uses `NOTIFY_FROM_EMAIL`. Before a real school is live, Grant sets SPF, DKIM and DMARC for that sender domain. Do not change DNS from this repository.
+Enquiry email uses `NOTIFY_FROM_EMAIL`, or `RESEND_FROM_EMAIL` when Resend is configured. Before a real school is live, Grant sets SPF, DKIM and DMARC for that sender domain. Do not change DNS from this repository.
 
 `docs/wordpress-changes.md` is a draft for page 3028 and the thank-you page. Do not change the live WordPress site from this branch. The proposed first-month money-back wording is not approved.
 

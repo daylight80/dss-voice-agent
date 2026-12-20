@@ -463,6 +463,8 @@ test("email sender and transport fall back, then follow each business override",
   const saved = remember([
     "NOTIFY_FROM_EMAIL",
     "NOTIFY_TO_EMAIL",
+    "RESEND_API_KEY",
+    "RESEND_FROM_EMAIL",
     "EMAIL_WEBHOOK_URL",
     "SMTP_HOST",
     "SMTP_PORT",
@@ -513,6 +515,8 @@ test("email sender and transport fall back, then follow each business override",
     "SMTP_HOST",
     "SMTP_USER",
     "SMTP_PASS",
+    "RESEND_API_KEY",
+    "RESEND_FROM_EMAIL",
   ];
   for (const name of clear) delete process.env[name];
   process.env.NOTIFY_FROM_EMAIL = "amber@example.test";

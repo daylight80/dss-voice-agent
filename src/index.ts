@@ -1,7 +1,7 @@
 import express from "express";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { config } from "./config.js";
+import { config, emailTransportLabel } from "./config.js";
 import { copyLegacyBusinessData } from "./data-layout.js";
 import { verifyIncomingBusinessWebhook } from "./webhook-verify.js";
 import { joinCall } from "./call-session.js";
@@ -233,9 +233,10 @@ async function start(): Promise<void> {
     );
     console.log("Mirra website chat is available at /mirra/widget.js and POST /mirra/chat");
     console.log("ADI website chat is available at /adi/widget.js, POST /adi/chat, and GET /adi/preview");
+    console.log(`[notify] Email transport: ${emailTransportLabel()}`);
     if (!hasEmailConfigured()) {
       console.warn(
-        "Email not configured — leads will be written to DATA_DIR only. Set EMAIL_WEBHOOK_URL or SMTP_* + NOTIFY_TO_EMAIL.",
+        "Email not configured — leads will be written to DATA_DIR only. Set RESEND_API_KEY, EMAIL_WEBHOOK_URL or SMTP_* + NOTIFY_TO_EMAIL.",
       );
     }
     if (!config.dssLeadsReadToken) {

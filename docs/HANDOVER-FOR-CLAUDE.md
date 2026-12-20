@@ -70,7 +70,7 @@ The money-back sentence in `docs/wordpress-changes.md` is in a section marked no
 
 - A real test call waits for the pilot, and for a live Twilio client, which is deliberately not connected.
 - A DualControl key is accepted when it is 8 to 128 letters, numbers, underscores or hyphens, or the last part of a link.
-- Before a real school is live, SPF, DKIM and DMARC need setting for `NOTIFY_FROM_EMAIL`. DNS is not changed from this repository.
+- Before a real school is live, SPF, DKIM and DMARC need setting for `NOTIFY_FROM_EMAIL`, or `RESEND_FROM_EMAIL` when Resend is configured. DNS is not changed from this repository.
 - Preview `docs/wordpress-changes.md` on a draft duplicate of page 3028. Do not change the live site.
 - The privacy notice, the terms, and the sub-processor list still need Grant's wording. The legal change list in the WordPress draft is topics only.
 - The money-back wording is proposed and not approved.

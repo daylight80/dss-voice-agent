@@ -1085,7 +1085,7 @@ Decisions since 3 December: DualControl is a separate DSS product with its own s
 - On every `save_lead`, `book_callback` or `leave_message`, persist the lead, then email the school's nominated addresses in `notify_emails` using the existing `deliverEmail`. This applies to every school, whether or not it uses DualControl. Subject style: `New enquiry for {school_name}: {name or "caller"}`; body lists name, phone, what they want, area, preferred time, caller number, call time (Europe/London) and a link-free plain layout. No emoji. Mark `emailed_at`.
 - Per-call summary emails (as `call-summary.ts` produces today) go to the same recipients with the client's school name in the subject and a footer naming the receptionist, never "Grant" or DSS's own sign-off.
 - Failure to email must not lose the lead: it is already in Postgres; log, retry up to 3 times with backoff, and show unsent leads in the admin area.
-- Sender: `NOTIFY_FROM_EMAIL`. Document in the runbook that SPF, DKIM and DMARC for that sender domain must be set before real clients go live (Grant's DNS task; Claude Code must not change DNS).
+- Sender: `NOTIFY_FROM_EMAIL`, or `RESEND_FROM_EMAIL` when `RESEND_API_KEY` is set. Document in the runbook that SPF, DKIM and DMARC for that sender domain must be set before real clients go live (Grant's DNS task; Claude Code must not change DNS).
 
 ### 14.2 DualControl (schools that use it only)
 

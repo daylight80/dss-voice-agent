@@ -12,7 +12,7 @@ This is also the foundation for the **AI Voice Receptionist** product sold to AD
 2. Twilio Elastic SIP Trunk originates to `sip:+442081941993@sip.voice.x.ai;transport=tls`.
 3. xAI POSTs a signed `realtime.call.incoming` event to `POST /webhooks/xai/incoming`.
 4. This service verifies the signature, opens `wss://api.x.ai/v1/realtime?call_id=…`, sends `session.update` (Amber prompt + tools) and `response.create` so she greets first.
-5. Tool calls (`save_lead`, `book_callback`, `leave_message`, `transfer_to_grant`) append JSONL under `DATA_DIR` and email Grant when SMTP or `EMAIL_WEBHOOK_URL` is set. Those immediate emails stay, because they are the thing to act on (a new lead, a callback, a message).
+5. Tool calls (`save_lead`, `book_callback`, `leave_message`, `transfer_to_grant`) append JSONL under `DATA_DIR` and email Grant when Resend, SMTP or `EMAIL_WEBHOOK_URL` is set. Those immediate emails stay, because they are the thing to act on (a new lead, a callback, a message).
 6. When the realtime socket closes — caller hung up, transfer completed, or the leg dropped — Amber emails **one** summary of that call to `NOTIFY_TO_EMAIL`, including silent hangups. The record is appended to `$DATA_DIR/dss/calls.jsonl`. A short summary is written with the xAI API; if that fails, the transcript is still emailed. On startup, and once a day after that, lines older than the retention period (default 30 days) are deleted. A caller's name is kept until that many days after the last call from their number, in `$DATA_DIR/dss/caller-names.json`, without the transcript.
 7. If the SIP From header has a real number, Amber is told to confirm it (last three digits) instead of asking. A withheld or unknown number changes nothing. When a previous lead or call summary stored a name for that number, she is told to greet them by name and check it is them. The lookup does not hold up the greeting.
 
@@ -35,7 +35,7 @@ This is also the foundation for the **AI Voice Receptionist** product sold to AD
 
 Mirra is a text assistant for [drivingschoolsolutions.co.uk](https://drivingschoolsolutions.co.uk). British English, no emoji. She answers from the same fact list as Amber (`src/agency-facts.ts`), captures an enquiry, books a callback, takes a message, and offers the free Google Business Profile audit (the free Local SEO Audit Amber already describes). She does not take card details, and she does not claim to be human.
 
-Each saved enquiry is one JSON line in `$DATA_DIR/dss/leads.jsonl`, the file Amber uses, with `source` set to `website_chat` and `type` one of `lead`, `callback`, `message`, or `gbp_audit` (a GBP audit request). The same email path runs: `EMAIL_WEBHOOK_URL`, or SMTP when `SMTP_HOST` and `NOTIFY_TO_EMAIL` are set. If neither is set, the lead is still saved and the server logs that email is not configured. No extra email variables are required for Mirra.
+Each saved enquiry is one JSON line in `$DATA_DIR/dss/leads.jsonl`, the file Amber uses, with `source` set to `website_chat` and `type` one of `lead`, `callback`, `message`, or `gbp_audit` (a GBP audit request). The same email path runs: Resend when `RESEND_API_KEY` is set, otherwise `EMAIL_WEBHOOK_URL`, or SMTP when `SMTP_HOST` and `NOTIFY_TO_EMAIL` are set. If none is set, the lead is still saved and the server logs that email is not configured. No extra email variables are required for Mirra.
 
 Visitor-facing wording follows Amber and says "a member of the team". The email subject starts with `Mirra:` so it is distinct from an `Amber:` phone lead.
 
@@ -225,7 +225,7 @@ Do **not** point a live Twilio trunk at localhost. Deploy to Render (or use a tu
    - `XAI_WEBHOOK_SECRET` (after phone registration — see below)
    - `GRANT_TRANSFER_NUMBER` (Grant's personal E.164 number)
    - `NOTIFY_TO_EMAIL`
-   - Either `EMAIL_WEBHOOK_URL` **or** `SMTP_*` (covers Amber and Mirra)
+   - `RESEND_API_KEY` (preferred), **or** `EMAIL_WEBHOOK_URL`, **or** `SMTP_*` (covers Amber, Mirra and the AI Receptionist). Optional `RESEND_FROM_EMAIL` overrides `NOTIFY_FROM_EMAIL` for Resend.
    - `PUBLIC_BASE_URL` = `https://<service>.onrender.com`
    - `LEADS_READ_TOKEN` if a follow-up assistant should call `GET /mirra/leads` and `GET /adi/leads`. Optional `DSS_LEADS_READ_TOKEN` and `FORMULA_JON_LEADS_READ_TOKEN` split those endpoints. Optional `DSS_XAI_WEBHOOK_SECRET` overrides `XAI_WEBHOOK_SECRET` for DSS calls. Optional `DSS_*`, `FORMULA_JON_*` and `RECEPTIONIST_*` copies of `NOTIFY_FROM_EMAIL`, `EMAIL_WEBHOOK_URL` and `SMTP_*`. Optional `RECEPTIONIST_ADMIN_COPY_EMAIL`. See `.env.example`.
    - Optional: `XAI_CHAT_MODEL`, `MIRRA_REASONING_EFFORT`, `MIRRA_ALLOWED_ORIGINS`
@@ -308,15 +308,16 @@ Those files are personal data. `DATA_RETENTION_DAYS` (default 30) is how long a 
 
 Notification priority:
 
-1. `EMAIL_WEBHOOK_URL` — POST JSON `{ to, from, subject, text, record }`
-2. Else SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `NOTIFY_TO_EMAIL`)
-3. Else log a clear warning and keep the JSONL only
+1. `RESEND_API_KEY` — POST to `https://api.resend.com/emails`. Sender is `RESEND_FROM_EMAIL` when set, otherwise `NOTIFY_FROM_EMAIL`.
+2. Else `EMAIL_WEBHOOK_URL` — POST JSON `{ to, from, subject, text, record }`
+3. Else SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `NOTIFY_TO_EMAIL`)
+4. Else log a clear warning and keep the JSONL only
 
 ## Open questions before go-live
 
 - Grant's personal transfer number (`GRANT_TRANSFER_NUMBER`)
 - Preferred xAI voice (default `eve`; try `ara` / `luna` for a warmer female tone)
-- Email delivery method (SMTP vs webhook) and `NOTIFY_TO_EMAIL`
+- Email delivery method (Resend, SMTP or webhook) and `NOTIFY_TO_EMAIL`
 - Whether Twilio SIP CIDRs should be locked down via `sip_auth.allowed_addresses`
 - Product packaging of this same stack as **AI Voice Receptionist** for ADI clients (separate numbers / prompts later)
 
