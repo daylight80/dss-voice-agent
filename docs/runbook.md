@@ -164,3 +164,18 @@ Enquiry email uses `NOTIFY_FROM_EMAIL`. Before a real school is live, Grant sets
 
 `docs/wordpress-changes.md` is a draft for page 3028 and the thank-you page. Do not change the live WordPress site from this branch. The proposed first-month money-back wording is not approved.
 
+
+## 13. Live number connection
+
+Built and tested against fakes only. It has never called Twilio or xAI.
+
+With `PROVISIONING_DRY_RUN=false` the service buys numbers, makes trunks, registers them with xAI and rings each new number once. It needs `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET`, `TWILIO_LOCAL_BUNDLE_SID` (and the mobile one for the fallback), `TWILIO_ADDRESS_SID`, `TWILIO_TEST_CALLER_NUMBER`, `XAI_API_KEY` and `PUBLIC_BASE_URL`.
+
+- The test caller number must be a Twilio number on the same account. Each test call costs money.
+- Making a trunk reads the live line's trunk to copy its Secure setting. It writes nothing to it.
+- A job runs every minute to finish interrupted runs and read test calls. After five failed runs the client is blocked and Grant is emailed.
+- A failed test call blocks the client. "Retry provisioning" in admin places a new call without buying another number.
+
+Not built yet: the 15-minute poll for a number whose regulatory review is pending (we found no such state in Twilio's API reference, so check it on the first real purchase), releasing numbers back to Twilio, and showing the test transcript on the admin page.
+
+On the first real run, check the number search returns Reigate (01737) numbers and that the test call passes. These rest on the published API descriptions, not on a live reply.

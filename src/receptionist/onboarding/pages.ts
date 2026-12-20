@@ -11,8 +11,7 @@ import { enqueueScan, scanStatus } from "../scan/job.js";
 import { blockingChecks, prefillFromFacts, type OnboardingDraft } from "../scan/prefill.js";
 import type { KeptFact } from "../scan/rules.js";
 import { checkScanUrl } from "../scan/url-safety.js";
-import { runProvisioning } from "../provisioning/run.js";
-import { requestApproval, runDryRunTestCall } from "../approval/flow.js";
+import { provisionAndTest } from "../provisioning/resume.js";
 import { escapeHtml } from "../web/html.js";
 import { consumeMagicLink, csrfMatches, csrfToken, readClientSession, writeSessionCookie, type ClientSession } from "./session.js";
 
@@ -254,7 +253,7 @@ async function submit(req: express.Request, res: express.Response, runtime: Rece
   await markScanActions(runtime, session.clientId, draft);
   await transitionClient(runtime.pool, { clientId: session.clientId, to: "details_submitted", actor: `adi:${session.clientId}` });
   try {
-    await runProvisioning(runtime.pool, session.clientId, {
+    await provisionAndTest(runtime.pool, session.clientId, {
       encryptionKey: runtime.encryptionKey,
       now: runtime.now,
       sendMail: runtime.sendMail,
@@ -264,17 +263,6 @@ async function submit(req: express.Request, res: express.Response, runtime: Rece
     });
   } catch (err) {
     console.error("[provisioning]", err instanceof Error ? err.message : "error");
-  }
-  const after = await runtime.pool.query<{ status: string }>("select status from clients where id = $1", [session.clientId]);
-  if (after.rows[0]?.status === "testing") {
-    try {
-      const tested = await runDryRunTestCall(runtime.pool, session.clientId, runtime.now?.() ?? new Date());
-      if (tested.ok) {
-        await requestApproval(runtime.pool, session.clientId, runtime.now?.() ?? new Date(), runtime.sendMail);
-      }
-    } catch (err) {
-      console.error("[approval]", err instanceof Error ? err.message : "error");
-    }
   }
   const thanks = receptionistConfig.wpThankYouUrl;
   if (!thanks) {
