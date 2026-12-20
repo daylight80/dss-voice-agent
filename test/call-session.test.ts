@@ -280,14 +280,14 @@ test("every call is summarised once, tools still email, and the caller number is
     assert.equal(toolMails.length, 1);
     assert.match(String(toolMails[0].body.text), /Phone: \+447700900687/);
 
-    const calls = (await fs.readFile(path.join(dir, "calls.jsonl"), "utf8")).trim().split("\n");
+    const calls = (await fs.readFile(path.join(dir, "dss/calls.jsonl"), "utf8")).trim().split("\n");
     assert.equal(calls.length, 1);
     const saved = JSON.parse(calls[0]) as { callerName?: string; callerNumber?: string; type?: string };
     assert.equal(saved.type, "call_summary");
     assert.equal(saved.callerName, "Jane Smith");
     assert.equal(saved.callerNumber, "+447700900687");
 
-    const leads = JSON.parse((await fs.readFile(path.join(dir, "leads.jsonl"), "utf8")).trim()) as { phone?: string };
+    const leads = JSON.parse((await fs.readFile(path.join(dir, "dss/leads.jsonl"), "utf8")).trim()) as { phone?: string };
     assert.equal(leads.phone, "+447700900687");
 
     const again = fakeSocket();
@@ -334,7 +334,7 @@ test("a caller who says nothing still produces one summary email", async () => {
     assert.equal(posts[0].subject, "Amber call summary: unknown number at 13:03");
     assert.match(String(posts[0].text), /No speech was captured/);
     assert.match(String(posts[0].text), /Outcome: None/);
-    const saved = JSON.parse(await fs.readFile(path.join(dir, "calls.jsonl"), "utf8")) as { summarySource?: string };
+    const saved = JSON.parse(await fs.readFile(path.join(dir, "dss/calls.jsonl"), "utf8")) as { summarySource?: string };
     assert.equal(saved.summarySource, "fallback");
   } finally {
     globalThis.fetch = original;
@@ -373,7 +373,7 @@ test("a failed lead email is not reported to the caller as a failed save", async
     const result = JSON.parse((out!.item as { output: string }).output) as { ok: boolean; emailed: boolean };
     assert.equal(result.ok, true);
     assert.equal(result.emailed, false);
-    assert.match(await fs.readFile(path.join(dir, "leads.jsonl"), "utf8"), /Please ring me/);
+    assert.match(await fs.readFile(path.join(dir, "dss/leads.jsonl"), "utf8"), /Please ring me/);
     ws.emit("close", 1000, Buffer.from(""));
   } finally {
     spy.mock.restore();
@@ -458,9 +458,9 @@ test("transfer_to_grant is refused out of hours and does not call refer", async 
 });
 
 test("transfer_to_grant is refused on an England and Wales bank holiday", async () => {
-  const substituteBoxingDay = new Date("2026-12-28T10:00:00.000Z");
-  const { fetches, instructions, result } = await transferAt("call-bank-holiday", substituteBoxingDay);
-  assert.match(instructions, /Monday 28 December 2026, 10:00/);
+  const earlyMay = new Date("2026-05-04T09:00:00.000Z");
+  const { fetches, instructions, result } = await transferAt("call-bank-holiday", earlyMay);
+  assert.match(instructions, /Monday 4 May 2026, 10:00/);
   assert.match(instructions, /closed for a bank holiday/);
   assert.equal(result.ok, false);
   assert.equal(result.transferred, false);
@@ -470,11 +470,27 @@ test("transfer_to_grant is refused on an England and Wales bank holiday", async 
   assert.equal(fetches, 0);
 });
 
-test("transfer_to_grant still refers on the next working morning", async () => {
-  const tuesday = new Date("2026-12-29T10:00:00.000Z");
-  const { fetches, instructions, result } = await transferAt("call-open-tuesday", tuesday);
-  assert.match(instructions, /Tuesday 29 December 2026, 10:00/);
+test("transfer_to_grant is refused during the Christmas closure", async () => {
+  const christmasEve = new Date("2026-12-24T10:00:00.000Z");
+  const { fetches, instructions, result } = await transferAt("call-christmas", christmasEve);
+  assert.match(instructions, /Thursday 24 December 2026, 10:00/);
+  assert.match(instructions, /The office is currently closed/);
+  assert.match(instructions, /We're closed for Christmas from 24 December and back at 9am on Monday 4 January/);
+  assert.equal(result.ok, false);
+  assert.equal(result.transferred, false);
+  assert.equal(result.error, "out_of_hours");
+  assert.match(String(result.message_for_caller), /office is closed/);
+  assert.match(String(result.message_for_caller), /message or book a callback/);
+  assert.doesNotMatch(String(result.message_for_caller), /bank holiday/);
+  assert.equal(fetches, 0);
+});
+
+test("transfer_to_grant still refers when the office reopens after Christmas", async () => {
+  const reopening = new Date("2027-01-04T09:00:00.000Z");
+  const { fetches, instructions, result } = await transferAt("call-reopen", reopening);
+  assert.match(instructions, /Monday 4 January 2027, 09:00/);
   assert.match(instructions, /The office is currently open/);
+  assert.doesNotMatch(instructions, /closed for Christmas/);
   assert.equal(result.ok, true);
   assert.equal(result.transferred, true);
   assert.equal(fetches, 1);

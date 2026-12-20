@@ -33,7 +33,7 @@ Use the Driving School Solutions Limited business account. The individual accoun
 Live keys are set only by Grant in Render, and only when he is ready. Development uses test mode.
 
 - [ ] Create three recurring monthly GBP prices, with tax behaviour left unset and Stripe Tax off. There is no set-up fee and no metered price.
-  - Entry, £24.99, 100 minutes, price id in `STRIPE_PRICE_ENTRY`
+  - Entry, £29.99, 100 minutes, price id in `STRIPE_PRICE_ENTRY`
   - 200 Minutes, £44.99, 200 minutes, price id in `STRIPE_PRICE_PLAN200`
   - 300 Minutes, £59.99, 300 minutes, price id in `STRIPE_PRICE_PLAN300`
 - [ ] Set the terms of service URL in the Stripe dashboard (Checkout asks the customer to accept it).
@@ -55,22 +55,19 @@ Create a **new** project in the existing Driving School Solutions organisation (
 - [ ] Region: London, or another EU region if London is not offered.
 - [ ] Free projects pause after a week without use. Open the project occasionally while it is on the free plan, or plan the Pro upgrade before go-live.
 - [ ] The free plan does not include daily backups. Pro includes 7 days of daily backups. Point-in-time recovery is a paid add-on and is not assumed.
-- [ ] Copy the **session-mode pooler** connection string (port 5432 on the pooler host), not the direct host. The direct host may be IPv6-only. Put it in `DATABASE_URL`. It should request TLS (`sslmode=require` is fine; the service still verifies the certificate).
-- [ ] Do not put the Supabase service role key on the Amber service.
-- [ ] After the first migration has run, create a dedicated login role for the service, not the `postgres` superuser. Choose the password in the Supabase dashboard and keep it only inside `DATABASE_URL`.
+- [ ] **Before Amber first connects**, create its own login role (not the `postgres` superuser) in the SQL Editor. The service runs the migrations itself, so it then owns the tables and later migrations can change them. Keep the password in a password manager, never in git or chat.
 
 ```sql
-create role amber_service login password '<chosen in the dashboard, never in git>';
+create role amber_service login password 'CHOOSE-ONE';
 grant connect on database postgres to amber_service;
 grant usage, create on schema public to amber_service;
-grant all privileges on all tables in schema public to amber_service;
-grant all privileges on all sequences in schema public to amber_service;
-alter default privileges in schema public grant all on tables to amber_service;
-alter default privileges in schema public grant all on sequences to amber_service;
-alter role amber_service bypassrls;
 ```
 
-Row level security is enabled on every table, with no policies for `anon` or `authenticated`, so the Data API cannot read client data. `amber_service` needs `BYPASSRLS` (or must own the tables) because there is deliberately no policy for it. The companion app's access rules are designed with that app, not here.
+- [ ] Copy the **session-mode pooler** connection string (port 5432 on the pooler host), not the direct host, which may be IPv6-only. Change the user from `postgres.<project-ref>` to `amber_service.<project-ref>` and use that role's password. It goes in `DATABASE_URL`; `sslmode=require` is fine.
+- [ ] Download the SSL certificate from the project's Database settings. Supabase signs with its own certificate authority, which Node does not trust by default, and the service always verifies the certificate. On Render, add the file as a secret file (for example `supabase-ca.crt`) and set `NODE_EXTRA_CA_CERTS=/etc/secrets/supabase-ca.crt`. Do not turn verification off. Not yet tried against a real Supabase project.
+- [ ] Do not put the Supabase service role key on the Amber service.
+
+Row level security is enabled on every table, with no policies for `anon` or `authenticated`, so the Data API cannot read client data. `amber_service` can still read the tables because it owns them. If the migrations were ever run as `postgres` instead, ownership has to be moved to `amber_service` before the service can apply later ones. The companion app's access rules are designed with that app, not here.
 
 `DATABASE_POOLER_MODE` defaults to `session`. Do not set `transaction`. The `pg` driver sends parameters with prepared statements, which Supabase's transaction-mode pooler rejects.
 
@@ -96,7 +93,7 @@ The existing route `POST /webhooks/xai/incoming` stays as it is.
 
 ## 6. What is already decided
 
-Prices £24.99 / £44.99 / £59.99, allowances 100 / 200 / 300 minutes, no VAT, no set-up fee. Paid plans keep answering past the allowance and bill overage at 30p / 25p / 20p, with an optional monthly spending limit. Top-up minutes last 90 days. Trial is 7 days, no card, Entry features, 30 minutes, one per school and email. Numbers are local first (areas that accept any UK address), mobile as fallback, and return to a pool rather than to Twilio. Cancellation is self-serve in the Stripe Customer Portal; the plan runs to the end of the paid month. DualControl posts are for Pro and Franchise schools only. The website scan is in version one. Google Business Profile is stored as a link only.
+Prices £29.99 / £44.99 / £59.99, allowances 100 / 200 / 300 minutes, no VAT, no set-up fee. Paid plans keep answering past the allowance and bill overage at 30p / 25p / 20p, with an optional monthly spending limit. Top-up minutes last 90 days. Trial is 7 days, no card, Entry features, 30 minutes, one per school and email. Numbers are local first (areas that accept any UK address), mobile as fallback, and return to a pool rather than to Twilio. Cancellation is self-serve in the Stripe Customer Portal; the plan runs to the end of the paid month. DualControl posts are for Pro and Franchise schools only. The website scan is in version one. Google Business Profile is stored as a link only.
 
 ## 7. Still open (defaults are in code)
 

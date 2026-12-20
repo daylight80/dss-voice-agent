@@ -2,6 +2,17 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { config } from "./config.js";
 import { callerNumberFrom } from "./caller-number.js";
+import {
+  DSS_CALLS_FILE,
+  DSS_LEADS_FILE,
+  DSS_NAMES_FILE,
+  FORMULA_JON_CALLS_FILE,
+  FORMULA_JON_LEADS_FILE,
+  FORMULA_JON_NAMES_FILE,
+  LEGACY_FORMULA_JON_CALLS_FILE,
+  LEGACY_FORMULA_JON_LEADS_FILE,
+  LEGACY_FORMULA_JON_NAMES_FILE,
+} from "./data-layout.js";
 import { formatLondonDay } from "./london-time.js";
 
 export type CallerMemory = {
@@ -171,12 +182,65 @@ async function searchDataDir(
 ): Promise<CallerMemory | undefined> {
   const deadline = Date.now() + timeoutMs;
   const stop = () => Date.now() > deadline;
-  const [fromLeads, fromCalls, fromNames] = await Promise.all([
-    latestNamedCall(path.join(dataDir, files?.leadsFile || "leads.jsonl"), e164, stop),
-    latestNamedCall(path.join(dataDir, files?.callsFile || "calls.jsonl"), e164, stop),
-    nameMemoryFromStore(path.join(dataDir, files?.namesFile || CALLER_NAMES_FILE), e164, stop),
+  const explicit = Boolean(files?.leadsFile || files?.callsFile || files?.namesFile);
+  if (!explicit) return amberMemory(e164, dataDir, stop);
+
+  const leadsFile = files?.leadsFile || FORMULA_JON_LEADS_FILE;
+  const callsFile = files?.callsFile || FORMULA_JON_CALLS_FILE;
+  const namesFile = files?.namesFile || FORMULA_JON_NAMES_FILE;
+  const days = config.formulaJonDataRetentionDays;
+  const primary = await memoryFromFiles(e164, dataDir, stop, leadsFile, callsFile, namesFile, days);
+  if (leadsFile !== FORMULA_JON_LEADS_FILE) return primary;
+  const legacy = await memoryFromFiles(
+    e164,
+    dataDir,
+    stop,
+    LEGACY_FORMULA_JON_LEADS_FILE,
+    LEGACY_FORMULA_JON_CALLS_FILE,
+    LEGACY_FORMULA_JON_NAMES_FILE,
+    days,
+  );
+  return newer(primary, legacy);
+}
+
+/** Amber greets only from DSS rows. ADI and Formula Jon rows are ignored, including legacy ones. */
+async function amberMemory(
+  e164: string,
+  dataDir: string,
+  stop: () => boolean,
+): Promise<CallerMemory | undefined> {
+  const dssDays = config.dssDataRetentionDays;
+  const legacyDays = config.dataRetentionDays;
+  const [dssLeads, dssCalls, dssNames, legacyLeads, legacyCalls, legacyNames] = await Promise.all([
+    latestNamedCall(path.join(dataDir, DSS_LEADS_FILE), e164, stop, isDssCallerRecord),
+    latestNamedCall(path.join(dataDir, DSS_CALLS_FILE), e164, stop, isDssCallerRecord),
+    nameMemoryFromStore(path.join(dataDir, DSS_NAMES_FILE), e164, stop, dssDays),
+    latestNamedCall(path.join(dataDir, "leads.jsonl"), e164, stop, isDssCallerRecord),
+    latestNamedCall(path.join(dataDir, "calls.jsonl"), e164, stop, isDssCallerRecord),
+    nameMemoryFromStore(path.join(dataDir, CALLER_NAMES_FILE), e164, stop, legacyDays),
   ]);
-  return newer(newer(fromLeads, fromCalls), fromNames);
+  return [dssLeads, dssCalls, dssNames, legacyLeads, legacyCalls, legacyNames].reduce(newer, undefined);
+}
+
+function memoryFromFiles(
+  e164: string,
+  dataDir: string,
+  stop: () => boolean,
+  leadsFile: string,
+  callsFile: string,
+  namesFile: string,
+  retentionDays: number,
+): Promise<CallerMemory | undefined> {
+  return Promise.all([
+    latestNamedCall(path.join(dataDir, leadsFile), e164, stop),
+    latestNamedCall(path.join(dataDir, callsFile), e164, stop),
+    nameMemoryFromStore(path.join(dataDir, namesFile), e164, stop, retentionDays),
+  ]).then(([fromLeads, fromCalls, fromNames]) => newer(newer(fromLeads, fromCalls), fromNames));
+}
+
+function isDssCallerRecord(record: Record<string, unknown>): boolean {
+  const client = typeof record.client === "string" ? record.client.trim() : "";
+  return client === "" || client === "mirra" || client === "dss";
 }
 
 function newer(a: CallerMemory | undefined, b: CallerMemory | undefined): CallerMemory | undefined {
@@ -209,6 +273,7 @@ async function nameMemoryFromStore(
   file: string,
   e164: string,
   shouldStop: () => boolean,
+  retentionDays = config.dataRetentionDays,
 ): Promise<CallerMemory | undefined> {
   if (shouldStop()) return undefined;
   let raw: string;
@@ -236,7 +301,7 @@ async function nameMemoryFromStore(
   const at = typeof record.lastHeardAt === "string" ? record.lastHeardAt : undefined;
   if (!name || !at || !Number.isFinite(Date.parse(at))) return undefined;
   const ageMs = Date.now() - Date.parse(at);
-  if (ageMs > config.dataRetentionDays * DAY_MS) return undefined;
+  if (ageMs > retentionDays * DAY_MS) return undefined;
   return { name, calledAt: at };
 }
 
@@ -248,6 +313,7 @@ async function latestNamedCall(
   file: string,
   e164: string,
   shouldStop: () => boolean,
+  accept: (record: Record<string, unknown>) => boolean = () => true,
 ): Promise<CallerMemory | undefined> {
   let fh: fs.FileHandle | undefined;
   try {
@@ -281,7 +347,9 @@ async function latestNamedCall(
           continue;
         }
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-        const memory = recordMemory(parsed as Record<string, unknown>, e164);
+        const record = parsed as Record<string, unknown>;
+        if (!accept(record)) continue;
+        const memory = recordMemory(record, e164);
         if (memory) return memory;
       }
     }

@@ -203,6 +203,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
             summarySystem: summarySystem(deps.facts.school_name),
             notifyTo: deps.facts.notify_emails.join(", "),
             clientId: deps.client.id,
+            mailBusiness: "receptionist",
             sendEmail: !deps.isTest,
             summarise: async (input) => {
               const summarised = await (deps.summarise ?? defaultSummarise)(input);

@@ -142,7 +142,7 @@ test("ADI enquiries are stored apart from Mirra and emailed with the ADI subject
     });
     assert.equal(saved.saved, true);
 
-    const stored = JSON.parse((await fs.readFile(path.join(dir, "leads.jsonl"), "utf8")).trim()) as LeadRecord;
+    const stored = JSON.parse((await fs.readFile(path.join(dir, "formula-jon/chat-leads.jsonl"), "utf8")).trim()) as LeadRecord;
     assert.equal(stored.client, "adi");
     assert.equal(stored.source, "website_chat");
     assert.equal(stored.type, "callback");
@@ -202,7 +202,7 @@ test("ADI enquiries are stored apart from Mirra and emailed with the ADI subject
       },
     });
     assert.equal(full.saved, true);
-    const line = (await fs.readFile(path.join(dir, "leads.jsonl"), "utf8")).trim().split("\n").at(-1);
+    const line = (await fs.readFile(path.join(dir, "formula-jon/chat-leads.jsonl"), "utf8")).trim().split("\n").at(-1);
     const storedFull = JSON.parse(line ?? "{}") as LeadRecord;
     assert.deepEqual(
       storedFull.details?.map((detail) => detail.label),

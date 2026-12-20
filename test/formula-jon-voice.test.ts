@@ -108,10 +108,13 @@ test("Formula Jon is open seven days, 08:00 to 20:00, including bank holidays", 
   const boxingDay = new Date("2026-12-28T10:00:00.000Z");
   assert.equal(isOpenNow(boxingDay), false);
   assert.equal(isOpenNow(boxingDay, hours), true);
-  assert.match(officeStatusLine(boxingDay), /closed for a bank holiday/);
+  // DSS is shut for the Christmas closure, which also covers this bank holiday.
+  assert.match(officeStatusLine(boxingDay), /The office is currently closed/);
+  assert.match(officeStatusLine(boxingDay), /closed for Christmas/);
   assert.match(formulaJonStatusLine(boxingDay), /The school is currently open/);
   assert.match(formulaJonStatusLine(boxingDay), /including bank holidays/);
   assert.equal(formulaJonStatusLine(boxingDay).includes("closed for a bank holiday"), false);
+  assert.equal(formulaJonStatusLine(boxingDay).includes("Christmas"), false);
   assert.match(formulaJonStatusLine(new Date("2026-11-05T21:10:00.000Z")), /after eight tomorrow morning/);
   assert.match(formulaJonStatusLine(new Date("2026-11-05T07:30:00.000Z")), /after eight this morning/);
 });
@@ -434,6 +437,7 @@ test("an enquiry is stored apart from DSS leads and emailed to the school, with 
     assert.equal(saved.client, "formula_jon");
     assert.equal(saved.phone, "+447700900687");
     await assert.rejects(fs.access(path.join(dir, "leads.jsonl")));
+    await assert.rejects(fs.access(path.join(dir, "dss/leads.jsonl")));
 
     ws.emit("close", 1000, Buffer.from(""));
     await waitFor(() => posts.some((post) => String(post.subject).startsWith("Formula Jon call: +447700900687")));
@@ -443,6 +447,7 @@ test("an enquiry is stored apart from DSS leads and emailed to the school, with 
     const calls = await fs.readFile(path.join(dir, FORMULA_JON_CALLS_FILE), "utf8");
     assert.match(calls, /formula_jon/);
     await assert.rejects(fs.access(path.join(dir, "calls.jsonl")));
+    await assert.rejects(fs.access(path.join(dir, "dss/calls.jsonl")));
   } finally {
     globalThis.fetch = original;
     restore();
@@ -460,6 +465,7 @@ test("Formula Jon caller memory and retention stay off the DSS files", async () 
       path.join(dir, "leads.jsonl"),
       `${JSON.stringify({ name: "Jane Smith", phone: "+447700900687", receivedAt: recent })}\n`,
     );
+    await fs.mkdir(path.dirname(path.join(dir, FORMULA_JON_LEADS_FILE)), { recursive: true });
     await fs.writeFile(
       path.join(dir, FORMULA_JON_LEADS_FILE),
       `${JSON.stringify({ client: "formula_jon", name: "Priya Shah", phone: "+447700900687", receivedAt: recent })}\n${JSON.stringify({ client: "formula_jon", name: "Old Pupil", phone: "+447700900111", receivedAt: old })}\n`,

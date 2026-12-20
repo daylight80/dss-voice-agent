@@ -34,6 +34,19 @@ export const receptionistConfig = {
   get adminApprovalEmail(): string {
     return process.env.ADMIN_APPROVAL_EMAIL?.trim() ?? "";
   },
+  /**
+   * Copy address for receptionist admin fallback and usage-alert BCC.
+   * Unset uses NOTIFY_TO_EMAIL. An empty value sends no copy.
+   */
+  get adminCopyEmail(): string {
+    const raw = process.env.RECEPTIONIST_ADMIN_COPY_EMAIL;
+    if (raw === undefined) return process.env.NOTIFY_TO_EMAIL?.trim() || "";
+    return raw.trim();
+  },
+  /** Admin notice address: admin inbox, approval inbox, then the copy address. */
+  get adminFallbackEmail(): string {
+    return this.adminEmail || this.adminApprovalEmail || this.adminCopyEmail || "";
+  },
   get stripeSecretKey(): string {
     return process.env.STRIPE_SECRET_KEY?.trim() ?? "";
   },
@@ -112,11 +125,7 @@ export const receptionistConfig = {
     return boolEnv("BANK_HOLIDAYS_ENABLED", false);
   },
   get dualControlApiBase(): string {
-    return (
-      process.env.DUALCONTROL_API_BASE?.trim() ||
-      process.env.ADI_DUALCONTROL_API_BASE?.trim() ||
-      "https://adiapp-backend.onrender.com/api"
-    );
+    return process.env.DUALCONTROL_API_BASE?.trim() || "https://adiapp-backend.onrender.com/api";
   },
   get wpProductUrl(): string {
     return process.env.WP_PRODUCT_URL?.trim() ?? "";

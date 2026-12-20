@@ -45,6 +45,8 @@ export type EnquiryProfile = {
   notifyTo?: () => string | undefined;
   /** BCC address. Unset sends no copy. */
   notifyBcc?: () => string | undefined;
+  /** Lead file relative to DATA_DIR. Unset stores with Amber under dss/. */
+  leadsFile?: string;
   confirmations?: Partial<Record<LeadType, string>>;
 };
 
@@ -91,7 +93,7 @@ export async function saveMirraEnquiry(
     };
   }
 
-  await persistRecord(record);
+  await persistRecord(record, profile.leadsFile);
   try {
     const to = profile.notifyTo?.()?.trim() || undefined;
     const bcc = profile.notifyBcc?.()?.trim() || undefined;
