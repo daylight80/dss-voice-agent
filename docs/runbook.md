@@ -89,7 +89,13 @@ When a later milestone registers a client number, the webhook URL is:
 
 `${PUBLIC_BASE_URL}/webhooks/xai/incoming/<client id>`
 
-The existing route `POST /webhooks/xai/incoming` stays as it is.
+A pre-wired pool number uses a stable URL that does not change when the number is recycled:
+
+`${PUBLIC_BASE_URL}/webhooks/xai/pool/<pool id>`
+
+Grant adds those numbers on `/amber/admin`. Live provisioning (`PROVISIONING_DRY_RUN=false`) takes a pre-wired pool number and never buys one. If the pool is empty, provisioning stops and Grant is emailed.
+
+The existing route `POST /webhooks/xai/incoming` stays as it is. A lapsed free trial holds the number for 24 hours (`TRIAL_NUMBER_HOLD_DAYS`, default 1).
 
 ## 6. What is already decided
 

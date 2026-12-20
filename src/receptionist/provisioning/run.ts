@@ -3,7 +3,7 @@ import { transitionClient } from "../clients/state.js";
 import { receptionistConfig } from "../config.js";
 import { encryptSecret } from "../db/crypto.js";
 import { withTransaction } from "../db/pool.js";
-import { LIVE_DSS_NUMBER } from "./live-number.js";
+import { LIVE_DSS_NUMBER, LIVE_FORMULA_JON_NUMBER } from "./live-number.js";
 import type { HttpDeps } from "./request.js";
 import { createTwilioProvider } from "./twilio.js";
 import { createXaiRegistrar } from "./xai.js";
@@ -134,6 +134,10 @@ export async function runProvisioning(pool: pg.Pool, clientId: string, deps: Pro
 
 async function provision(pool: pg.Pool, clientId: string, deps: ProvisioningDeps): Promise<void> {
   const config = deps.config ?? receptionistConfig;
+  if (!config.provisioningDryRun) {
+    await provisionFromPool(pool, clientId, deps);
+    return;
+  }
   const now = deps.now ?? (() => new Date());
   const { provider, registrar, missing } = liveServices(deps);
   if (!provider || !registrar) {
@@ -196,6 +200,57 @@ async function provision(pool: pg.Pool, clientId: string, deps: ProvisioningDeps
     }
   }
   await transitionClient(pool, { clientId, to: "testing", actor: "system:provisioning" });
+}
+
+/**
+ * Live runs take a pre-wired pool number and never buy, create a trunk, or
+ * re-register with xAI. Grant still approves the school before it answers.
+ */
+async function provisionFromPool(pool: pg.Pool, clientId: string, deps: ProvisioningDeps): Promise<void> {
+  let current = await activeNumber(pool, clientId);
+  if (current && current.bundle === DRY_BUNDLE) {
+    await block(pool, deps, clientId, "This client holds a made-up dry-run number. Release it, then retry.");
+    return;
+  }
+
+  if (!current) {
+    const taken = await takePoolNumber(pool, clientId, { skipDryRun: true, preWiredOnly: true, copySecrets: true });
+    await markStep(pool, clientId, "take_from_pool", taken ? "done" : "failed", taken?.e164 ?? "none available");
+    if (!taken) {
+      await block(pool, deps, clientId, "The number pool is empty. No number was bought.");
+      return;
+    }
+    current = await activeNumber(pool, clientId);
+    if (!current) throw new Error("No number was assigned");
+  }
+
+  if (!current.registered) {
+    const copied = await copyPoolSecrets(pool, clientId);
+    current = await activeNumber(pool, clientId);
+    if (!copied || !current?.registered) {
+      await block(pool, deps, clientId, "The pool number is not pre-wired. No number was bought.");
+      return;
+    }
+  }
+
+  await markStep(pool, clientId, "check_bundle", "skipped", "pre-wired pool number");
+  await markStep(pool, clientId, "create_trunk", "skipped", current.trunk ?? "pre-wired");
+  await markStep(pool, clientId, "register_xai", "skipped", "pre-wired pool webhook");
+  await transitionClient(pool, { clientId, to: "testing", actor: "system:provisioning" });
+}
+
+async function copyPoolSecrets(pool: pg.Pool, clientId: string): Promise<boolean> {
+  const result = await pool.query(
+    `update client_numbers n
+     set xai_phone_id = p.xai_phone_id,
+         xai_webhook_secret_enc = p.xai_webhook_secret_enc,
+         twilio_trunk_sid = coalesce(n.twilio_trunk_sid, p.twilio_trunk_sid)
+     from number_pool p
+     where n.client_id = $1 and n.status = 'active' and n.pool_id = p.id
+       and p.xai_webhook_secret_enc is not null`,
+    [clientId],
+  );
+  return (result.rowCount ?? 0) > 0;
 }
 
 async function approvedBundles(provider: NumberProvider, config: typeof receptionistConfig): Promise<Bundles> {
@@ -359,16 +414,28 @@ async function locked<T>(pool: pg.Pool, name: string, wait: boolean, fn: () => P
 export async function takePoolNumber(
   pool: pg.Pool,
   clientId: string,
-  options: { skipDryRun?: boolean } = {},
+  options: { skipDryRun?: boolean; preWiredOnly?: boolean; copySecrets?: boolean } = {},
 ): Promise<{ e164: string; numberSid: string; trunkSid: string | null } | undefined> {
   return withTransaction(pool, async (db) => {
-    const row = await db.query<{ id: string; e164: string; number_type: string; twilio_number_sid: string; twilio_bundle_sid: string; twilio_trunk_sid: string | null }>(
-      `select id, e164, number_type, twilio_number_sid, twilio_bundle_sid, twilio_trunk_sid from number_pool
-        where state = 'available' and e164 <> $1 and ($2::boolean is false or twilio_bundle_sid <> 'dry-run-bundle')
+    const row = await db.query<{
+      id: string;
+      e164: string;
+      number_type: string;
+      twilio_number_sid: string | null;
+      twilio_bundle_sid: string | null;
+      twilio_trunk_sid: string | null;
+      xai_phone_id: string | null;
+      xai_webhook_secret_enc: string | null;
+    }>(
+      `select id, e164, number_type, twilio_number_sid, twilio_bundle_sid, twilio_trunk_sid, xai_phone_id, xai_webhook_secret_enc
+        from number_pool
+        where state = 'available' and e164 <> $1 and e164 <> $2
+          and ($3::boolean is false or twilio_bundle_sid is distinct from 'dry-run-bundle')
+          and ($4::boolean is false or xai_webhook_secret_enc is not null)
         order by case when number_type = 'local' then 0 else 1 end, created_at
         limit 1
         for update skip locked`,
-      [LIVE_DSS_NUMBER, Boolean(options.skipDryRun)],
+      [LIVE_DSS_NUMBER, LIVE_FORMULA_JON_NUMBER, Boolean(options.skipDryRun), Boolean(options.preWiredOnly)],
     );
     const number = row.rows[0];
     if (!number) return undefined;
@@ -376,26 +443,31 @@ export async function takePoolNumber(
       `update number_pool set state = 'assigned', last_client_id = $2, held_until = null where id = $1`,
       [number.id, clientId],
     );
+    const sid = number.twilio_number_sid || "pre-wired";
+    const bundle = number.twilio_bundle_sid || "pre-wired";
+    const phoneId = options.copySecrets ? number.xai_phone_id : null;
+    const secret = options.copySecrets ? number.xai_webhook_secret_enc : null;
     const existing = await db.query<{ id: string }>(`select id from client_numbers where e164 = $1`, [number.e164]);
     if (existing.rows[0]) {
       await db.query(
         `update client_numbers set client_id = $2, status = 'active', released_at = null, from_pool = true, pool_id = $3,
-                xai_phone_id = null, xai_webhook_secret_enc = null
+                twilio_number_sid = $4, twilio_bundle_sid = $5, twilio_trunk_sid = $6,
+                xai_phone_id = $7, xai_webhook_secret_enc = $8
          where e164 = $1`,
-        [number.e164, clientId, number.id],
+        [number.e164, clientId, number.id, sid, bundle, number.twilio_trunk_sid, phoneId, secret],
       );
     } else {
       await db.query(
-        `insert into client_numbers (client_id, pool_id, e164, number_type, twilio_number_sid, twilio_bundle_sid, twilio_trunk_sid, from_pool, status)
-         values ($1, $2, $3, $4, $5, $6, $7, true, 'active')`,
-        [clientId, number.id, number.e164, number.number_type, number.twilio_number_sid, number.twilio_bundle_sid, number.twilio_trunk_sid],
+        `insert into client_numbers (client_id, pool_id, e164, number_type, twilio_number_sid, twilio_bundle_sid, twilio_trunk_sid, xai_phone_id, xai_webhook_secret_enc, from_pool, status)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, true, 'active')`,
+        [clientId, number.id, number.e164, number.number_type, sid, bundle, number.twilio_trunk_sid, phoneId, secret],
       );
     }
     await db.query(
       `insert into audit_log (actor, action, client_id, meta) values ('system:provisioning', 'number_taken', $1, $2::jsonb)`,
       [clientId, JSON.stringify({ e164: number.e164 })],
     );
-    return { e164: number.e164, numberSid: number.twilio_number_sid, trunkSid: number.twilio_trunk_sid };
+    return { e164: number.e164, numberSid: sid, trunkSid: number.twilio_trunk_sid };
   });
 }
 

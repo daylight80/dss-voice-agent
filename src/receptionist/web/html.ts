@@ -1,3 +1,7 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type express from "express";
 import { receptionistConfig } from "../config.js";
 
@@ -60,7 +64,7 @@ export function amberPageHtml(title: string, bodyHtml: string, options: AmberPag
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<title>${safeTitle}</title>`,
-    '<link rel="stylesheet" href="/amber/static/amber.css">',
+    `<link rel="stylesheet" href="${amberCssHref()}">`,
     options.headHtml ?? "",
     "</head>",
     "<body>",
@@ -108,6 +112,28 @@ function stepList(current: AmberOnboardingStep): string {
     return `<li class="${state}"${currentAttr}>${step.label}</li>`;
   }).join("");
   return `<ol class="steps" aria-label="Set-up progress">${items}</ol>`;
+}
+
+let cachedCssVersion: string | undefined;
+
+/** Stylesheet URL with a content hash so a 24-hour cache still picks up CSS changes. */
+export function amberCssHref(): string {
+  return `/amber/static/amber.css?v=${amberCssVersion()}`;
+}
+
+export function amberCssVersion(): string {
+  if (cachedCssVersion) return cachedCssVersion;
+  const file = cssFile();
+  cachedCssVersion = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex").slice(0, 12);
+  return cachedCssVersion;
+}
+
+function cssFile(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const beside = path.join(here, "static/amber.css");
+  const fromSrc = path.join(here, "../../src/receptionist/web/static/amber.css");
+  if (fs.existsSync(beside)) return beside;
+  return fromSrc;
 }
 
 function originOf(raw: string): string | undefined {

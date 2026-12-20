@@ -128,6 +128,95 @@ test("only an admin link opens the admin pages, and secrets are not shown", { sk
   }
 });
 
+test("admin can add a pre-wired pool number and the secret is not shown again", { skip: databaseSkip }, async () => {
+  const savedAdmin = process.env.ADMIN_EMAIL;
+  const savedBase = process.env.PUBLIC_BASE_URL;
+  process.env.ADMIN_EMAIL = "grant@dss.test";
+  process.env.PUBLIC_BASE_URL = "https://amber.test";
+  try {
+    await withSchema(async (pool) => {
+      const key = testEncryptionKey();
+      const token = await issueAdminLink(pool, "grant@dss.test", new Date());
+      assert.ok(token);
+      const app = createApp({
+        receptionist: { enabled: true, pool, encryptionKey: key },
+      });
+      const server = app.listen(0, "127.0.0.1");
+      await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      const base = `http://127.0.0.1:${port}`;
+      try {
+        const opened = await fetch(`${base}/amber/admin/magic?t=${encodeURIComponent(token!)}`, { redirect: "manual" });
+        const cookie = (opened.headers.get("set-cookie") ?? "").split(";")[0];
+        const page = await fetch(`${base}/amber/admin`, { headers: { cookie } });
+        const html = await page.text();
+        assert.match(html, /Number pool/);
+        const csrf = html.match(/name="csrf" value="([^"]+)"/)?.[1] ?? "";
+        const added = await fetch(`${base}/amber/admin`, {
+          method: "POST",
+          headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            csrf,
+            action: "add_pool",
+            e164: "+441737555888",
+            number_type: "local",
+            twilio_number_sid: "PNpool",
+            xai_phone_id: "phone-pool",
+            webhook_secret: "plain-pool-secret",
+          }),
+          redirect: "manual",
+        });
+        assert.equal(added.status, 303);
+        const stored = await pool.query<{ id: string; xai_webhook_secret_enc: string; state: string }>(
+          "select id, xai_webhook_secret_enc, state from number_pool where e164 = $1",
+          ["+441737555888"],
+        );
+        assert.equal(stored.rows[0].state, "available");
+        assert.equal(stored.rows[0].xai_webhook_secret_enc.includes("plain-pool-secret"), false);
+        const listed = await fetch(`${base}/amber/admin`, { headers: { cookie } });
+        const listedHtml = await listed.text();
+        assert.match(listedHtml, /\+441737555888/);
+        assert.match(listedHtml, /available/);
+        assert.match(listedHtml, new RegExp(`/webhooks/xai/pool/${stored.rows[0].id}`));
+        assert.equal(listedHtml.includes("plain-pool-secret"), false);
+        const listedCsrf = listedHtml.match(/name="csrf" value="([^"]+)"/)?.[1] ?? "";
+        const updated = await fetch(`${base}/amber/admin`, {
+          method: "POST",
+          headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            csrf: listedCsrf,
+            action: "update_pool_secret",
+            pool_id: stored.rows[0].id,
+            webhook_secret: "rotated-pool-secret",
+          }),
+          redirect: "manual",
+        });
+        assert.equal(updated.status, 303);
+        const after = await pool.query<{ xai_webhook_secret_enc: string }>(
+          "select xai_webhook_secret_enc from number_pool where id = $1",
+          [stored.rows[0].id],
+        );
+        assert.notEqual(after.rows[0].xai_webhook_secret_enc, stored.rows[0].xai_webhook_secret_enc);
+        const held = await fetch(`${base}/amber/admin`, {
+          method: "POST",
+          headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ csrf: listedCsrf, action: "mark_pool_available", pool_id: stored.rows[0].id }),
+          redirect: "manual",
+        });
+        assert.equal(held.status, 303);
+      } finally {
+        await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+      }
+    });
+  } finally {
+    if (savedAdmin === undefined) delete process.env.ADMIN_EMAIL;
+    else process.env.ADMIN_EMAIL = savedAdmin;
+    if (savedBase === undefined) delete process.env.PUBLIC_BASE_URL;
+    else process.env.PUBLIC_BASE_URL = savedBase;
+  }
+});
+
 test("purge deletes expired rows and erasure removes one caller", { skip: databaseSkip }, async () => {
   await withSchema(async (pool) => {
     const id = await insertClient(pool, { plan: "entry", contactEmail: "sam@alpha.test", schoolName: "Alpha" });

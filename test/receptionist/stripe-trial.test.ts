@@ -12,7 +12,7 @@ import { databaseSkip, withSchema } from "../helpers/receptionist.js";
 
 const SECRET = "signing-secret-for-tests";
 
-test("a free trial is one per email and school, and ending it holds the number for 7 days", { skip: databaseSkip }, async () => {
+test("a free trial is one per email and school, and ending it holds the number for 24 hours", { skip: databaseSkip }, async () => {
   const saved = saveEnv(["PUBLIC_BASE_URL", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRICE_ENTRY", "ADMIN_EMAIL", "TRIAL_DAYS", "TRIAL_NUMBER_HOLD_DAYS"]);
   process.env.PUBLIC_BASE_URL = "https://amber.example.test";
   process.env.STRIPE_WEBHOOK_SECRET = SECRET;
@@ -115,11 +115,12 @@ test("a free trial is one per email and school, and ending it holds the number f
           [id],
         );
         assert.equal(hold.rows[0].state, "held");
-        assert.equal(hold.rows[0].held_until.toISOString(), "2026-09-15T09:00:00.000Z");
+        assert.equal(hold.rows[0].held_until.toISOString(), "2026-09-09T09:00:00.000Z");
         assert.equal(mails.filter((mail) => mail.subject === "Your Amber free trial has ended").length, 1);
         assert.match(mails.find((mail) => mail.subject === "Your Amber free trial has ended")?.text ?? "", /\/amber\/checkout\?plan=entry/);
+        assert.match(mails.find((mail) => mail.subject === "Your Amber free trial has ended")?.text ?? "", /24 hours/);
 
-        const later = new Date("2026-09-16T09:00:00.000Z");
+        const later = new Date("2026-09-09T09:00:00.000Z");
         await runBillingMaintenance(pool, later, async (message) => {
           mails.push(message);
         });

@@ -107,7 +107,7 @@ There is no set-up fee anywhere in the product, the code, the emails or the webs
 | Top-up minutes expiry | `TOPUP_EXPIRY_DAYS` | DECIDED: 90 days from purchase, or until used, whichever comes first | The monthly allowance never rolls over. |
 | Behaviour past the allowance | None | DECIDED: paid plans keep answering and bill overage at the plan rate; trial hard stop at 30 minutes | See 9.5. |
 | Number type | `NUMBER_TYPE` | DECIDED: `local` first, `mobile` as fallback | Local numbers come from areas that accept any UK address. |
-| Number hold after a lapsed trial | `TRIAL_NUMBER_HOLD_DAYS` | DECIDED: `7` (held 7 days, then returned to the pool) | |
+| Number hold after a lapsed trial | `TRIAL_NUMBER_HOLD_DAYS` | `1` (held 24 hours, then returned to the pool) | |
 | Number hold after cancellation or a failed payment | `NUMBER_POOL_HOLD_DAYS` | DECIDED: `30` | After the hold the number goes to the pool, not back to Twilio, unless Grant decides otherwise. |
 | Grace after a failed payment | `PAYMENT_FAILED_GRACE_DAYS` | DECIDED: `7` | Amber keeps answering during the grace; pauses on day 8. |
 | Concurrent calls per client | `MAX_CONCURRENT_CALLS_PER_CLIENT` | `2` | |
@@ -942,8 +942,8 @@ All Stripe line text, emails and pages say "£29.99 a month" and so on with no "
 - End of trial without a card:
   1. Amber stops answering the school's number (the webhook handler hangs up non-test callers).
   2. The school is emailed a link to add a card (a Stripe link or Checkout Session in setup mode; confirm the mechanism against current Stripe documentation).
-  3. The number is held for `TRIAL_NUMBER_HOLD_DAYS` (7) days, so the school can add a card and carry on with the same number.
-  4. After 7 days with no card, the number is returned to the pool (11.7), and the client is `closed`.
+  3. The number is held for `TRIAL_NUMBER_HOLD_DAYS` (1) day, 24 hours, so the school can add a card and carry on with the same number.
+  4. After those 24 hours with no card, the number is returned to the pool (11.7), and the client is `closed`.
   Stripe's own end-of-trial behaviour for a missing payment method must match this: set `trial_settings.end_behavior.missing_payment_method` to `pause` so the subscription is not cancelled, and confirm the parameter against current Stripe documentation.
 - If the school adds a card during the trial or within the 7-day hold, the subscription becomes active, answering resumes, and the number stays with the school.
 - Emails: trial start (with the number), a reminder before the trial ends (proposal: 2 days before), trial ended with the card link, and number returned to the pool.
@@ -1212,7 +1212,7 @@ New variables (add to `.env.example` with empty values and a one-line comment; a
 | `SCAN_MAX_INPUT_TOKENS` | Caps text sent to the model per scan | No |
 | `GBP_MODE` | `link_only` (DECIDED for version one); `api` is later | No |
 | `TRIAL_ENABLED`, `TRIAL_DAYS`, `TRIAL_MINUTES`, `TRIAL_REQUIRES_CARD` | Free trial settings; defaults `true`, 7, 30, `false` (DECIDED) | No |
-| `TRIAL_NUMBER_HOLD_DAYS` | Default `7` (DECIDED) | No |
+| `TRIAL_NUMBER_HOLD_DAYS` | Default `1` (24 hours) | No |
 | `NUMBER_POOL_HOLD_DAYS` | Hold after a paid cancellation before the number returns to the pool; default `30` (DECIDED) | No |
 | `NUMBER_POOL_ENABLED` | Default `true` | No |
 | `ONBOARDING_ETA_TEXT` | Wording for the timing promise | No |

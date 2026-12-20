@@ -95,7 +95,7 @@ export async function lapseTrial(
         link
           ? `Add a card to keep the same number:\n\n${link}`
           : "Reply to this email and we will send a link to add a card.",
-        `The number is held for ${receptionistConfig.trialNumberHoldDays} days.`,
+        `The number is held for ${trialHoldLabel()}.`,
       ].join("\n\n"),
     },
   ];
@@ -103,7 +103,7 @@ export async function lapseTrial(
     notices.push({
       to: grant,
       subject: `Amber trial ended: ${school}`,
-      text: `The free trial for ${school} ended without a card. The number is held for ${receptionistConfig.trialNumberHoldDays} days.\n\nClient: ${clientId}`,
+      text: `The free trial for ${school} ended without a card. The number is held for ${trialHoldLabel()}.\n\nClient: ${clientId}`,
     });
   }
   return notices;
@@ -169,7 +169,7 @@ export async function remindTrials(db: pg.Pool | pg.PoolClient, now: Date): Prom
   return notices;
 }
 
-/** Missed webhook, then the 7-day hold. Idempotent. */
+/** Missed webhook, then the trial number hold. Idempotent. */
 export async function expireTrials(db: pg.PoolClient, now: Date): Promise<ReceptionistMail[]> {
   const due = await db.query<{ id: string }>(
     `select id from clients
@@ -259,4 +259,12 @@ function websiteDomain(website: string | null | undefined): string | null {
 
 function addDays(date: Date, days: number): Date {
   return new Date(date.getTime() + days * 24 * 60 * 60 * 1000);
+}
+
+/** Default hold is one day, which the emails describe as 24 hours. */
+export function trialHoldLabel(): string {
+  const days = receptionistConfig.trialNumberHoldDays;
+  if (days === 1) return "24 hours";
+  if (days === 0) return "no extra time";
+  return `${days} days`;
 }

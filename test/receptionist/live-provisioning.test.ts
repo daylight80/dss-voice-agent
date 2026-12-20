@@ -1,40 +1,32 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type pg from "pg";
-import { insertClient } from "../../src/receptionist/clients/repo.js";
+import { insertClient, insertScriptVersion } from "../../src/receptionist/clients/repo.js";
 import { transitionClient } from "../../src/receptionist/clients/state.js";
-import { decryptSecret } from "../../src/receptionist/db/crypto.js";
-import { resumeProvisioning } from "../../src/receptionist/provisioning/resume.js";
+import { decryptSecret, encryptSecret } from "../../src/receptionist/db/crypto.js";
+import { provisionAndTest } from "../../src/receptionist/provisioning/resume.js";
 import { runProvisioning } from "../../src/receptionist/provisioning/run.js";
 import { databaseSkip, testEncryptionKey, withSchema } from "../helpers/receptionist.js";
-import { fakeTelephony, LIVE, type FakeTelephony } from "../helpers/fake-telephony.js";
+import { fakeTelephony, type FakeTelephony } from "../helpers/fake-telephony.js";
 
 const ENV = {
   PROVISIONING_DRY_RUN: "false",
-  TWILIO_ACCOUNT_SID: "ACtest",
-  TWILIO_API_KEY_SID: "SKtest",
-  TWILIO_API_KEY_SECRET: "test-secret",
-  TWILIO_LOCAL_BUNDLE_SID: "BUlocal",
-  TWILIO_MOBILE_BUNDLE_SID: "BUmobile",
-  TWILIO_ADDRESS_SID: "ADtest",
-  TWILIO_TEST_CALLER_NUMBER: "+441737999999",
-  XAI_API_KEY: "test-key",
-  PUBLIC_BASE_URL: "https://amber.test",
   ADMIN_EMAIL: "grant@dss.test",
+  PUBLIC_BASE_URL: "https://amber.test",
 };
 
-async function live(fn: (ctx: { pool: pg.Pool; fake: FakeTelephony; deps: any; mail: string[] }) => Promise<void>) {
+async function live(fn: (ctx: { pool: pg.Pool; fake: FakeTelephony; deps: any; mail: Array<{ subject: string; text: string }> }) => Promise<void>) {
   const saved = Object.fromEntries(Object.keys(ENV).map((k) => [k, process.env[k]]));
   Object.assign(process.env, ENV);
   try {
     await withSchema(async (pool) => {
       const fake = fakeTelephony();
-      const mail: string[] = [];
+      const mail: Array<{ subject: string; text: string }> = [];
       const deps = {
         encryptionKey: testEncryptionKey(),
         fetchImpl: fake.fetchImpl,
         sleep: async () => {},
-        sendMail: async (m: { subject: string }) => void mail.push(m.subject),
+        sendMail: async (m: { subject: string; text: string }) => void mail.push(m),
       };
       await fn({ pool, fake, deps, mail });
     });
@@ -52,6 +44,16 @@ async function submitted(pool: pg.Pool): Promise<string> {
   return id;
 }
 
+async function seedPool(pool: pg.Pool, key: Buffer, e164 = "+441737555111"): Promise<string> {
+  const inserted = await pool.query<{ id: string }>(
+    `insert into number_pool (e164, number_type, twilio_number_sid, twilio_bundle_sid, xai_phone_id, xai_webhook_secret_enc, state)
+     values ($1, 'local', 'PNpool', 'BUlocal', 'phone-pool', $2, 'available')
+     returning id`,
+    [e164, encryptSecret("pool-webhook-secret", key)],
+  );
+  return inserted.rows[0].id;
+}
+
 const status = async (pool: pg.Pool, id: string) =>
   (await pool.query<{ status: string }>("select status from clients where id = $1", [id])).rows[0].status;
 const number = async (pool: pg.Pool, id: string) =>
@@ -59,148 +61,87 @@ const number = async (pool: pg.Pool, id: string) =>
 const bought = (fake: FakeTelephony) =>
   fake.requests.filter((r) => r.method === "POST" && r.url.pathname.endsWith("/IncomingPhoneNumbers.json"));
 
-test("live: run twice buys one number, one trunk and one registration", { skip: databaseSkip }, async () => {
+test("live: a pre-wired pool number is assigned without buying, trunking or re-registering", { skip: databaseSkip }, async () => {
   await live(async ({ pool, fake, deps }) => {
+    const poolId = await seedPool(pool, deps.encryptionKey);
     const id = await submitted(pool);
     await runProvisioning(pool, id, deps);
     await runProvisioning(pool, id, deps);
     assert.equal(await status(pool, id), "testing");
-    assert.equal(bought(fake).length, 1);
-    assert.equal(bought(fake)[0].body.BundleSid, "BUlocal");
-    assert.equal(bought(fake)[0].body.AddressSid, "ADtest");
-    assert.equal(bought(fake)[0].body.FriendlyName, `amber-client-${id}`);
-    assert.equal(fake.trunks.length, 2);
-    assert.equal(fake.registrations.length, 1);
-    assert.equal(fake.registrations[0].name, `amber-${id}`);
-    assert.equal(fake.registrations[0].url, `https://amber.test/webhooks/xai/incoming/${id}`);
+    assert.equal(bought(fake).length, 0);
+    assert.equal(fake.trunks.length, 1);
+    assert.equal(fake.registrations.length, 0);
     const row = await number(pool, id);
-    assert.equal(row.twilio_bundle_sid, "BUlocal");
-    assert.equal(decryptSecret(row.xai_webhook_secret_enc, deps.encryptionKey), `whsec_${row.xai_phone_id}`);
+    assert.equal(row.e164, "+441737555111");
+    assert.equal(row.from_pool, true);
+    assert.equal(row.pool_id, poolId);
+    assert.equal(row.xai_phone_id, "phone-pool");
+    assert.equal(decryptSecret(row.xai_webhook_secret_enc, deps.encryptionKey), "pool-webhook-secret");
+    const pooled = await pool.query<{ state: string }>("select state from number_pool where id = $1", [poolId]);
+    assert.equal(pooled.rows[0].state, "assigned");
   });
 });
 
-test("live: a lost purchase reply is resumed without buying again", { skip: databaseSkip }, async () => {
-  await live(async ({ pool, fake, deps }) => {
-    fake.faults.push({ method: "POST", path: /IncomingPhoneNumbers/, after: true });
-    const id = await submitted(pool);
-    await assert.rejects(runProvisioning(pool, id, deps));
-    await resumeProvisioning(pool, deps);
-    assert.equal(await status(pool, id), "testing");
-    assert.equal(bought(fake).length, 1);
-    assert.equal((await number(pool, id)).e164, "+441737000001");
-  });
-});
-
-test("live: a crash after registration leaves no orphan", { skip: databaseSkip }, async () => {
-  await live(async ({ pool, fake, deps }) => {
-    fake.faults.push({ method: "POST", path: /v2\/phone-numbers/, after: true });
-    const id = await submitted(pool);
-    await assert.rejects(runProvisioning(pool, id, deps));
-    await resumeProvisioning(pool, deps);
-    assert.equal(fake.registrations.length, 1);
-    assert.equal((await number(pool, id)).xai_phone_id, fake.registrations[0].phone_number_id);
-  });
-});
-
-test("live: no approved bundle means nothing is bought", { skip: databaseSkip }, async () => {
+test("live: an empty pool blocks provisioning, emails Grant, and buys nothing", { skip: databaseSkip }, async () => {
   await live(async ({ pool, fake, deps, mail }) => {
-    fake.bundles.BUlocal = "pending-review";
-    fake.bundles.BUmobile = "twilio-rejected";
     const id = await submitted(pool);
     await runProvisioning(pool, id, deps);
     assert.equal(await status(pool, id), "provisioning_blocked");
-    assert.equal(fake.requests.filter((r) => r.method !== "GET").length, 0);
-    assert.equal(mail.length, 1);
-  });
-});
-
-test("live: missing credentials block with their names and call nothing", { skip: databaseSkip }, async () => {
-  await live(async ({ pool, fake, deps }) => {
-    delete process.env.TWILIO_API_KEY_SECRET;
-    const id = await submitted(pool);
-    await runProvisioning(pool, id, deps);
-    assert.equal(await status(pool, id), "provisioning_blocked");
+    assert.equal(bought(fake).length, 0);
     assert.equal(fake.requests.length, 0);
-    const audit = await pool.query("select meta from audit_log where meta->>'reason' like '%TWILIO_API_KEY_SECRET%'");
-    assert.equal(audit.rowCount, 1);
+    assert.equal((await pool.query("select 1 from client_numbers where client_id = $1", [id])).rowCount, 0);
+    assert.equal(mail.length, 1);
+    assert.match(mail[0].text, /number pool is empty/i);
+    assert.match(mail[0].text, /No number was bought/);
   });
 });
 
-test("live: dry-run pool numbers are not used, and released ones are retired", { skip: databaseSkip }, async () => {
-  await live(async ({ pool, fake, deps }) => {
+test("live: dry-run and unwired pool numbers are not used", { skip: databaseSkip }, async () => {
+  await live(async ({ pool, fake, deps, mail }) => {
     await pool.query(
       `insert into number_pool (e164, number_type, twilio_number_sid, twilio_bundle_sid, state) values
        ('+441737111111', 'local', 'PN-dry-1', 'dry-run-bundle', 'available'),
-       ('+441737222222', 'local', 'PNgone', 'BUlocal', 'available')`,
+       ('+441737222222', 'local', 'PNplain', 'BUlocal', 'available')`,
     );
     const id = await submitted(pool);
     await runProvisioning(pool, id, deps);
-    assert.equal((await number(pool, id)).e164, "+441737000001");
-    const gone = await pool.query("select state from number_pool where e164 = '+441737222222'");
-    assert.equal(gone.rows[0].state, "retired");
+    assert.equal(await status(pool, id), "provisioning_blocked");
+    assert.equal(bought(fake).length, 0);
+    assert.equal(mail.length, 1);
   });
 });
 
-test("live: a run that keeps failing is blocked after five attempts and Grant is told", { skip: databaseSkip }, async () => {
-  await live(async ({ pool, fake, deps, mail }) => {
-    for (let i = 0; i < 40; i += 1) fake.faults.push({ method: "GET", path: /AvailablePhoneNumbers/, status: 500 });
+test("live: pool-only provisioning can reach the approval request without Twilio", { skip: databaseSkip }, async () => {
+  await live(async ({ pool, deps, mail }) => {
+    await seedPool(pool, deps.encryptionKey);
     const id = await submitted(pool);
-    await assert.rejects(runProvisioning(pool, id, deps));
-    for (let i = 0; i < 6; i += 1) await resumeProvisioning(pool, deps);
+    await pool.query("update clients set facts = $2::jsonb, assistant_name = 'Amber', school_name = 'Alpha' where id = $1", [
+      id,
+      JSON.stringify({ school_name: "Alpha" }),
+    ]);
+    await insertScriptVersion(pool, {
+      clientId: id,
+      greeting: "Hello, Alpha, I'm Amber, the AI receptionist.",
+      instructions: "Answer as Alpha.",
+      keyterms: [],
+      facts: { school_name: "Alpha" } as never,
+    });
+    await provisionAndTest(pool, id, deps);
+    assert.equal(await status(pool, id), "awaiting_approval");
+    assert.equal(mail.some((item) => item.subject === "Please approve a new receptionist"), true);
+  });
+});
+
+test("live: a held pool number is not assigned", { skip: databaseSkip }, async () => {
+  await live(async ({ pool, deps, mail }) => {
+    await pool.query(
+      `insert into number_pool (e164, number_type, xai_webhook_secret_enc, state, held_until)
+       values ('+441737555111', 'local', $1, 'held', now() + interval '1 day')`,
+      [encryptSecret("pool-webhook-secret", deps.encryptionKey)],
+    );
+    const id = await submitted(pool);
+    await runProvisioning(pool, id, deps);
     assert.equal(await status(pool, id), "provisioning_blocked");
     assert.equal(mail.length, 1);
-    assert.equal(fake.numbers.map((n) => n.phone_number).join(), LIVE);
-  });
-});
-
-test("live: Retry after a block gets a full set of attempts again", { skip: databaseSkip }, async () => {
-  await live(async ({ pool, fake, deps }) => {
-    for (let i = 0; i < 60; i += 1) fake.faults.push({ method: "GET", path: /AvailablePhoneNumbers/, status: 500 });
-    const id = await submitted(pool);
-    await assert.rejects(runProvisioning(pool, id, deps));
-    for (let i = 0; i < 6; i += 1) await resumeProvisioning(pool, deps);
-    await transitionClient(pool, { clientId: id, to: "provisioning", actor: "grant" });
-    await assert.rejects(runProvisioning(pool, id, deps));
-    await resumeProvisioning(pool, deps);
-    assert.equal(await status(pool, id), "provisioning");
-  });
-});
-
-test("live: six schools at once do not use up the database connections", { skip: databaseSkip, timeout: 30_000 }, async () => {
-  const cap = process.env.MAX_NUMBER_PURCHASES_PER_DAY;
-  process.env.MAX_NUMBER_PURCHASES_PER_DAY = "3";
-  try {
-    await live(async ({ pool, fake, deps }) => {
-      fake.available.local = Array.from({ length: 6 }, (_, i) => `+44173700000${i + 1}`);
-      const taken = () => new Set(fake.numbers.map((n) => n.phone_number));
-      const all = [...fake.available.local];
-      // The search must not offer a number that has already been bought.
-      Object.defineProperty(fake.available, "local", { get: () => all.filter((n) => !taken().has(n)) });
-      const ids = [];
-      for (let i = 0; i < 6; i += 1) ids.push(await submitted(pool));
-      await Promise.all(ids.map((id) => runProvisioning(pool, id, deps)));
-      assert.equal(bought(fake).length, 3);
-    });
-  } finally {
-    if (cap === undefined) delete process.env.MAX_NUMBER_PURCHASES_PER_DAY;
-    else process.env.MAX_NUMBER_PURCHASES_PER_DAY = cap;
-  }
-});
-
-test("live: a returning school is not given the old number that now sits in the pool", { skip: databaseSkip }, async () => {
-  await live(async ({ pool, fake, deps }) => {
-    const id = await submitted(pool);
-    // An earlier purchase for this school, since released and held in the pool, still carries its name on Twilio.
-    fake.numbers.push({ sid: "PNold", phone_number: "+441737000777", friendly_name: `amber-client-${id}`, trunk_sid: null });
-    await pool.query(
-      `insert into number_pool (e164, number_type, twilio_number_sid, twilio_bundle_sid, state)
-       values ('+441737000777', 'local', 'PNold', 'BUlocal', 'quarantine')`,
-    );
-    await runProvisioning(pool, id, deps);
-    assert.equal(await status(pool, id), "testing");
-    assert.equal(bought(fake).length, 1);
-    assert.equal((await number(pool, id)).e164, "+441737000001");
-    const old = await pool.query("select state from number_pool where e164 = '+441737000777'");
-    assert.equal(old.rows[0].state, "quarantine");
   });
 });

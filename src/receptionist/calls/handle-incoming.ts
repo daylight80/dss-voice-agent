@@ -3,6 +3,7 @@ import { callerNumberFrom } from "../../caller-number.js";
 import { verifyXaiWebhook } from "../../webhook-verify.js";
 import { createRateLimiter } from "../../mirra-guard.js";
 import { receptionistConfig } from "../config.js";
+import { decryptSecret } from "../db/crypto.js";
 import { parseFacts } from "../clients/facts.js";
 import { activeNumberForClient, getClient, latestApprovedScript } from "../clients/repo.js";
 import type { ReceptionistRuntime } from "../runtime.js";
@@ -19,6 +20,11 @@ let limiter: ReturnType<typeof createRateLimiter> | undefined;
 export function resetReceptionistLimitsForTests(): void {
   limiter = undefined;
 }
+
+type IncomingEvent = {
+  type?: string;
+  data?: { call_id?: string; sip_headers?: Array<{ name: string; value: string }> };
+};
 
 /**
  * POST /webhooks/xai/incoming/:clientId
@@ -60,21 +66,107 @@ export async function handleClientIncoming(
     res.status(404).json({ error: "not found" });
     return;
   }
-  const activeNumber = number;
 
-  const rawBody = (req as express.Request & { rawBody?: Buffer }).rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}));
-  let event: {
-    type?: string;
-    data?: { call_id?: string; sip_headers?: Array<{ name: string; value: string }> };
-  };
-  try {
-    event = verifyXaiWebhook(rawBody, req.headers as Record<string, string | string[] | undefined>, number.webhookSecret) as typeof event;
-  } catch {
-    console.error("[receptionist] signature verification failed");
-    res.status(401).json({ error: "invalid signature" });
+  const event = verifyIncoming(req, res, number.webhookSecret);
+  if (!event) return;
+  await dispatchIncoming(req, res, runtime, clientId, number.e164, event);
+}
+
+/**
+ * POST /webhooks/xai/pool/:poolId
+ * The number is wired once. The school using it can change without rewiring xAI.
+ */
+export async function handlePoolIncoming(
+  req: express.Request,
+  res: express.Response,
+  runtime: ReceptionistRuntime,
+): Promise<void> {
+  const poolId = String(req.params.poolId ?? "");
+  if (!UUID.test(poolId)) {
+    res.status(404).json({ error: "not found" });
     return;
   }
 
+  const decision = rateLimiter().allow(`pool:${poolId}`);
+  if (!decision.ok) {
+    res.setHeader("Retry-After", String(decision.retryAfterSeconds));
+    res.status(429).json({ error: "too many requests" });
+    return;
+  }
+
+  const pooled = await runtime.pool.query<{
+    id: string;
+    e164: string;
+    state: string;
+    xai_webhook_secret_enc: string | null;
+  }>("select id, e164, state, xai_webhook_secret_enc from number_pool where id = $1", [poolId]);
+  const row = pooled.rows[0];
+  if (!row?.xai_webhook_secret_enc) {
+    res.status(404).json({ error: "not found" });
+    return;
+  }
+
+  let secret: string;
+  try {
+    secret = decryptSecret(row.xai_webhook_secret_enc, runtime.encryptionKey);
+  } catch {
+    console.error("[receptionist] could not read pool webhook secret");
+    res.status(500).json({ error: "internal error" });
+    return;
+  }
+
+  const event = verifyIncoming(req, res, secret);
+  if (!event) return;
+
+  const assigned = await runtime.pool.query<{ client_id: string; e164: string }>(
+    `select client_id, e164 from client_numbers
+     where pool_id = $1 and status = 'active'
+     order by created_at desc
+     limit 1`,
+    [poolId],
+  );
+  const current = assigned.rows[0];
+  if (!current || row.state !== "assigned") {
+    await hangupUnassigned(res, runtime, event);
+    return;
+  }
+
+  await dispatchIncoming(req, res, runtime, current.client_id, current.e164, event);
+}
+
+function verifyIncoming(req: express.Request, res: express.Response, secret: string): IncomingEvent | undefined {
+  const rawBody = (req as express.Request & { rawBody?: Buffer }).rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}));
+  try {
+    return verifyXaiWebhook(rawBody, req.headers as Record<string, string | string[] | undefined>, secret) as IncomingEvent;
+  } catch {
+    console.error("[receptionist] signature verification failed");
+    res.status(401).json({ error: "invalid signature" });
+    return undefined;
+  }
+}
+
+async function hangupUnassigned(res: express.Response, runtime: ReceptionistRuntime, event: IncomingEvent): Promise<void> {
+  if (event?.type !== "realtime.call.incoming") {
+    res.status(200).json({ ignored: true });
+    return;
+  }
+  const callId = event.data?.call_id;
+  if (!callId) {
+    res.status(400).json({ error: "missing data.call_id" });
+    return;
+  }
+  acknowledge(res, callId);
+  scheduleHangup(callId, runtime);
+}
+
+async function dispatchIncoming(
+  req: express.Request,
+  res: express.Response,
+  runtime: ReceptionistRuntime,
+  clientId: string,
+  expectedE164: string,
+  event: IncomingEvent,
+): Promise<void> {
   if (event?.type !== "realtime.call.incoming") {
     res.status(200).json({ ignored: true });
     return;
@@ -89,9 +181,16 @@ export async function handleClientIncoming(
   const from = headerValue(event.data?.sip_headers, "from");
   const to = headerValue(event.data?.sip_headers, "to");
   const toNumber = callerNumberFrom(to);
-  if (!toNumber || toNumber !== activeNumber.e164) {
+  if (!toNumber || toNumber !== expectedE164) {
     console.error("[receptionist] number mismatch", clientId);
     res.status(400).json({ error: "number mismatch" });
+    return;
+  }
+
+  const client = await getClient(runtime.pool, clientId);
+  if (!client) {
+    acknowledge(res, callId);
+    scheduleHangup(callId, runtime);
     return;
   }
 
@@ -144,7 +243,7 @@ export async function handleClientIncoming(
           client,
           facts: parsed.facts,
           script,
-          toE164: activeNumber.e164,
+          toE164: expectedE164,
           isTest: !live,
           limited,
           connect: runtime.connect,

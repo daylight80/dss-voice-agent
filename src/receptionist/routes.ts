@@ -2,7 +2,7 @@ import express from "express";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { handleClientIncoming } from "./calls/handle-incoming.js";
+import { handleClientIncoming, handlePoolIncoming } from "./calls/handle-incoming.js";
 import type { ReceptionistRuntime } from "./runtime.js";
 import { handleBillingPortal, handleBillingReturn, handleCheckout, handleStripeWebhook, handleTopup, handleTopupThanks, handleWelcome } from "./stripe/http.js";
 import { handleMagicLink, handleOnboarding } from "./onboarding/pages.js";
@@ -135,6 +135,17 @@ export function createReceptionistRouter(runtime?: ReceptionistRuntime): express
     }
     void handleClientIncoming(req, res, runtime).catch((err: unknown) => {
       console.error("[receptionist] webhook failed", err instanceof Error ? err.message : "error");
+      if (!res.headersSent) res.status(500).json({ error: "internal error" });
+    });
+  });
+
+  router.post("/webhooks/xai/pool/:poolId", (req, res) => {
+    if (!runtime?.enabled) {
+      res.status(404).json({ error: "not found" });
+      return;
+    }
+    void handlePoolIncoming(req, res, runtime).catch((err: unknown) => {
+      console.error("[receptionist] pool webhook failed", err instanceof Error ? err.message : "error");
       if (!res.headersSent) res.status(500).json({ error: "internal error" });
     });
   });

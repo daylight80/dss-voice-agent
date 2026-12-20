@@ -22,6 +22,7 @@ This is also the foundation for the **AI Voice Receptionist** product sold to AD
 |--------|------|---------|
 | `GET` | `/health` | Render health check |
 | `POST` | `/webhooks/xai/incoming` | xAI `realtime.call.incoming` webhook |
+| `POST` | `/webhooks/xai/pool/:poolId` | Per-pool-number xAI incoming-call webhook |
 | `GET` | `/mirra/widget.js` | Chat bubble script for the WordPress site |
 | `POST` | `/mirra/chat` | One Mirra turn. Requires an allowed `Origin` |
 | `GET` | `/mirra/leads` | DSS lead read. `DSS_LEADS_READ_TOKEN`, or `LEADS_READ_TOKEN` |
