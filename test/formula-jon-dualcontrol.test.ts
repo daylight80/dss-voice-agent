@@ -105,6 +105,7 @@ test("a Formula Jon lesson enquiry is copied to DualControl as a phone call", as
     assert.equal(stored.client, "formula_jon");
     assert.equal(stored.dualcontrol, "sent");
     await assert.rejects(fs.access(path.join(dir, "leads.jsonl")));
+    await assert.rejects(fs.access(path.join(dir, "dss/leads.jsonl")));
   } finally {
     globalThis.fetch = original;
     restore();
@@ -315,7 +316,7 @@ test("an Amber call does not post to DualControl", async () => {
     );
     await waitFor(() => urls.includes("https://example.test/mail"));
     assert.equal(urls.some((url) => url.includes("/public/enquiries/")), false);
-    const lead = await fs.readFile(path.join(dir, "leads.jsonl"), "utf8");
+    const lead = await fs.readFile(path.join(dir, "dss/leads.jsonl"), "utf8");
     assert.match(lead, /Jane Smith/);
     assert.equal(lead.includes("dualcontrol"), false);
     await assert.rejects(fs.access(path.join(dir, FORMULA_JON_LEADS_FILE)));

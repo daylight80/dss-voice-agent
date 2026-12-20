@@ -3,5 +3,7 @@ dist/
 .env
 data/*.jsonl
 data/*.json
+data/dss/
+data/formula-jon/
 *.log
 .DS_Store

@@ -22,7 +22,7 @@ Three plan cards:
 
 | Plan | Price | Included minutes | Extra minutes |
 | --- | --- | --- | --- |
-| Entry | £24.99 a month | 100 | 30p a minute |
+| Entry | £29.99 a month | 100 | 30p a minute |
 | 200 Minutes | £44.99 a month | 200 | 25p a minute |
 | 300 Minutes | £59.99 a month | 300 | 20p a minute |
 

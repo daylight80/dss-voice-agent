@@ -3,6 +3,7 @@
  */
 
 import { config } from "./config.js";
+import { FORMULA_JON_CHAT_LEADS_FILE } from "./data-layout.js";
 import { adiPreviewHtml } from "./adi-preview.js";
 import { saveAdiEnquiry } from "./adi-enquiry.js";
 import {
@@ -43,6 +44,9 @@ const ADI_MOUNT: ChatMount = {
   },
   tools: ADI_TOOLS,
   leadsClient: "adi",
+  leadsToken: () => config.formulaJonLeadsReadToken,
+  leadsFiles: () => [FORMULA_JON_CHAT_LEADS_FILE, "leads.jsonl"],
+  leadsDedupe: true,
   ratePrefix: "ADI",
   previewHtml: adiPreviewHtml,
 };
