@@ -187,7 +187,13 @@ async function checkoutCompleted(
     notices.push({
       to: grant,
       subject: trial ? "New Amber free trial" : "New Amber school",
-      text: `A school has ${trial ? "started an Amber free trial" : "paid for Amber"}.\n\nPlan: ${planByKey(plan)?.label ?? plan}\nClient: ${created.id}`,
+      text: [
+        `A school has ${trial ? "started an Amber free trial" : "paid for Amber"}.`,
+        "",
+        `Plan: ${planByKey(plan)?.label ?? plan}`,
+        `Client: ${created.id}`,
+        `Email: ${email}`,
+      ].join("\n"),
     });
   }
   return notices;

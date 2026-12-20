@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type pg from "pg";
+import { formatClientDetails, loadClientContactDetails } from "../clients/contact-details.js";
 import { applyTransition } from "../clients/state.js";
 import { receptionistConfig } from "../config.js";
 import { withTransaction } from "../db/pool.js";
@@ -115,12 +116,15 @@ export async function requestApproval(
   if (to && send) {
     const base = receptionistConfig.publicBaseUrl;
     const link = `${base}/amber/approval?t=${encodeURIComponent(token)}`;
+    const details = await loadClientContactDetails(pool, clientId);
     await send({
       to,
       subject: "Please approve a new receptionist",
       text: [
         "A school is ready for your approval. Opening this link does not approve anything.",
         link,
+        "",
+        formatClientDetails(details),
         "",
         script.greeting,
         "",

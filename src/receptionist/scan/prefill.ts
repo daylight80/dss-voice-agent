@@ -1,3 +1,4 @@
+import { checkMobileNumber } from "../clients/contact-details.js";
 import type { KeptFact } from "./rules.js";
 
 export type OnboardingDraft = {
@@ -7,6 +8,7 @@ export type OnboardingDraft = {
   prices?: Array<{ label: string; amount_pence: number }>;
   opening_hours?: unknown;
   transfer_number?: string;
+  contact_mobile?: string;
   notify_emails?: string[];
   instructors?: string[];
   faqs?: Array<{ question: string; answer: string }>;
@@ -44,7 +46,11 @@ export function prefillFromFacts(facts: KeptFact[], websiteUrl?: string, gbpUrl?
     }
     if (fact.field === "prices" && Array.isArray(fact.value)) draft.prices = fact.value as OnboardingDraft["prices"];
     if (fact.field === "opening_hours") draft.opening_hours = fact.value;
-    if (fact.field === "phone" && fact.flag !== "transfer_not_allowed" && typeof fact.value === "string") draft.transfer_number = fact.value;
+    if (fact.field === "phone" && fact.flag !== "transfer_not_allowed" && typeof fact.value === "string") {
+      draft.transfer_number = fact.value;
+      const mobile = checkMobileNumber(fact.value);
+      if (mobile.ok) draft.contact_mobile = mobile.e164;
+    }
     if (fact.field === "email" && typeof fact.value === "string") draft.notify_emails = [fact.value];
     if (fact.field === "instructors" && Array.isArray(fact.value)) draft.instructors = fact.value as string[];
     if (fact.field === "faqs" && Array.isArray(fact.value)) draft.faqs = fact.value as OnboardingDraft["faqs"];

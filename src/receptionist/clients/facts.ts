@@ -1,5 +1,6 @@
 import { stripEmoji } from "../../mirra-guard.js";
 import { z } from "zod";
+import { checkMobileNumber } from "./contact-details.js";
 import { checkTransferNumber, transferRejectionMessage } from "./transfer-number.js";
 
 const ASSISTANT_NAME = /^[\p{L}][\p{L} '\u2019-]{0,19}$/u;
@@ -35,6 +36,7 @@ const factsSchema = z.object({
   school_name: z.string(),
   contact_name: z.string(),
   contact_email: z.string(),
+  contact_mobile: z.string(),
   assistant_name: z.string(),
   areas: z.array(z.string()).min(1).max(20),
   lesson_types: lessonSchema,
@@ -62,6 +64,7 @@ export type ClientFacts = {
   school_name: string;
   contact_name: string;
   contact_email: string;
+  contact_mobile: string;
   assistant_name: string;
   areas: string[];
   lesson_types: {
@@ -110,11 +113,14 @@ export function parseFacts(
   const school = cleanText(source.school_name, 80);
   const contact = cleanText(source.contact_name, 80);
   const email = cleanText(source.contact_email, 320).toLowerCase();
+  const mobileRaw = typeof source.contact_mobile === "string" ? source.contact_mobile.trim() : "";
+  const mobile = checkMobileNumber(mobileRaw);
   const assistant = cleanText(source.assistant_name, 20);
 
   if (school.length < 2) errors.school_name = "Enter the school name (2 to 80 characters).";
   if (contact.length < 1) errors.contact_name = "Enter a contact name.";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.contact_email = "Enter a valid email address.";
+  if (!mobile.ok) errors.contact_mobile = "Enter a UK mobile number.";
 
   const nameError = assistantNameError(assistant, options?.reservedNames ?? []);
   if (nameError) errors.assistant_name = nameError;
@@ -159,7 +165,7 @@ export function parseFacts(
   if (!parsed.success && Object.keys(errors).length === 0) {
     errors.form = "Check the form and try again.";
   }
-  if (Object.keys(errors).length > 0 || !hours) {
+  if (Object.keys(errors).length > 0 || !hours || !mobile.ok) {
     return { ok: false, errors };
   }
 
@@ -169,6 +175,7 @@ export function parseFacts(
       school_name: school,
       contact_name: contact,
       contact_email: email,
+      contact_mobile: mobile.e164,
       assistant_name: assistant,
       areas,
       lesson_types: lessons,

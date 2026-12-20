@@ -62,7 +62,12 @@ test("webhooks reject a bad signature, create one client, and open the usage per
         const token = setupMails[0].text.match(/t=([^&\s]+)/)?.[1] ?? "";
         const stored = await pool.query<{ token_hash: string }>("select token_hash from magic_links");
         assert.equal(stored.rows.some((row) => row.token_hash === decodeURIComponent(token)), false);
-        assert.equal(mails.filter((mail) => mail.to === "grant@example.test").length, 1);
+        const grantMails = mails.filter((mail) => mail.to === "grant@example.test");
+        assert.equal(grantMails.length, 1);
+        assert.equal(grantMails[0].subject, "New Amber school");
+        assert.match(grantMails[0].text, /Plan: Entry/);
+        assert.match(grantMails[0].text, /Client: /);
+        assert.match(grantMails[0].text, /Email: sam@school.test/);
         assert.equal(stripe.calls.length, 0);
 
         const ignored = await postEvent(base, { id: "evt_ping", type: "ping", data: { object: { id: "ping" } } }, SECRET);

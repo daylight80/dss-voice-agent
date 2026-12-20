@@ -112,9 +112,13 @@ test("a school with no confirmed prices cannot quote a pound amount", () => {
 test("facts validation accepts a complete school and refuses a bad name", () => {
   const parsed = parseFacts(sampleFacts());
   assert.equal(parsed.ok, true);
+  if (parsed.ok) assert.equal(parsed.facts.contact_mobile, "+447700900123");
   const bad = parseFacts(sampleFacts({ assistant_name: "Amy1" }));
   assert.equal(bad.ok, false);
   if (!bad.ok) assert.match(bad.errors.assistant_name, /letters/);
+  const landline = parseFacts(sampleFacts({ contact_mobile: "01737 123456" }));
+  assert.equal(landline.ok, false);
+  if (!landline.ok) assert.match(landline.errors.contact_mobile, /UK mobile/);
 });
 
 function escapeRegExp(value: string): string {
