@@ -94,7 +94,7 @@ export function topupCheckout(input: {
         priceData: {
           currency: "gbp",
           unitAmount: input.unitAmount,
-          productName: `Amber top-up, ${input.minutes} minutes`,
+          productName: `AI Call Assist top-up, ${input.minutes} minutes`,
         },
       },
     ],

@@ -567,9 +567,9 @@ async function emailAdminLink(runtime: ReceptionistRuntime, token: string): Prom
   try {
     await runtime.sendMail({
       to,
-      subject: "Your Amber admin sign-in link",
+      subject: "Your AI Call Assist admin sign-in link",
       text: link
-        ? `Use this link to sign in to Amber admin. It works for 15 minutes.\n\n${link}`
+        ? `Use this link to sign in to AI Call Assist admin. It works for 15 minutes.\n\n${link}`
         : "A sign-in was requested, but the public site address is not configured. Reply to this email if you still need a link.",
     });
   } catch (err) {

@@ -64,7 +64,7 @@ test("onboarding uses a one-time link, escapes input, and submits to the thank-y
         assert.match(websiteHtml, /<label for="website_url">/);
         assert.match(websiteHtml, /pupils/);
         assert.match(websiteHtml, /Pro or Franchise/);
-        assert.match(websiteHtml, /Amber by Driving School Solutions/);
+        assert.match(websiteHtml, /AI Call Assist by Driving School Solutions/);
         assert.match(websiteHtml, /Website/);
         assert.match(websiteHtml, /Details/);
         assert.match(websiteHtml, /Review/);
@@ -84,7 +84,7 @@ test("onboarding uses a one-time link, escapes input, and submits to the thank-y
         const detailsHtml = await detailsPage.text();
         assert.equal(detailsPage.status, 200);
         assert.match(detailsHtml, /<label for="contact_mobile">Mobile number<\/label>/);
-        assert.match(detailsHtml, /Amber by Driving School Solutions/);
+        assert.match(detailsHtml, /AI Call Assist by Driving School Solutions/);
         assert.match(detailsHtml, /aria-current="step"/);
 
         const hostile = "<script>alert(1)</script>";
@@ -179,7 +179,7 @@ test("onboarding uses a one-time link, escapes input, and submits to the thank-y
         );
         assert.equal(gbp.rows[0].gbp_url, "https://maps.example/place");
         assert.equal(gbp.rows[0].contact_mobile, "+447700900123");
-        const submittedMail = mails.find((mail) => mail.subject === "Amber set-up details submitted");
+        const submittedMail = mails.find((mail) => mail.subject === "AI Call Assist set-up details submitted");
         assert.ok(submittedMail);
         assert.equal(submittedMail.to, "grant@example.test");
         assert.match(submittedMail.text, /Client's name: Sam/);

@@ -147,7 +147,7 @@ test("a failed payment is answered for 7 days, then paused, and a payment in the
           [id],
         );
         assert.equal(held.rows[0].state, "held");
-        assert.equal(mails.filter((mail) => mail.subject.startsWith("Amber has paused")).length, 1);
+        assert.equal(mails.filter((mail) => mail.subject.startsWith("AI Call Assist has paused")).length, 1);
 
         now = new Date("2026-11-20T09:00:00.000Z");
         assert.equal((await postEvent(base, invoiceEvent("evt_recovered", "cus_pay", "sub_pay"), SECRET)).status, 200);

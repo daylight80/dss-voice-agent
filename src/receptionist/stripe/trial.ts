@@ -89,9 +89,9 @@ export async function lapseTrial(
   const notices: ReceptionistMail[] = [
     {
       to: row.contact_email,
-      subject: `Your Amber free trial has ended`,
+      subject: `Your AI Call Assist free trial has ended`,
       text: [
-        `The free trial for ${school} has ended, so Amber has stopped answering.`,
+        `The free trial for ${school} has ended, so AI Call Assist has stopped answering.`,
         link
           ? `Add a card to keep the same number:\n\n${link}`
           : "Reply to this email and we will send a link to add a card.",
@@ -102,7 +102,7 @@ export async function lapseTrial(
   if (grant) {
     notices.push({
       to: grant,
-      subject: `Amber trial ended: ${school}`,
+      subject: `AI Call Assist trial ended: ${school}`,
       text: `The free trial for ${school} ended without a card. The number is held for ${trialHoldLabel()}.\n\nClient: ${clientId}`,
     });
   }
@@ -159,7 +159,7 @@ export async function remindTrials(db: pg.Pool | pg.PoolClient, now: Date): Prom
     const when = row.trial_ends_at.toISOString().slice(0, 10);
     notices.push({
       to: row.contact_email,
-      subject: `Your Amber free trial ends soon`,
+      subject: `Your AI Call Assist free trial ends soon`,
       text: [
         `The free trial for ${row.school_name || "your school"} ends on ${when}.`,
         link ? `Add a card if you want to keep the number:\n\n${link}` : "Reply to this email if you want to add a card.",
@@ -203,8 +203,8 @@ export async function expireTrials(db: pg.PoolClient, now: Date): Promise<Recept
     );
     notices.push({
       to: row.contact_email,
-      subject: `Amber number returned`,
-      text: `The number for ${row.school_name || "your school"} has been returned to the pool. Amber is no longer answering it.`,
+      subject: `AI Call Assist number returned`,
+      text: `The number for ${row.school_name || "your school"} has been returned to the pool. AI Call Assist is no longer answering it.`,
     });
   }
   return notices;

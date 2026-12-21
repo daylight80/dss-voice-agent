@@ -31,7 +31,7 @@ export function renderCallNotificationEmail(input: CallNotificationEmail): { sub
     "NEEDS YOU · 1",
     input.needsYouHeadline,
     input.needsYouSummary,
-    `Open in Amber: ${input.openInAmberUrl}`,
+    `Open in AI Call Assist: ${input.openInAmberUrl}`,
     "",
     "CALL DETAILS",
     `Phone Number: ${phone}`,
@@ -97,7 +97,7 @@ export function renderCallNotificationEmail(input: CallNotificationEmail): { sub
       <p class="label">NEEDS YOU · 1</p>
       <p class="headline">${escapeHtml(input.needsYouHeadline)}</p>
       <p class="muted">${escapeHtml(input.needsYouSummary)}</p>
-      <p><a class="link" href="${escapeHtml(input.openInAmberUrl)}">Open in Amber</a></p>
+      <p><a class="link" href="${escapeHtml(input.openInAmberUrl)}">Open in AI Call Assist</a></p>
     </div>
     <div class="card">
       <p class="label" style="color:inherit">CALL DETAILS</p>

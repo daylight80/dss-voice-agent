@@ -108,7 +108,7 @@ async function website(req: express.Request, res: express.Response, runtime: Rec
   }
   const token = csrfToken(session.csrfSecret);
   send(res, 200, "Your school's website", [
-    "<p>Amber can read your public website and fill in the form. You still check every detail. Nothing is used until you confirm it. Your receptionist answers your pupils. DualControl copying, if you use it, needs a Pro or Franchise plan.</p>",
+    "<p>AI Call Assist can read your public website and fill in the form. You still check every detail. Nothing is used until you confirm it. Your receptionist answers your pupils. DualControl copying, if you use it, needs a Pro or Franchise plan.</p>",
     error ? `<p class="error">${escapeHtml(error)}</p>` : "",
     formOpen("/amber/onboarding/website", token),
     labelled("website_url", "What is your driving school's website address?", "url", draft.website_url ?? ""),
@@ -493,9 +493,9 @@ async function notifyGrantOfOnboarding(
   try {
     await runtime.sendMail({
       to,
-      subject: "Amber set-up details submitted",
+      subject: "AI Call Assist set-up details submitted",
       text: [
-        "A school has submitted its Amber set-up details.",
+        "A school has submitted its AI Call Assist set-up details.",
         "",
         formatClientDetails({
           contactName: facts.contact_name,
