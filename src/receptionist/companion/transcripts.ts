@@ -9,6 +9,10 @@ export type TranscriptTurn = {
   ts?: string;
 };
 
+/** The fixed set of lead labels a school can give a call. New is the default. */
+export const LEAD_LABELS = ["new", "contacted", "booked", "not_interested"] as const;
+export type LeadLabel = (typeof LEAD_LABELS)[number];
+
 export type CompanionOutcome = "enquiry" | "out_of_hours_message" | "transferred" | "other";
 
 export function transcriptExpiry(startedAt: Date): Date {
