@@ -17,6 +17,8 @@ export type ClientRow = {
   availability_override: string;
   push_notifications_enabled: boolean;
   email_notifications_enabled: boolean;
+  live_view_enabled?: boolean;
+  takeover_enabled?: boolean;
   transfer_number: string | null;
   notify_emails: string[];
   facts: ClientFacts | Record<string, unknown>;
@@ -79,6 +81,7 @@ export async function getClient(pool: pg.Pool, clientId: string): Promise<Client
   const result = await pool.query<ClientRow>(
     `select id, status, plan, school_name, contact_name, contact_email, assistant_name, voice, voice_id,
             availability_override, push_notifications_enabled, email_notifications_enabled,
+            live_view_enabled, takeover_enabled,
             transfer_number, notify_emails, facts, dualcontrol_linked, retention_days,
             spending_limit_pence, trial_ends_at, trial_lapsed_at
      from clients where id = $1`,

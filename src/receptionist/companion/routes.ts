@@ -17,6 +17,7 @@ import {
   type CompanionSession,
 } from "./auth.js";
 import { companionCallUrl } from "./email.js";
+import { getLiveCall, listLiveCalls, takeLiveCall } from "./live.js";
 import { loadCompanionProfile } from "./profile.js";
 import { applyCompanionSettings, type SettingsPatch } from "./settings.js";
 
@@ -26,6 +27,8 @@ let linkLimiter = createRateLimiter([
 ]);
 let verifyLimiter = createRateLimiter([{ windowMs: 15 * 60_000, max: 10 }]);
 let apiLimiter = createRateLimiter([{ windowMs: 60_000, max: 60 }]);
+// The app asks about a live call every second or two, so it has its own allowance.
+let liveLimiter = createRateLimiter([{ windowMs: 60_000, max: 150 }]);
 
 export function resetCompanionLimitsForTests(): void {
   linkLimiter = createRateLimiter([
@@ -34,6 +37,7 @@ export function resetCompanionLimitsForTests(): void {
   ]);
   verifyLimiter = createRateLimiter([{ windowMs: 15 * 60_000, max: 10 }]);
   apiLimiter = createRateLimiter([{ windowMs: 60_000, max: 60 }]);
+  liveLimiter = createRateLimiter([{ windowMs: 60_000, max: 150 }]);
 }
 
 export function mountCompanionApi(router: express.Router, runtime?: ReceptionistRuntime): void {
@@ -66,6 +70,9 @@ export function mountCompanionApi(router: express.Router, runtime?: Receptionist
   router.get("/api/amber/calls", (req, res) => guard(res, () => listCalls(req, res, runtime!)));
   router.get("/api/amber/calls/:id", (req, res) => guard(res, () => callDetail(req, res, runtime!)));
   router.patch("/api/amber/settings", (req, res) => guard(res, () => patchSettings(req, res, runtime!)));
+  router.get("/api/amber/live", (req, res) => guard(res, () => liveList(req, res, runtime!)));
+  router.get("/api/amber/live/:callSid", (req, res) => guard(res, () => liveDetail(req, res, runtime!)));
+  router.post("/api/amber/live/:callSid/take", (req, res) => guard(res, () => liveTake(req, res, runtime!)));
   router.post("/api/amber/push-token", (req, res) => guard(res, () => pushToken(req, res, runtime!)));
   router.post("/api/amber/topup", (req, res) => guard(res, () => topup(req, res, runtime!)));
   router.post("/api/amber/billing-portal", (req, res) => guard(res, () => billingPortal(req, res, runtime!)));
@@ -205,7 +212,7 @@ async function callDetail(req: express.Request, res: express.Response, runtime: 
   const result = await runtime.pool.query(
     `select id, call_sid, caller_number, callback_number, call_reason, outcome,
             needs_you_headline, needs_you_summary, summary_headline, summary_body,
-            transcript_turns, dualcontrol_synced, started_at, duration_seconds, expires_at
+            transcript_turns, dualcontrol_synced, started_at, duration_seconds, expires_at, taken_over_at
      from call_transcripts
      where id = $1 and client_id = $2 and expires_at > $3`,
     [id, session.clientId, now],
@@ -217,6 +224,7 @@ async function callDetail(req: express.Request, res: express.Response, runtime: 
   }
   res.status(200).json({
     ...publicCall(row),
+    taken_over_from_app: row.taken_over_at != null,
     transcript_turns: Array.isArray(row.transcript_turns) ? row.transcript_turns : [],
   });
 }
@@ -325,13 +333,53 @@ async function billingPortal(req: express.Request, res: express.Response, runtim
   }
 }
 
+async function liveList(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
+  const session = await requireSession(req, res, runtime, liveLimiter);
+  if (!session) return;
+  const calls = await listLiveCalls(runtime.pool, session.clientId, runtime.now?.() ?? new Date());
+  res.status(200).json({ calls });
+}
+
+async function liveDetail(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
+  const session = await requireSession(req, res, runtime, liveLimiter);
+  if (!session) return;
+  const since = Number.parseInt(String(req.query.since ?? "0"), 10);
+  const call = await getLiveCall(
+    runtime.pool,
+    session.clientId,
+    String(req.params.callSid ?? ""),
+    runtime.now?.() ?? new Date(),
+    Number.isFinite(since) && since > 0 ? since : 0,
+  );
+  if (!call) {
+    res.status(404).json({ error: "not found" });
+    return;
+  }
+  res.status(200).json(call);
+}
+
+async function liveTake(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
+  const session = await requireSession(req, res, runtime, liveLimiter);
+  if (!session) return;
+  // The body is ignored on purpose: the app cannot choose where the call goes.
+  const result = await takeLiveCall(runtime.pool, {
+    clientId: session.clientId,
+    callSid: String(req.params.callSid ?? ""),
+    now: runtime.now?.() ?? new Date(),
+    fetchImpl: runtime.fetchImpl,
+    announceDelayMs: runtime.liveAnnounceDelayMs,
+  });
+  res.status(result.status).json(result.body);
+}
+
 async function requireSession(
   req: express.Request,
   res: express.Response,
   runtime: ReceptionistRuntime,
+  limiter: typeof apiLimiter = apiLimiter,
 ): Promise<CompanionSession | undefined> {
   const visitor = req.ip || "unknown";
-  const decision = apiLimiter.allow(`companion-api:${visitor}`);
+  const decision = limiter.allow(`companion-api:${visitor}`);
   if (!decision.ok) {
     res.setHeader("Retry-After", String(decision.retryAfterSeconds));
     res.status(429).json({ error: "Please wait a moment and try again." });

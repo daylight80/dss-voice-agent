@@ -94,6 +94,7 @@ export async function upsertCallTranscript(
     dualcontrolSynced: boolean;
     startedAt: Date;
     durationSeconds?: number;
+    takenOverAt?: Date | null;
   },
 ): Promise<string> {
   const expiresAt = transcriptExpiry(input.startedAt);
@@ -101,11 +102,11 @@ export async function upsertCallTranscript(
     `insert into call_transcripts (
        client_id, call_sid, caller_number, callback_number, call_reason, outcome,
        needs_you_headline, needs_you_summary, summary_headline, summary_body,
-       transcript_turns, dualcontrol_synced, started_at, duration_seconds, expires_at
+       transcript_turns, dualcontrol_synced, started_at, duration_seconds, expires_at, taken_over_at
      ) values (
        $1, $2, $3, $4, $5, $6,
        $7, $8, $9, $10,
-       $11::jsonb, $12, $13, $14, $15
+       $11::jsonb, $12, $13, $14, $15, $16
      )
      on conflict (client_id, call_sid) do update set
        caller_number = excluded.caller_number,
@@ -119,7 +120,8 @@ export async function upsertCallTranscript(
        transcript_turns = excluded.transcript_turns,
        dualcontrol_synced = excluded.dualcontrol_synced,
        duration_seconds = excluded.duration_seconds,
-       expires_at = excluded.expires_at
+       expires_at = excluded.expires_at,
+       taken_over_at = coalesce(excluded.taken_over_at, call_transcripts.taken_over_at)
      returning id`,
     [
       input.clientId,
@@ -137,6 +139,7 @@ export async function upsertCallTranscript(
       input.startedAt,
       input.durationSeconds ?? null,
       expiresAt,
+      input.takenOverAt ?? null,
     ],
   );
   return result.rows[0].id;

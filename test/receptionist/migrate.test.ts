@@ -31,6 +31,7 @@ const TABLES = [
   "call_transcripts",
   "client_push_tokens",
   "client_app_sessions",
+  "live_calls",
   "schema_migrations",
 ];
 
@@ -39,7 +40,7 @@ test("migrations apply on an empty database and are idempotent", { skip: databas
     const again = await migrate(pool);
     assert.deepEqual(again, []);
     const recorded = await pool.query<{ n: number }>("select count(*)::int as n from schema_migrations");
-    assert.equal(recorded.rows[0].n, 8);
+    assert.equal(recorded.rows[0].n, 9);
     const found = await pool.query<{ relname: string; relrowsecurity: boolean }>(
       `select c.relname, c.relrowsecurity
        from pg_class c

@@ -49,7 +49,14 @@ export type ClientCallProfile = {
   /** Called once when this call owns the summary. */
   onEnded?: () => void;
   /** Called after the duplicate guard accepts the call, before the socket opens. */
-  start?: () => void;
+  start?: (callerNumber?: string) => void;
+  /**
+   * Called each time a spoken turn is complete, with every line so far. It must never
+   * hold up or break the call: errors are caught and logged here.
+   */
+  onTurn?: (input: { lines: string[]; callerNumber?: string }) => void;
+  /** Hands the profile a way to speak to the caller. say throws if the socket is not open. */
+  onLive?: (controls: { say: (instructions: string) => void }) => void;
   maxCallSeconds?: number;
   hangup?: (callId: string) => Promise<void>;
 };
@@ -189,7 +196,7 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
 
   const profile = options?.profile;
   const mode: VoiceClientId | "client" = profile ? "client" : selectVoiceClient(meta.to);
-  profile?.start?.();
+  profile?.start?.(callerNumberFrom(meta.from));
   const clock = options?.now ?? (() => new Date());
   const startedAt = clock();
   const callerNumber = callerNumberFrom(meta.from);
@@ -244,6 +251,20 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
     releaseCall(meta.callId);
     console.error(`[call ${meta.callId}] failed to open WebSocket`, err);
     return false;
+  }
+
+  if (mode === "client" && profile?.onLive) {
+    const socket = ws;
+    try {
+      profile.onLive({
+        say: (instructions: string) => {
+          if (socket.readyState !== WebSocket.OPEN) throw new Error("socket not open");
+          socket.send(JSON.stringify({ type: "response.create", response: { instructions } }));
+        },
+      });
+    } catch (err) {
+      console.error(`[call ${meta.callId}] live controls failed`, err instanceof Error ? err.message : "error");
+    }
   }
 
   let callTimer: ReturnType<typeof setTimeout> | undefined;
@@ -330,6 +351,18 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
       transcript.ingest(event);
     } catch (err) {
       console.error(`[call ${meta.callId}] transcript event failed`, err);
+    }
+
+    if (
+      mode === "client" &&
+      profile?.onTurn &&
+      (type === "conversation.item.input_audio_transcription.completed" || type === "response.output_audio_transcript.done")
+    ) {
+      try {
+        profile.onTurn({ lines: transcript.lines(), callerNumber });
+      } catch (err) {
+        console.error(`[call ${meta.callId}] live turn hook failed`, err instanceof Error ? err.message : "error");
+      }
     }
 
     if (type === "error") {
