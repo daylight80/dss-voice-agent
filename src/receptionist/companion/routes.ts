@@ -20,6 +20,7 @@ import { companionCallUrl } from "./email.js";
 import { getLiveCall, listLiveCalls, takeLiveCall } from "./live.js";
 import { loadCompanionProfile } from "./profile.js";
 import { applyCompanionSettings, type SettingsPatch } from "./settings.js";
+import { LEAD_LABELS, type LeadLabel } from "./transcripts.js";
 
 let linkLimiter = createRateLimiter([
   { windowMs: 15 * 60_000, max: 5 },
@@ -69,6 +70,7 @@ export function mountCompanionApi(router: express.Router, runtime?: Receptionist
   router.get("/api/amber/me", (req, res) => guard(res, () => me(req, res, runtime!)));
   router.get("/api/amber/calls", (req, res) => guard(res, () => listCalls(req, res, runtime!)));
   router.get("/api/amber/calls/:id", (req, res) => guard(res, () => callDetail(req, res, runtime!)));
+  router.patch("/api/amber/calls/:id/label", (req, res) => guard(res, () => setCallLabel(req, res, runtime!)));
   router.patch("/api/amber/settings", (req, res) => guard(res, () => patchSettings(req, res, runtime!)));
   router.get("/api/amber/live", (req, res) => guard(res, () => liveList(req, res, runtime!)));
   router.get("/api/amber/live/:callSid", (req, res) => guard(res, () => liveDetail(req, res, runtime!)));
@@ -176,6 +178,11 @@ async function listCalls(req: express.Request, res: express.Response, runtime: R
   const since = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
   const outcome = typeof req.query.outcome === "string" ? req.query.outcome : "";
   const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+  const label = typeof req.query.label === "string" ? req.query.label : "";
+  if (label && !LEAD_LABELS.includes(label as LeadLabel)) {
+    res.status(400).json({ error: "Choose new, contacted, booked or not_interested." });
+    return;
+  }
   if (outcome && !["enquiry", "out_of_hours_message", "transferred", "other"].includes(outcome)) {
     res.status(400).json({ error: "Choose enquiry, out_of_hours_message, transferred or other." });
     return;
@@ -183,12 +190,13 @@ async function listCalls(req: express.Request, res: express.Response, runtime: R
   const result = await runtime.pool.query(
     `select id, call_sid, caller_number, callback_number, call_reason, outcome,
             needs_you_headline, needs_you_summary, summary_headline, summary_body,
-            dualcontrol_synced, started_at, duration_seconds, expires_at
+            dualcontrol_synced, started_at, duration_seconds, expires_at, lead_label
      from call_transcripts
      where client_id = $1
        and started_at >= $2
        and expires_at > $3
        and ($4 = '' or outcome = $4)
+       and ($6 = '' or lead_label = $6)
        and (
          $5 = ''
          or caller_number ilike '%' || $5 || '%'
@@ -199,7 +207,7 @@ async function listCalls(req: express.Request, res: express.Response, runtime: R
          or coalesce(needs_you_headline, '') ilike '%' || $5 || '%'
        )
      order by started_at desc`,
-    [session.clientId, since, now, outcome, q],
+    [session.clientId, since, now, outcome, q, label],
   );
   res.status(200).json({ calls: result.rows.map(publicCall) });
 }
@@ -212,7 +220,7 @@ async function callDetail(req: express.Request, res: express.Response, runtime: 
   const result = await runtime.pool.query(
     `select id, call_sid, caller_number, callback_number, call_reason, outcome,
             needs_you_headline, needs_you_summary, summary_headline, summary_body,
-            transcript_turns, dualcontrol_synced, started_at, duration_seconds, expires_at, taken_over_at
+            transcript_turns, dualcontrol_synced, started_at, duration_seconds, expires_at, taken_over_at, lead_label
      from call_transcripts
      where id = $1 and client_id = $2 and expires_at > $3`,
     [id, session.clientId, now],
@@ -227,6 +235,30 @@ async function callDetail(req: express.Request, res: express.Response, runtime: 
     taken_over_from_app: row.taken_over_at != null,
     transcript_turns: Array.isArray(row.transcript_turns) ? row.transcript_turns : [],
   });
+}
+
+async function setCallLabel(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
+  const session = await requireSession(req, res, runtime);
+  if (!session) return;
+  const label = (req.body as { label?: unknown } | undefined)?.label;
+  if (typeof label !== "string" || !LEAD_LABELS.includes(label as LeadLabel)) {
+    res.status(400).json({ error: "Choose new, contacted, booked or not_interested." });
+    return;
+  }
+  const now = runtime.now?.() ?? new Date();
+  // Only the label changes. The summary, transcript, outcome and expiry are left alone.
+  const result = await runtime.pool.query<{ id: string; lead_label: string }>(
+    `update call_transcripts set lead_label = $3
+     where id = $1 and client_id = $2 and expires_at > $4
+     returning id, lead_label`,
+    [String(req.params.id ?? ""), session.clientId, label, now],
+  );
+  const row = result.rows[0];
+  if (!row) {
+    res.status(404).json({ error: "not found" });
+    return;
+  }
+  res.status(200).json({ id: row.id, lead_label: row.lead_label });
 }
 
 async function patchSettings(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
@@ -409,5 +441,6 @@ function publicCall(row: Record<string, unknown>) {
     started_at: row.started_at instanceof Date ? row.started_at.toISOString() : row.started_at,
     duration_seconds: row.duration_seconds,
     expires_at: row.expires_at instanceof Date ? row.expires_at.toISOString() : row.expires_at,
+    lead_label: row.lead_label ?? "new",
   };
 }
