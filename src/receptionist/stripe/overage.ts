@@ -106,7 +106,7 @@ async function chargePeriod(
         customerId: period.stripe_customer_id,
         periodId: period.id,
         amountPence: period.overage_pence,
-        description: `Amber: ${period.overage_minutes} extra minutes, ${day(period.period_start)} to ${day(period.period_end)}`,
+        description: `AI Call Assist: ${period.overage_minutes} extra minutes, ${day(period.period_start)} to ${day(period.period_end)}`,
         invoiceId: closing?.id ?? draft?.invoiceId,
       });
       itemId = item.id;

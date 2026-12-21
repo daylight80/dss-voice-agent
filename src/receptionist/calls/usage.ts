@@ -225,17 +225,17 @@ export async function dispatchUsageAlerts(
   const link = input.pool && input.clientId ? await buildTopupLink(input.pool, input.clientId, input.now) : "";
   const linkLine = link
     ? `Buy a top-up pack: ${link}`
-    : "A top-up pack can be bought from the link in your Amber emails when it is ready.";
+    : "A top-up pack can be bought from the link in your AI Call Assist emails when it is ready.";
 
   if (alerts.eighty) {
     await send({
       to,
       bcc: receptionistConfig.adminCopyEmail || undefined,
-      subject: `Amber minutes: ${school} has used 80%`,
+      subject: `AI Call Assist minutes: ${school} has used 80%`,
       text: [
         `${school} has used ${alerts.consumedMinutes} minutes of its allowance and top-up minutes.`,
         `${alerts.remainingMinutes} minutes are left before further time is charged at ${rate} a minute.`,
-        "You can set a monthly spending limit if you want Amber to stop taking full enquiries after a set amount.",
+        "You can set a monthly spending limit if you want AI Call Assist to stop taking full enquiries after a set amount.",
         linkLine,
       ].join("\n\n"),
     });
@@ -243,7 +243,7 @@ export async function dispatchUsageAlerts(
   if (alerts.cap) {
     await send({
       to,
-      subject: `Amber minutes: ${school} has used its allowance`,
+      subject: `AI Call Assist minutes: ${school} has used its allowance`,
       text: [
         `${school} has used the minutes included in its plan and any top-up packs that are still in date.`,
         `Further minutes are charged at ${rate} a minute.`,
@@ -256,10 +256,10 @@ export async function dispatchUsageAlerts(
     const card = cardLink();
     await send({
       to,
-      subject: `Your Amber trial minutes have been used`,
+      subject: `Your AI Call Assist trial minutes have been used`,
       text: [
         `${school} has used the 30 minutes included in the free trial.`,
-        "Amber can still take a short message, and will answer in full again when a card is added.",
+        "AI Call Assist can still take a short message, and will answer in full again when a card is added.",
         card
           ? `Add a card: ${card}`
           : "Reply to this email and we will send a link to add a card.",
@@ -269,10 +269,10 @@ export async function dispatchUsageAlerts(
   if (alerts.spendingLimit) {
     await send({
       to,
-      subject: `Amber has reached the spending limit for ${school}`,
+      subject: `AI Call Assist has reached the spending limit for ${school}`,
       text: [
         `${school} has reached its monthly spending limit for extra minutes.`,
-        "Amber will take a short message on new calls until the next allowance period, or until the limit is raised.",
+        "AI Call Assist will take a short message on new calls until the next allowance period, or until the limit is raised.",
         receptionistConfig.overageChargingFrom
           ? `Extra minutes already taken are ${rate} a minute and will be added to your next invoice.`
           : `Extra minutes already taken are recorded at ${rate} a minute. They are not charged in Stripe yet.`,

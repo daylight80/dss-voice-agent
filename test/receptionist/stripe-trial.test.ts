@@ -45,11 +45,11 @@ test("a free trial is one per email and school, and ending it holds the number f
         );
         assert.equal(history.rows[0].email, "sam@alpha.test");
         assert.equal(history.rows[0].school_key, "school:alpha school|RH2");
-        const started = mails.filter((mail) => mail.subject === "Your Amber free trial");
+        const started = mails.filter((mail) => mail.subject === "Your AI Call Assist free trial");
         assert.equal(started.length, 1);
         assert.match(started[0].text, /free trial/);
         assert.match(started[0].text, /No card has been taken/);
-        const grantTrial = mails.filter((mail) => mail.subject === "New Amber free trial");
+        const grantTrial = mails.filter((mail) => mail.subject === "New AI Call Assist free trial");
         assert.equal(grantTrial.length, 1);
         assert.match(grantTrial[0].text, /Plan: Entry/);
         assert.match(grantTrial[0].text, /Client: /);
@@ -89,7 +89,7 @@ test("a free trial is one per email and school, and ending it holds the number f
         const count = await pool.query<{ n: number }>("select count(*)::int as n from clients");
         assert.equal(count.rows[0].n, 1);
         assert.deepEqual(stripe.cancelled, ["sub_again", "sub_school"]);
-        assert.equal(mails.filter((mail) => mail.subject === "Amber free trial").length, 2);
+        assert.equal(mails.filter((mail) => mail.subject === "AI Call Assist free trial").length, 2);
 
         const id = client.rows[0].id;
         for (const status of ["details_submitted", "provisioning", "testing", "awaiting_approval", "active"] as const) {
@@ -116,9 +116,9 @@ test("a free trial is one per email and school, and ending it holds the number f
         );
         assert.equal(hold.rows[0].state, "held");
         assert.equal(hold.rows[0].held_until.toISOString(), "2026-09-09T09:00:00.000Z");
-        assert.equal(mails.filter((mail) => mail.subject === "Your Amber free trial has ended").length, 1);
-        assert.match(mails.find((mail) => mail.subject === "Your Amber free trial has ended")?.text ?? "", /\/amber\/checkout\?plan=entry/);
-        assert.match(mails.find((mail) => mail.subject === "Your Amber free trial has ended")?.text ?? "", /24 hours/);
+        assert.equal(mails.filter((mail) => mail.subject === "Your AI Call Assist free trial has ended").length, 1);
+        assert.match(mails.find((mail) => mail.subject === "Your AI Call Assist free trial has ended")?.text ?? "", /\/amber\/checkout\?plan=entry/);
+        assert.match(mails.find((mail) => mail.subject === "Your AI Call Assist free trial has ended")?.text ?? "", /24 hours/);
 
         const later = new Date("2026-09-09T09:00:00.000Z");
         await runBillingMaintenance(pool, later, async (message) => {
@@ -131,7 +131,7 @@ test("a free trial is one per email and school, and ending it holds the number f
         assert.equal(closed?.status, "closed");
         const pooled = await pool.query<{ state: string }>("select state from number_pool where last_client_id = $1", [id]);
         assert.equal(pooled.rows[0].state, "available");
-        assert.equal(mails.filter((mail) => mail.subject === "Amber number returned").length, 1);
+        assert.equal(mails.filter((mail) => mail.subject === "AI Call Assist number returned").length, 1);
       } finally {
         await close();
       }
@@ -194,7 +194,7 @@ test("a card during the hold restores answering, and the trial reminder is sent 
         await runBillingMaintenance(pool, new Date("2026-10-01T11:00:00.000Z"), async (message) => {
           mails.push(message);
         });
-        assert.equal(mails.filter((mail) => mail.subject === "Your Amber free trial ends soon").length, 1);
+        assert.equal(mails.filter((mail) => mail.subject === "Your AI Call Assist free trial ends soon").length, 1);
       } finally {
         await close();
       }

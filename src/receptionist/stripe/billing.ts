@@ -109,7 +109,7 @@ export async function recordPaymentFailed(db: pg.PoolClient, clientId: string, n
       subject: `Payment failed for ${school}`,
       text: [
         `A payment for ${school} did not go through.`,
-        `Amber keeps answering for ${receptionistConfig.paymentFailedGraceDays} days while the payment is retried.`,
+        `AI Call Assist keeps answering for ${receptionistConfig.paymentFailedGraceDays} days while the payment is retried.`,
         portal ? `Update the card:\n\n${portal}` : "Reply to this email and we will send a link to update the card.",
       ].join("\n\n"),
     },
@@ -118,7 +118,7 @@ export async function recordPaymentFailed(db: pg.PoolClient, clientId: string, n
     notices.push({
       to: grant,
       subject: `Payment failed: ${school}`,
-      text: `A payment for ${school} failed. Amber keeps answering for ${receptionistConfig.paymentFailedGraceDays} days.\n\nClient: ${clientId}`,
+      text: `A payment for ${school} failed. AI Call Assist keeps answering for ${receptionistConfig.paymentFailedGraceDays} days.\n\nClient: ${clientId}`,
     });
   }
   return notices;
@@ -179,15 +179,15 @@ export async function expireFailedPayments(db: pg.PoolClient, now: Date): Promis
     const school = row.school_name || "your school";
     notices.push({
       to: row.contact_email,
-      subject: `Amber has paused for ${school}`,
-      text: `Amber has paused for ${school} because the payment is still outstanding. The number is held for ${receptionistConfig.failedPaymentNumberHoldDays} days.`,
+      subject: `AI Call Assist has paused for ${school}`,
+      text: `AI Call Assist has paused for ${school} because the payment is still outstanding. The number is held for ${receptionistConfig.failedPaymentNumberHoldDays} days.`,
     });
     const grant = receptionistConfig.adminEmail || receptionistConfig.adminApprovalEmail;
     if (grant) {
       notices.push({
         to: grant,
-        subject: `Amber paused: ${school}`,
-        text: `Amber has paused for ${school} after the payment grace. The number is held for ${receptionistConfig.failedPaymentNumberHoldDays} days.\n\nClient: ${row.id}`,
+        subject: `AI Call Assist paused: ${school}`,
+        text: `AI Call Assist has paused for ${school} after the payment grace. The number is held for ${receptionistConfig.failedPaymentNumberHoldDays} days.\n\nClient: ${row.id}`,
       });
     }
   }
@@ -210,7 +210,7 @@ export async function expireFailedPayments(db: pg.PoolClient, now: Date): Promis
     );
     notices.push({
       to: row.contact_email,
-      subject: "Amber number returned",
+      subject: "AI Call Assist number returned",
       text: `The number for ${row.school_name || "your school"} has been returned to the pool because the payment was not completed.`,
     });
   }

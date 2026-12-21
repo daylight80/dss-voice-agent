@@ -93,7 +93,7 @@ async function requestLink(req: express.Request, res: express.Response, runtime:
         `Sign in to ${name} for ${school}.`,
         "",
         `Open this link within 15 minutes: ${link}`,
-        `Or enter this code in the Amber app: ${issued.code}`,
+        `Or enter this code in the AI Call Assist app: ${issued.code}`,
         "",
         "If you did not ask to sign in, you can ignore this email.",
       ].join("\n");

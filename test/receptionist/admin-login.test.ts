@@ -159,7 +159,7 @@ test("short Amber status pages use the self-hosted Urbanist stylesheet", async (
     assert.match(page.headers.get("content-security-policy") ?? "", /font-src 'self'/);
     assert.equal(html.includes("Georgia"), false);
     assert.equal(html.includes("fonts.googleapis.com"), false);
-    assert.match(html, /Amber by Driving School Solutions/);
+    assert.match(html, /AI Call Assist by Driving School Solutions/);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
   }

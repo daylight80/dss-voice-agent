@@ -51,7 +51,7 @@ export async function handleCheckout(req: express.Request, res: express.Response
   const base = receptionistConfig.publicBaseUrl;
   const cancelUrl = cancelTarget();
   if (!runtime.stripe || !priceId || !base || !cancelUrl) {
-    sendParagraphs(res, 503, "Checkout is not available yet", ["Please try again later, or reply to your Amber email."]);
+    sendParagraphs(res, 503, "Checkout is not available yet", ["Please try again later, or reply to your AI Call Assist email."]);
     return;
   }
 
@@ -191,7 +191,7 @@ export async function handleTopup(req: express.Request, res: express.Response, r
   );
   const row = link.rows[0];
   if (!row || new Date(row.expires_at).getTime() <= now.getTime()) {
-    sendParagraphs(res, 400, "This link has expired", ["Use the latest top-up link in your Amber email."]);
+    sendParagraphs(res, 400, "This link has expired", ["Use the latest top-up link in your AI Call Assist email."]);
     return;
   }
   const client = await getClient(runtime.pool, row.client_id);
@@ -233,7 +233,7 @@ export async function handleBillingPortal(req: express.Request, res: express.Res
   );
   const row = link.rows[0];
   if (!row || new Date(row.expires_at).getTime() <= now.getTime()) {
-    sendParagraphs(res, 400, "This link has expired", ["Use the latest billing link in your Amber email."]);
+    sendParagraphs(res, 400, "This link has expired", ["Use the latest billing link in your AI Call Assist email."]);
     return;
   }
   if (req.method === "GET") {

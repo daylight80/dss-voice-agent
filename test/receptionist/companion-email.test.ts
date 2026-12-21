@@ -25,7 +25,7 @@ test("the 5-card call email escapes caller text and keeps Call and WhatsApp link
   assert.match(rendered.html, /CALL DETAILS/);
   assert.match(rendered.html, /CALL SUMMARY/);
   assert.match(rendered.html, /View Call Details/);
-  assert.match(rendered.html, /Open in Amber/);
+  assert.match(rendered.html, /Open in AI Call Assist/);
   assert.match(rendered.html, /href="tel:\+447700900123"/);
   assert.match(rendered.html, /href="https:\/\/wa.me\/447700900123"/);
   assert.match(rendered.html, /#4786ee/);

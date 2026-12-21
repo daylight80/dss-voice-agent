@@ -53,7 +53,7 @@ test("webhooks reject a bad signature, create one client, and open the usage per
         assert.equal(clients.rows[0].email, "sam@school.test");
         assert.equal(clients.rows[0].plan, "entry");
         assert.ok(clients.rows[0].terms);
-        const setupMails = mails.filter((mail) => mail.subject === "Set up your Amber receptionist");
+        const setupMails = mails.filter((mail) => mail.subject === "Set up your AI Call Assist receptionist");
         assert.equal(setupMails.length, 1);
         assert.match(setupMails[0].text, /£29\.99 a month/);
         assert.match(setupMails[0].text, /no VAT/i);
@@ -64,7 +64,7 @@ test("webhooks reject a bad signature, create one client, and open the usage per
         assert.equal(stored.rows.some((row) => row.token_hash === decodeURIComponent(token)), false);
         const grantMails = mails.filter((mail) => mail.to === "grant@example.test");
         assert.equal(grantMails.length, 1);
-        assert.equal(grantMails[0].subject, "New Amber school");
+        assert.equal(grantMails[0].subject, "New AI Call Assist school");
         assert.match(grantMails[0].text, /Plan: Entry/);
         assert.match(grantMails[0].text, /Client: /);
         assert.match(grantMails[0].text, /Email: sam@school.test/);
@@ -206,7 +206,7 @@ test("a top-up payment stores the price paid and the welcome page does not echo 
         assert.ok(line && "priceData" in line);
         if (line && "priceData" in line) {
           assert.equal(line.priceData.unitAmount, 1500);
-          assert.equal(line.priceData.productName, "Amber top-up, 50 minutes");
+          assert.equal(line.priceData.productName, "AI Call Assist top-up, 50 minutes");
           assert.equal(line.priceData.currency, "gbp");
         }
         assert.equal(session?.automaticTax, false);
@@ -220,7 +220,7 @@ test("a top-up payment stores the price paid and the welcome page does not echo 
         assert.equal(row.rows.length, 1);
         assert.equal(row.rows[0].price_pence, 1400);
         assert.equal(row.rows[0].expires_at.toISOString().slice(0, 10), "2026-10-30");
-        assert.equal(mails.filter((mail) => mail.subject.startsWith("Amber top-up")).length, 1);
+        assert.equal(mails.filter((mail) => mail.subject.startsWith("AI Call Assist top-up")).length, 1);
 
         const welcome = await fetch(`${base}/amber/welcome?cs=cs_paid_hidden`, { redirect: "manual" });
         assert.equal(welcome.status, 302);

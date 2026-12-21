@@ -106,8 +106,8 @@ async function checkoutCompleted(
     return [
       {
         to: email,
-        subject: "Amber free trial",
-        text: "This email address, or this school, has already had an Amber free trial. A trial is one per school and one per email. You can take a paid plan from the pricing page.",
+        subject: "AI Call Assist free trial",
+        text: "This email address, or this school, has already had an AI Call Assist free trial. A trial is one per school and one per email. You can take a paid plan from the pricing page.",
       },
     ];
   }
@@ -128,8 +128,8 @@ async function checkoutCompleted(
     return [
       {
         to: email,
-        subject: "Your Amber card has been added",
-        text: `Your plan is ${planByKey(plan)?.label ?? plan}, ${price}. There is no set-up fee, and no VAT is added. Amber will keep answering on the same number.`,
+        subject: "Your AI Call Assist card has been added",
+        text: `Your plan is ${planByKey(plan)?.label ?? plan}, ${price}. There is no set-up fee, and no VAT is added. AI Call Assist will keep answering on the same number.`,
       },
     ];
   }
@@ -169,9 +169,9 @@ async function checkoutCompleted(
   const notices: ReceptionistMail[] = [
     {
       to: email,
-      subject: trial ? "Your Amber free trial" : "Set up your Amber receptionist",
+      subject: trial ? "Your AI Call Assist free trial" : "Set up your AI Call Assist receptionist",
       text: [
-        trial ? "Thanks for starting an Amber free trial." : "Thanks for choosing Amber.",
+        trial ? "Thanks for starting an AI Call Assist free trial." : "Thanks for choosing AI Call Assist.",
         link
           ? `Use this link to set up your receptionist. It works for 7 days.\n\n${link}`
           : "Reply to this email and we will send your set-up link.",
@@ -186,9 +186,9 @@ async function checkoutCompleted(
   if (grant) {
     notices.push({
       to: grant,
-      subject: trial ? "New Amber free trial" : "New Amber school",
+      subject: trial ? "New AI Call Assist free trial" : "New AI Call Assist school",
       text: [
-        `A school has ${trial ? "started an Amber free trial" : "paid for Amber"}.`,
+        `A school has ${trial ? "started an AI Call Assist free trial" : "paid for AI Call Assist"}.`,
         "",
         `Plan: ${planByKey(plan)?.label ?? plan}`,
         `Client: ${created.id}`,
@@ -341,7 +341,7 @@ async function topupPaid(db: pg.PoolClient, session: Record<string, unknown>, no
   return [
     {
       to: row.contact_email,
-      subject: `Amber top-up for ${row.school_name || "your school"}`,
+      subject: `AI Call Assist top-up for ${row.school_name || "your school"}`,
       text: [
         `${minutes} minutes have been added for ${row.school_name || "your school"}.`,
         `You paid ${formatPounds(amount)}. No VAT was added.`,

@@ -90,7 +90,7 @@ async function postDualControl(input: {
     return "failed";
   }
   if (!key) return "skipped";
-  const body = mapAdiEnquiryToDualControl({ name: input.name, phone: input.phone, message: "Phone enquiry" }, "Via Amber");
+  const body = mapAdiEnquiryToDualControl({ name: input.name, phone: input.phone, message: "Phone enquiry" }, "Via AI Call Assist");
   if (!body) return "skipped";
   const base = receptionistConfig.dualControlApiBase.replace(/\/$/, "");
   const fetchImpl = input.fetchImpl ?? fetch;

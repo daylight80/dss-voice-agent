@@ -73,7 +73,7 @@ export function needsYouCopy(input: {
   }
   return {
     headline: "A new call was received",
-    summary: clipSentences(input.summary, 3) || "Open Amber to read the call summary.",
+    summary: clipSentences(input.summary, 3) || "Open AI Call Assist to read the call summary.",
   };
 }
 

@@ -68,7 +68,7 @@ export function amberPageHtml(title: string, bodyHtml: string, options: AmberPag
     options.headHtml ?? "",
     "</head>",
     "<body>",
-    '<header class="site-header"><div class="site-header-inner"><p class="brand">Amber by Driving School Solutions</p></div></header>',
+    '<header class="site-header"><div class="site-header-inner"><p class="brand">AI Call Assist by Driving School Solutions</p></div></header>',
     '<div class="page">',
     '<main class="card">',
     options.step ? stepList(options.step) : "",
