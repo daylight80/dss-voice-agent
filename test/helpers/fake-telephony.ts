@@ -47,8 +47,13 @@ export function fakeTelephony() {
       }
       if (path.includes("/IncomingPhoneNumbers/")) {
         const sid = path.split("/").pop()?.replace(".json", "");
-        const found = numbers.find((n) => n.sid === sid);
-        return found ? json(found) : json({ message: "not found" }, 404);
+        const at = numbers.findIndex((n) => n.sid === sid);
+        if (method === "DELETE") {
+          if (at < 0) return json({ message: "not found" }, 404);
+          numbers.splice(at, 1);
+          return new Response(null, { status: 204 });
+        }
+        return at >= 0 ? json(numbers[at]) : json({ message: "not found" }, 404);
       }
       if (path.endsWith("/Calls.json")) {
         calls.push(body);
@@ -79,6 +84,15 @@ export function fakeTelephony() {
         return json({ sip_url: body.SipUrl }, 201);
       }
       if (sub === "PhoneNumbers") {
+        const numberSid = path.split("/")[5];
+        if (method === "DELETE") {
+          const at = trunk.numbers.indexOf(numberSid);
+          if (at < 0) return json({ message: "not found" }, 404);
+          trunk.numbers.splice(at, 1);
+          const number = numbers.find((n) => n.sid === numberSid);
+          if (number) number.trunk_sid = null;
+          return new Response(null, { status: 204 });
+        }
         if (method === "GET") return json({ phone_numbers: trunk.numbers.map((sid) => ({ sid })) });
         trunk.numbers.push(body.PhoneNumberSid);
         const number = numbers.find((n) => n.sid === body.PhoneNumberSid);

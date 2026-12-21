@@ -6,6 +6,8 @@ export type TwilioDeps = HttpDeps & { accountSid: string; keySid: string; keySec
 
 export type TwilioProvider = NumberProvider & {
   placeCall(input: { to: string; from: string; twiml: string }): Promise<{ sid: string }>;
+  /** Releases a number back to Twilio. Safe to run again if the number is already gone. */
+  releaseNumber(input: { e164: string; numberSid: string; trunkSid?: string | null }): Promise<void>;
 };
 
 type Listed = { sid: string; phone_number: string; friendly_name: string; trunk_sid: string | null };
@@ -23,6 +25,16 @@ export function createTwilioProvider(deps: TwilioDeps): TwilioProvider {
       headers: { authorization, "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams(form).toString(),
     });
+  const del = (label: string, url: string) => request(deps, label, url, { method: "DELETE", headers: { authorization } });
+
+  async function delIgnoreMissing(label: string, url: string): Promise<void> {
+    try {
+      await del(label, url);
+    } catch (err) {
+      if (err instanceof ServiceError && err.status === 404) return;
+      throw err;
+    }
+  }
 
   async function incoming(query: Record<string, string>): Promise<Listed[]> {
     const url = `${account}/IncomingPhoneNumbers.json?${new URLSearchParams(query)}`;
@@ -124,6 +136,32 @@ export function createTwilioProvider(deps: TwilioDeps): TwilioProvider {
       refuseLiveNumber(to);
       const made = await post("Twilio test call", `${account}/Calls.json`, { To: to, From: from, Twiml: twiml });
       return { sid: made.sid };
+    },
+
+    async releaseNumber({ e164, numberSid, trunkSid }) {
+      refuseLiveNumber(e164);
+      let trunk = trunkSid?.trim() || "";
+      try {
+        const owned = await get(
+          "Twilio number read",
+          `${account}/IncomingPhoneNumbers/${encodeURIComponent(numberSid)}.json`,
+        );
+        if (typeof owned?.phone_number === "string") refuseLiveNumber(owned.phone_number);
+        if (!trunk && typeof owned?.trunk_sid === "string") trunk = owned.trunk_sid;
+      } catch (err) {
+        if (err instanceof ServiceError && err.status === 404) return;
+        throw err;
+      }
+      if (trunk) {
+        await delIgnoreMissing(
+          "Twilio trunk detach",
+          `${trunking}/${encodeURIComponent(trunk)}/PhoneNumbers/${encodeURIComponent(numberSid)}`,
+        );
+      }
+      await delIgnoreMissing(
+        "Twilio number release",
+        `${account}/IncomingPhoneNumbers/${encodeURIComponent(numberSid)}.json`,
+      );
     },
   };
 }
