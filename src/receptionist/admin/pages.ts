@@ -13,8 +13,10 @@ import type { ReceptionistRuntime } from "../runtime.js";
 import { escapeHtml, sendAmberPage } from "../web/html.js";
 import { requestCancelAtPeriodEnd } from "../stripe/billing.js";
 import { provisionAndTest } from "../provisioning/resume.js";
+import { liveServices, type ProvisioningDeps } from "../provisioning/run.js";
+import type { TwilioProvider } from "../provisioning/twilio.js";
 import { eraseCaller, purgeExpired } from "./retention.js";
-import { addPoolNumber, listPoolNumbers, markPoolAvailable, updatePoolSecret } from "./pool.js";
+import { addPoolNumber, canRetirePoolNumber, listPoolNumbers, markPoolAvailable, retirePoolNumber, updatePoolSecret } from "./pool.js";
 import type pg from "pg";
 
 const END = (tag: string) => "<" + "/" + tag + ">";
@@ -109,29 +111,33 @@ export async function handleAdmin(req: express.Request, res: express.Response, r
       send(res, 400, "Please try again", "<p>The form expired.</p>");
       return;
     }
-    const poolError = await actPool(runtime, req.body ?? {});
-    if (poolError) {
-      send(res, 400, "Number pool", `<p>${escapeHtml(poolError)}</p><p><a href="/amber/admin">Back to admin</a></p>`);
+    const poolResult = await actPool(runtime, req.body ?? {});
+    if (poolResult?.error) {
+      send(res, 400, "Number pool", `<p>${escapeHtml(poolResult.error)}</p><p><a href="/amber/admin">Back to admin</a></p>`);
       return;
     }
     if (!isPoolAction(String(req.body?.action ?? ""))) {
       await act(runtime, clientId, String(req.body?.action ?? ""), String(req.body?.value ?? ""), now);
     }
-    res.redirect(303, clientId ? `/amber/admin/clients/${clientId}` : "/amber/admin");
+    const notice = poolResult?.notice ? `?notice=${encodeURIComponent(poolResult.notice)}` : "";
+    res.redirect(303, clientId ? `/amber/admin/clients/${clientId}` : `/amber/admin${notice}`);
     return;
   }
   if (clientId) {
     await detail(res, runtime.pool, clientId, csrfToken(session.csrfSecret));
     return;
   }
-  await list(res, runtime, csrfToken(session.csrfSecret));
+  await list(res, runtime, csrfToken(session.csrfSecret), typeof req.query.notice === "string" ? req.query.notice : "");
 }
 
 function isPoolAction(action: string): boolean {
-  return action === "add_pool" || action === "update_pool_secret" || action === "mark_pool_available";
+  return action === "add_pool" || action === "update_pool_secret" || action === "mark_pool_available" || action === "retire_pool";
 }
 
-async function actPool(runtime: ReceptionistRuntime, body: Record<string, unknown>): Promise<string | undefined> {
+async function actPool(
+  runtime: ReceptionistRuntime,
+  body: Record<string, unknown>,
+): Promise<{ error?: string; notice?: string } | undefined> {
   const action = String(body.action ?? "");
   if (!isPoolAction(action)) return undefined;
   if (action === "add_pool") {
@@ -143,30 +149,58 @@ async function actPool(runtime: ReceptionistRuntime, body: Record<string, unknow
       webhookSecret: String(body.webhook_secret ?? ""),
       encryptionKey: runtime.encryptionKey,
     });
-    if (!added.ok) return added.error;
+    if (!added.ok) return { error: added.error };
     await runtime.pool.query(
       `insert into audit_log (actor, action, meta) values ('grant', 'pool_number_added', $1::jsonb)`,
       [JSON.stringify({ pool_id: added.id })],
     );
-    return undefined;
+    return {};
   }
   const poolId = String(body.pool_id ?? "");
   if (action === "update_pool_secret") {
     const updated = await updatePoolSecret(runtime.pool, poolId, String(body.webhook_secret ?? ""), runtime.encryptionKey);
-    if (!updated.ok) return updated.error;
+    if (!updated.ok) return { error: updated.error };
     await runtime.pool.query(
       `insert into audit_log (actor, action, meta) values ('grant', 'pool_secret_updated', $1::jsonb)`,
       [JSON.stringify({ pool_id: poolId })],
     );
-    return undefined;
+    return {};
+  }
+  if (action === "retire_pool") {
+    const dryRun = receptionistConfig.provisioningDryRun;
+    const services = dryRun ? { missing: [] as string[] } : liveServices(provisioningDeps(runtime));
+    const retired = await retirePoolNumber(runtime.pool, {
+      poolId,
+      confirm: String(body.confirm ?? ""),
+      dryRun,
+      provider: services.provider as TwilioProvider | undefined,
+      registrar: services.registrar,
+      missing: services.missing,
+    });
+    if (!retired.ok) return { error: retired.error };
+    if (retired.alreadyRetired) return { notice: "already-retired" };
+    return { notice: retired.dryRun ? "retired-dry-run" : "retired" };
   }
   const marked = await markPoolAvailable(runtime.pool, poolId);
-  if (!marked.ok) return marked.error;
+  if (!marked.ok) return { error: marked.error };
   await runtime.pool.query(
     `insert into audit_log (actor, action, meta) values ('grant', 'pool_marked_available', $1::jsonb)`,
     [JSON.stringify({ pool_id: poolId })],
   );
-  return undefined;
+  return {};
+}
+
+function provisioningDeps(runtime: ReceptionistRuntime): ProvisioningDeps {
+  return {
+    encryptionKey: runtime.encryptionKey,
+    fetchImpl: runtime.provisioning?.fetchImpl ?? runtime.fetchImpl,
+    sleep: runtime.provisioning?.sleep,
+    provider: runtime.provisioning?.provider,
+    registrar: runtime.provisioning?.registrar,
+    config: runtime.provisioning?.config,
+    now: runtime.now,
+    sendMail: runtime.sendMail,
+  };
 }
 
 async function act(runtime: ReceptionistRuntime, clientId: string, action: string, value: string, now: Date): Promise<void> {
@@ -213,7 +247,7 @@ async function act(runtime: ReceptionistRuntime, clientId: string, action: strin
   );
 }
 
-async function list(res: express.Response, runtime: ReceptionistRuntime, csrf: string): Promise<void> {
+async function list(res: express.Response, runtime: ReceptionistRuntime, csrf: string, notice = ""): Promise<void> {
   const rows = await runtime.pool.query<{ id: string; school_name: string | null; plan: string; status: string; e164: string | null; used: string }>(
     `select c.id, c.school_name, c.plan::text, c.status::text, n.e164,
             coalesce((select used_minutes from usage_periods u where u.client_id = c.id order by period_start desc limit 1), 0)::text as used
@@ -231,7 +265,7 @@ async function list(res: express.Response, runtime: ReceptionistRuntime, csrf: s
     res,
     200,
     "Schools",
-    `${banner()}${settings()}<ul>${items || "<li>No schools yet.</li>"}</ul>${await poolSection(runtime, csrf)}${purgeForm(csrf)}`,
+    `${banner()}${retireNotice(notice)}${settings()}<ul>${items || "<li>No schools yet.</li>"}</ul>${await poolSection(runtime, csrf)}${purgeForm(csrf)}`,
   );
 }
 
@@ -261,6 +295,17 @@ async function poolSection(runtime: ReceptionistRuntime, csrf: string): Promise<
         row.state === "assigned"
           ? ""
           : `<form method="post" action="/amber/admin"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><input type="hidden" name="action" value="mark_pool_available"><input type="hidden" name="pool_id" value="${escapeHtml(row.id)}"><button type="submit">Mark available</button>${END("form")}`,
+        canRetirePoolNumber(row)
+          ? [
+              `<form method="post" action="/amber/admin">`,
+              `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`,
+              `<input type="hidden" name="action" value="retire_pool">`,
+              `<input type="hidden" name="pool_id" value="${escapeHtml(row.id)}">`,
+              `<label>Type ${escapeHtml(row.e164)} to confirm <input name="confirm" autocomplete="off"></label>`,
+              `<button type="submit">Retire (release to Twilio)</button>`,
+              END("form"),
+            ].join("")
+          : "",
         "</li>",
       ].join("");
     })
@@ -319,6 +364,8 @@ async function detail(res: express.Response, pool: pg.Pool, clientId: string, cs
   );
   const { minutes: extraMinutes, pence: extraPence } = unbilled.rows[0];
   const stepList = steps.rows.map((step) => `<li>${escapeHtml(step.step)}: ${escapeHtml(step.status)} ${escapeHtml(step.error || "")}</li>`).join("");
+  const testCall = await loadTestCall(pool, clientId);
+  const testStep = steps.rows.find((step) => step.step === "test_call");
   const factList = facts.rows
     .map((fact) => `<li>${escapeHtml(fact.field)} (${escapeHtml(fact.confidence)}) <a href="${escapeHtml(fact.source_url)}">Source</a></li>`)
     .join("");
@@ -339,6 +386,7 @@ async function detail(res: express.Response, pool: pg.Pool, clientId: string, cs
       `<p>${escapeHtml(dual)}</p>`,
       `<p>Extra minutes not yet charged: ${extraMinutes}, ${escapeHtml(formatPence(extraPence))}.</p>`,
       `<h2>Provisioning</h2><ul>${stepList || "<li>No steps.</li>"}</ul>`,
+      testCallSection(testCall, testStep),
       `<h2>Scan results</h2><ul>${factList || "<li>No scan facts.</li>"}</ul>`,
       `<h2>Script</h2><ul>${versions || "<li>No script.</li>"}</ul>`,
       `<h2>Enquiries</h2><ul>${leadList || "<li>No enquiries.</li>"}</ul>`,
@@ -366,6 +414,84 @@ async function detail(res: express.Response, pool: pg.Pool, clientId: string, cs
 
 function form(clientId: string, csrf: string, action: string, label: string): string {
   return `<form method="post" action="/amber/admin/clients/${clientId}"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><input type="hidden" name="action" value="${action}"><button type="submit">${escapeHtml(label)}</button>${END("form")}`;
+}
+
+type TestCallView = { startedAt: Date; lines: string[] };
+
+async function loadTestCall(pool: pg.Pool, clientId: string): Promise<TestCallView | undefined> {
+  const linked = await pool.query<{ test_call_id: string }>(
+    `select test_call_id from approvals
+     where client_id = $1 and test_call_id is not null
+     order by requested_at desc
+     limit 1`,
+    [clientId],
+  );
+  const callId = linked.rows[0]?.test_call_id;
+  const row = callId
+    ? (
+        await pool.query<{ started_at: Date; transcript: unknown }>(
+          `select started_at, transcript from calls where id = $1 and client_id = $2`,
+          [callId, clientId],
+        )
+      ).rows[0]
+    : (
+        await pool.query<{ started_at: Date; transcript: unknown }>(
+          `select started_at, transcript from calls
+           where client_id = $1 and is_test = true
+           order by started_at desc
+           limit 1`,
+          [clientId],
+        )
+      ).rows[0];
+  if (!row) return undefined;
+  return { startedAt: row.started_at, lines: transcriptLines(row.transcript) };
+}
+
+function transcriptLines(transcript: unknown): string[] {
+  if (!transcript || typeof transcript !== "object") return [];
+  const lines = (transcript as { lines?: unknown }).lines;
+  if (!Array.isArray(lines)) return [];
+  const rendered: string[] = [];
+  for (const line of lines) {
+    if (typeof line === "string") {
+      rendered.push(line);
+      continue;
+    }
+    if (line && typeof line === "object") {
+      const role = typeof (line as { role?: unknown }).role === "string" ? (line as { role: string }).role : "";
+      const text = typeof (line as { text?: unknown }).text === "string" ? (line as { text: string }).text : "";
+      rendered.push(role ? `${role}: ${text}` : text);
+    }
+  }
+  return rendered;
+}
+
+function testCallSection(
+  testCall: TestCallView | undefined,
+  testStep: { status: string; error: string | null } | undefined,
+): string {
+  const step = testStep
+    ? `<p>Test call step: ${escapeHtml(testStep.status)} ${escapeHtml(testStep.error || "")}</p>`
+    : "<p>Test call step: none.</p>";
+  if (!testCall) {
+    return `<h2>Test call</h2>${step}<p>No test transcript stored</p>`;
+  }
+  const lines = testCall.lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("");
+  return [
+    "<h2>Test call</h2>",
+    step,
+    `<p>${escapeHtml(testCall.startedAt.toISOString())}</p>`,
+    `<ul>${lines}</ul>`,
+  ].join("");
+}
+
+function retireNotice(notice: string): string {
+  if (notice === "retired-dry-run") {
+    return "<p>The number was retired in dry-run mode. No Twilio or xAI call was made.</p>";
+  }
+  if (notice === "retired") return "<p>The number was released to Twilio and marked retired.</p>";
+  if (notice === "already-retired") return "<p>That number is already retired.</p>";
+  return "";
 }
 
 function purgeForm(csrf: string): string {

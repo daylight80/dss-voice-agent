@@ -58,8 +58,21 @@ test("the live DSS number is refused before anything is changed", async () => {
   await assert.rejects(twilio(fake).buy({ e164: LIVE, bundleSid: "BUlocal", friendlyName: "x" }), /live/i);
   await assert.rejects(twilio(fake).createTrunk({ name: "x", e164: LIVE, numberSid: "PNlive" }), /live/i);
   await assert.rejects(twilio(fake).placeCall({ to: LIVE, from: "+441737000002", twiml: "<Response/>" }), /live/i);
+  await assert.rejects(twilio(fake).releaseNumber({ e164: LIVE, numberSid: "PNlive", trunkSid: "TKlive" }), /live/i);
   await assert.rejects(xai(fake).register({ e164: LIVE, name: "x", webhookUrl: "https://a.test/h" }), /live/i);
   assert.equal(fake.requests.filter((r) => r.method !== "GET").length, 0);
+  assert.equal(fake.numbers.some((n) => n.sid === "PNlive"), true);
+});
+
+test("releasing a number detaches its trunk and deletes it, and a second release is safe", async () => {
+  const fake = fakeTelephony();
+  fake.numbers.push({ sid: "PN9", phone_number: "+441737000009", friendly_name: "x", trunk_sid: "TK9" });
+  fake.trunks.push({ sid: "TK9", friendly_name: "amber-client-1", secure: true, transfer_mode: "enable-all", urls: [], numbers: ["PN9"] });
+  await twilio(fake).releaseNumber({ e164: "+441737000009", numberSid: "PN9", trunkSid: "TK9" });
+  assert.equal(fake.numbers.some((n) => n.sid === "PN9"), false);
+  assert.deepEqual(fake.trunks.find((t) => t.sid === "TK9")?.numbers, []);
+  await twilio(fake).releaseNumber({ e164: "+441737000009", numberSid: "PN9", trunkSid: "TK9" });
+  assert.equal(fake.numbers.some((n) => n.sid === "PNlive"), true);
 });
 
 test("registering a number that already has a registration replaces it, so one remains", async () => {

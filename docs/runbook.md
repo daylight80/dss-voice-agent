@@ -182,7 +182,11 @@ With `PROVISIONING_DRY_RUN=false` the service buys numbers, makes trunks, regist
 - A job runs every minute to finish interrupted runs and read test calls. After five failed runs the client is blocked and Grant is emailed.
 - A failed test call blocks the client. "Retry provisioning" in admin places a new call without buying another number.
 
-Not built yet: the 15-minute poll for a number whose regulatory review is pending (we found no such state in Twilio's API reference, so check it on the first real purchase), releasing numbers back to Twilio, and showing the test transcript on the admin page.
+The admin client page now shows the latest test-call transcript, with the `test_call` step status and any error beside it.
+
+Releasing a number back to Twilio is a guarded manual retire action on `/amber/admin`. It refuses reserved live numbers, pre-wired pool numbers, numbers taken from the pool, and numbers that are assigned or held. With `PROVISIONING_DRY_RUN` unset or `true`, retire updates the database only and makes no Twilio or xAI call. Pool recycling after a trial, cancellation or failed payment is unchanged. No scheduled job releases a number to Twilio.
+
+The 15-minute poll for a number whose regulatory review is pending remains out of scope until a real purchase confirms Twilio's actual API state. We found no such state in Twilio's API reference.
 
 On the first real run, check the number search returns Reigate (01737) numbers and that the test call passes. These rest on the published API descriptions, not on a live reply.
 
