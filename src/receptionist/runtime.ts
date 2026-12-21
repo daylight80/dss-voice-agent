@@ -20,6 +20,8 @@ export type ReceptionistRuntime = {
   connect?: JoinOptions["connect"];
   now?: () => Date;
   fetchImpl?: typeof fetch;
+  /** Pause between telling the caller they are being connected and the transfer. Tests set 0. */
+  liveAnnounceDelayMs?: number;
   hangup?: (callId: string) => Promise<void>;
   summarise?: (input: {
     transcript: string;

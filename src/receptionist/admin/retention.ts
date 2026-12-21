@@ -24,6 +24,8 @@ export async function purgeExpired(pool: pg.Pool, now: Date): Promise<PurgeCount
      where m.client_id = c.id and m.last_call_at <= $1::timestamptz - make_interval(days => c.retention_days)`,
     [now],
   );
+  // A live row left behind by a crash. Live rows are hidden after 30 minutes anyway.
+  await pool.query("delete from live_calls where updated_at < $1::timestamptz - interval '1 day'", [now]);
   const transcripts = await purgeExpiredCallTranscripts(pool, now);
   const counts = {
     calls: calls.rowCount ?? 0,

@@ -17,6 +17,8 @@ export type SettingsPatch = {
   overage_spend_limit_gbp?: unknown;
   push_notifications_enabled?: unknown;
   email_notifications_enabled?: unknown;
+  live_view_enabled?: unknown;
+  takeover_enabled?: unknown;
 };
 
 export async function applyCompanionSettings(
@@ -112,6 +114,18 @@ export async function applyCompanionSettings(
     } else email = patch.email_notifications_enabled;
   }
 
+  let liveView: boolean | undefined;
+  if (patch.live_view_enabled !== undefined) {
+    if (typeof patch.live_view_enabled !== "boolean") errors.live_view_enabled = "Use true or false.";
+    else liveView = patch.live_view_enabled;
+  }
+
+  let takeover: boolean | undefined;
+  if (patch.takeover_enabled !== undefined) {
+    if (typeof patch.takeover_enabled !== "boolean") errors.takeover_enabled = "Use true or false.";
+    else takeover = patch.takeover_enabled;
+  }
+
   if (Object.keys(errors).length) return { ok: false, errors };
 
   if (receptionist) {
@@ -130,6 +144,8 @@ export async function applyCompanionSettings(
        spending_limit_pence = case when $7::boolean then $8 else spending_limit_pence end,
        push_notifications_enabled = coalesce($9, push_notifications_enabled),
        email_notifications_enabled = coalesce($10, email_notifications_enabled),
+       live_view_enabled = coalesce($12, live_view_enabled),
+       takeover_enabled = coalesce($13, takeover_enabled),
        facts = $11::jsonb,
        updated_at = now()
      where id = $1`,
@@ -145,6 +161,8 @@ export async function applyCompanionSettings(
       push ?? null,
       email ?? null,
       JSON.stringify(parsed.ok ? { ...parsed.facts, ...facts } : facts),
+      liveView ?? null,
+      takeover ?? null,
     ],
   );
   return { ok: true };

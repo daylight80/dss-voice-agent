@@ -1,5 +1,4 @@
 import type pg from "pg";
-import { config } from "../../config.js";
 import type { IncomingCallMeta, JoinOptions } from "../../call-session.js";
 import { joinCall } from "../../call-session.js";
 import type { CallerMemory } from "../../caller-memory.js";
@@ -17,6 +16,7 @@ import {
   upsertCallTranscript,
 } from "../companion/transcripts.js";
 import { clientVoiceId } from "../companion/voices.js";
+import { endLiveCall, publishLiveTurns, registerLiveControls, startLiveCall } from "../companion/live.js";
 import {
   finishCall,
   insertCallRow,
@@ -36,6 +36,7 @@ import { applyCallUsage, dispatchUsageAlerts, isOnTrial } from "./usage.js";
 import { hangupXaiCall } from "./hangup.js";
 import { CLIENT_TOOLS } from "./tools.js";
 import { handoffLead } from "../leads/handoff.js";
+import { transferToSchool } from "./transfer.js";
 
 export type ClientSessionDeps = {
   pool: pg.Pool;
@@ -82,6 +83,16 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
   const schoolName = deps.facts.school_name;
   const assistantName = deps.facts.assistant_name;
 
+  // Live view is off unless the school switched it on. Nothing here may affect the call.
+  const liveOn = deps.client.live_view_enabled === true;
+  const takeoverOn = liveOn && deps.client.takeover_enabled === true;
+  let liveWrites: Promise<void> = Promise.resolve();
+  let lastLive = "[]";
+  let takenOver: Promise<Date | null> = Promise.resolve(null);
+  const liveLog = (what: string) => (err: unknown) => {
+    console.error(`[call ${meta.callId}] live view ${what} failed`, err instanceof Error ? err.message : "error");
+  };
+
   return joinCall(meta, {
     connect: deps.connect,
     now: deps.now,
@@ -93,12 +104,57 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
       replace: CLIENT_REPLACE,
       maxCallSeconds: limited ? LIMITED_CALL_SECONDS : receptionistConfig.maxCallSeconds,
       hangup: (callId) => hangupXaiCall(callId, fetchImpl),
-      start: () => {
+      start: (callerNumber) => {
         void ensureCall().catch((err: unknown) => {
           console.error(`[call ${meta.callId}] could not store the call`, err);
         });
+        if (liveOn) {
+          liveWrites = liveWrites
+            .then(() =>
+              startLiveCall(deps.pool, {
+                clientId: deps.client.id,
+                callSid: meta.callId,
+                callerNumber,
+                startedAt,
+              }),
+            )
+            .catch(liveLog("start"));
+        }
       },
-      onEnded: () => releaseClientSlot(deps.client.id),
+      onTurn: ({ lines, callerNumber }) => {
+        if (!liveOn) return;
+        const turns = turnsFromLines(
+          lines.map((line) => redactUnknownPrices(line, allowedPence)),
+          assistantName,
+        );
+        const snapshot = JSON.stringify(turns);
+        if (snapshot === lastLive) return;
+        lastLive = snapshot;
+        liveWrites = liveWrites
+          .then(() =>
+            publishLiveTurns(deps.pool, {
+              clientId: deps.client.id,
+              callSid: meta.callId,
+              callerNumber,
+              turns,
+              now: clock(),
+            }),
+          )
+          .catch(liveLog("update"));
+      },
+      onLive: (controls) => {
+        if (takeoverOn) registerLiveControls(meta.callId, controls);
+      },
+      onEnded: () => {
+        releaseClientSlot(deps.client.id);
+        if (liveOn) {
+          // Last in the queue, so the row is removed after any pending update.
+          takenOver = liveWrites.then(() => endLiveCall(deps.pool, meta.callId)).catch((err: unknown) => {
+            liveLog("end")(err);
+            return null;
+          });
+        }
+      },
       lookupMemory: async (e164) => {
         if (deps.isTest) return undefined;
         return lookupMemory(deps.pool, deps.client.id, e164);
@@ -310,6 +366,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
                 dualcontrolSynced: lead.rows[0]?.dualcontrol_status === "sent",
                 startedAt: openedAt,
                 durationSeconds: durationSeconds(openedAt, endedAt),
+                takenOverAt: await takenOver,
               }).catch((err: unknown) => {
                 console.error(`[call ${meta.callId}] could not store the companion transcript`, err);
               });
@@ -370,59 +427,6 @@ async function lookupMemory(pool: pg.Pool, clientId: string, e164: string): Prom
   if (!row) return undefined;
   const calledAt = row.last_call_at instanceof Date ? row.last_call_at.toISOString() : String(row.last_call_at);
   return { name: row.name, calledAt };
-}
-
-async function transferToSchool(
-  callId: string,
-  deps: ClientSessionDeps,
-  args: Record<string, unknown>,
-  now: Date,
-  fetchImpl: typeof fetch,
-): Promise<Record<string, unknown>> {
-  const office = clientOfficeOpen(now, deps.facts, receptionistConfig.bankHolidaysEnabled, deps.client.availability_override);
-  if (!office.open) {
-    return {
-      ok: false,
-      transferred: false,
-      error: "out_of_hours",
-      message_for_caller: office.bankHoliday
-        ? "The office is closed for a bank holiday. Do not transfer. Explain that the office is closed and offer to take a message or book a callback."
-        : "The office is closed. Do not transfer. Explain that the office is closed and offer to take a message or book a callback.",
-    };
-  }
-  const target = deps.client.transfer_number;
-  if (!target) {
-    return {
-      ok: false,
-      transferred: false,
-      error: "no_transfer_number",
-      message_for_caller: "Apologise and offer to take a message or book a callback instead.",
-    };
-  }
-  void args;
-  const targetUri = `tel:${target}`;
-  const response = await fetchImpl(`https://api.x.ai/v1/realtime/calls/${encodeURIComponent(callId)}/refer`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${config.xaiApiKey()}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ target_uri: targetUri }),
-  });
-  if (response.status === 200) {
-    return {
-      ok: true,
-      transferred: true,
-      message_for_caller: "Transfer completed. You may briefly confirm they are being connected.",
-    };
-  }
-  return {
-    ok: false,
-    transferred: false,
-    status: response.status,
-    message_for_caller:
-      "The transfer did not go through. Apologise, stay on the line, and offer to take a message or book a callback.",
-  };
 }
 
 function leadDetails(args: Record<string, unknown>): Record<string, unknown> {
