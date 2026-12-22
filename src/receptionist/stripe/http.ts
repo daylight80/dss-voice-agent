@@ -62,6 +62,7 @@ export async function handleCheckout(req: express.Request, res: express.Response
     trialDays: receptionistConfig.trialDays,
     trialRequiresCard: receptionistConfig.trialRequiresCard,
     trialMinutes: receptionistConfig.trialMinutes,
+    trialClockStart: receptionistConfig.trialClockStart,
     successUrl: `${base}/amber/welcome?cs={CHECKOUT_SESSION_ID}`,
     cancelUrl,
     allowPromotionCodes: receptionistConfig.stripeAllowPromoCodes,

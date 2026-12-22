@@ -184,7 +184,15 @@ async function checkoutCompleted(
   const price = formatMonthlyPrice(planByKey(plan)?.pricePence ?? 0);
   if (cardTrial) {
     const portal = await billingLink(db, created.id, now);
-    return cardTrialStartMails({ email, link, portal, price, clientId: created.id, grant: grantAddress() });
+    return cardTrialStartMails({
+      email,
+      link,
+      portal,
+      price,
+      clientId: created.id,
+      grant: grantAddress(),
+      goLive: receptionistConfig.trialClockStart === "go_live",
+    });
   }
   const intro = trial
     ? `You are on a ${receptionistConfig.trialDays}-day free trial of Entry. No card has been taken. The trial includes 30 minutes.`
@@ -314,9 +322,10 @@ async function subscriptionDeleted(
     contact_email: string;
     school_name: string | null;
     trial_blocked_reason: string | null;
+    status: string;
   }>(
     `select trial_card_required, trial_converted_at, payment_failed_at, stripe_subscription_id, contact_email, school_name,
-            trial_blocked_reason
+            trial_blocked_reason, status
      from clients where id = $1`,
     [found],
   );
@@ -335,8 +344,8 @@ async function subscriptionDeleted(
     now,
   ]);
   await audit(db, found, "trial_cancelled", { card_backed: true });
-  // A blocked duplicate has already had its own email.
-  if (row.trial_blocked_reason) return [];
+  // A blocked duplicate or a rejected school has already had its own email.
+  if (row.trial_blocked_reason || row.status === "rejected") return [];
   return [
     {
       to: row.contact_email,
@@ -394,6 +403,7 @@ function cardTrialStartMails(input: {
   price: string;
   clientId: string;
   grant: string;
+  goLive: boolean;
 }): ReceptionistMail[] {
   const trialDays = receptionistConfig.trialDays;
   const notices: ReceptionistMail[] = [
@@ -401,7 +411,7 @@ function cardTrialStartMails(input: {
       to: input.email,
       subject: "Your AI Call Assist free trial",
       text: [
-        `Thanks for starting an AI Call Assist free trial. Your card is saved and nothing is charged during the ${trialDays}-day trial, which includes ${receptionistConfig.trialMinutes} minutes.`,
+        `Thanks for starting an AI Call Assist free trial. Your card is saved and nothing is charged during the ${trialDays}-day trial, which includes ${receptionistConfig.trialMinutes} minutes.${input.goLive ? " The trial starts when your number goes live, so set-up time does not use it up." : ""}`,
         input.link
           ? `Use this link to set up your receptionist. It works for 7 days.\n\n${input.link}`
           : "Reply to this email and we will send your set-up link.",
@@ -439,10 +449,11 @@ async function trialWillEnd(db: pg.PoolClient, subscription: Record<string, unkn
     trial_ends_at: Date | null;
     trial_cancelled_at: Date | null;
     trial_converted_at: Date | null;
+    approved_at: Date | null;
     contact_email: string;
     school_name: string | null;
   }>(
-    `select id, plan, trial_card_required, trial_ends_at, trial_cancelled_at, trial_converted_at, contact_email, school_name
+    `select id, plan, trial_card_required, trial_ends_at, trial_cancelled_at, trial_converted_at, approved_at, contact_email, school_name
      from clients
      where ($1 <> '' and stripe_subscription_id = $1) or ($2 <> '' and stripe_customer_id = $2)
      limit 1`,
@@ -451,6 +462,8 @@ async function trialWillEnd(db: pg.PoolClient, subscription: Record<string, unkn
   const row = found.rows[0];
   if (!row) throw new Error("Subscription client is not ready");
   if (!row.trial_card_required || row.trial_cancelled_at || row.trial_converted_at) return [];
+  // Under the go-live clock the trial has not really started until the school is approved, so there is nothing to remind about.
+  if (receptionistConfig.trialClockStart === "go_live" && !row.approved_at) return [];
   const already = await db.query("select 1 from audit_log where client_id = $1 and action = 'trial_reminder'", [row.id]);
   if ((already.rowCount ?? 0) > 0) return [];
   await audit(db, row.id, "trial_reminder", { source: "stripe" });

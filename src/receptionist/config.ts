@@ -175,6 +175,10 @@ export const receptionistConfig = {
   get trialMinutes(): number {
     return intEnv("TRIAL_MINUTES", 30, 1, 10_000);
   },
+  /** go_live: the card-backed trial starts when Grant approves the school. checkout: it starts at Checkout. */
+  get trialClockStart(): "go_live" | "checkout" {
+    return process.env.TRIAL_CLOCK_START?.trim().toLowerCase() === "checkout" ? "checkout" : "go_live";
+  },
   get trialRequiresCard(): boolean {
     return boolEnv("TRIAL_REQUIRES_CARD", false);
   },
