@@ -23,9 +23,14 @@ export const CHECKOUT_SUBMIT_MESSAGE =
  * Shown on the Stripe payment page for a card-backed free trial. The card is taken now and charged
  * when the trial ends, so the price and the way out are stated here, before the school agrees.
  */
-export function cardTrialSubmitMessage(trialDays: number, trialMinutes: number): string {
+export function cardTrialSubmitMessage(
+  trialDays: number,
+  trialMinutes: number,
+  clockStart: "go_live" | "checkout" = "checkout",
+): string {
   const price = `£${(PLANS.entry.pricePence / 100).toFixed(2)}`;
-  return `${trialDays} days free (up to ${trialMinutes} minutes), then ${price} a month charged to this card. Cancel any time before the trial ends and you pay nothing. No set-up fee. No VAT is added.`;
+  const start = clockStart === "go_live" ? ", starting when your number goes live" : "";
+  return `${trialDays} days free (up to ${trialMinutes} minutes)${start}, then ${price} a month charged to this card. Cancel any time before the trial ends and you pay nothing. No set-up fee. No VAT is added.`;
 }
 
 export type CheckoutLine =
@@ -62,6 +67,7 @@ export function planCheckout(input: {
   /** Collect the card at Checkout and charge it when the trial ends. Only meaningful with `trial`. */
   trialRequiresCard?: boolean;
   trialMinutes?: number;
+  trialClockStart?: "go_live" | "checkout";
   successUrl: string;
   cancelUrl: string;
   allowPromotionCodes: boolean;
@@ -90,7 +96,7 @@ export function planCheckout(input: {
       : {}),
     billingAddressCollection: "auto",
     termsOfService: "required",
-    submitMessage: cardTrial ? cardTrialSubmitMessage(input.trialDays, input.trialMinutes ?? 30) : CHECKOUT_SUBMIT_MESSAGE,
+    submitMessage: cardTrial ? cardTrialSubmitMessage(input.trialDays, input.trialMinutes ?? 30, input.trialClockStart) : CHECKOUT_SUBMIT_MESSAGE,
     allowPromotionCodes: input.allowPromotionCodes,
     automaticTax: false,
   };

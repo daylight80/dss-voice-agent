@@ -176,6 +176,7 @@ test("a repeat trial for the same school is blocked even with a new email", { sk
 test("trial_will_end sends one reminder and the daily job sends none for a card-backed trial", { skip: databaseSkip }, async () => {
   await run(async ({ pool, base, mails, now }) => {
     await postEvent(base, checkout("evt_r1", "cus_r1", "sub_r1", "r@school.test"));
+    await pool.query("update clients set approved_at = now()");
     const event = subscriptionEvent("evt_r2", "customer.subscription.trial_will_end", "sub_r1", "cus_r1", {
       trial_end: ts("2026-06-22T09:00:00.000Z"),
     });

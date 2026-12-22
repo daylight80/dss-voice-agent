@@ -230,3 +230,14 @@ Applies only to Checkout sessions created with `TRIAL_REQUIRES_CARD=true` (metad
 - The "trial minutes used" email for a card-backed trial no longer says to add a card; it says full answering returns when the plan starts. No-card trials keep the old wording.
 - Admin list and client page show the trial type, status, end date (UK date), converted or cancelled-in-trial dates and any blocked reason. No card details.
 - `GET /api/amber/me` gains `plan.trial_ends_at` (ISO string while on a trial, otherwise null). Nothing removed or renamed.
+
+### 15.3 Go-live trial clock (step 4)
+
+`TRIAL_CLOCK_START` is `go_live` (default) or `checkout`. It only affects card-backed trials.
+
+- `go_live`: the 7-day trial starts when Grant approves the school. Checkout still creates the subscription with a 7-day trial; on approval the code sets the Stripe `trial_end` to approval plus `TRIAL_DAYS` (no proration), then stores it in `trial_ends_at` and `trial_started_at` and moves the trial usage period end to match. If Stripe fails, the approval stands, `trial_clock_failed` is audited and Grant is emailed to fix the trial end in Stripe by hand.
+- Not approved yet: the daily job extends the trial end by `TRIAL_DAYS` once it is within two days of ending, so no charge is attempted before the school is live. Each extension is audited (`trial_extended`) and Grant is emailed. A failure is audited and alerted (`trial_extend_failed`). The Stripe reminder email is held back until approval.
+- Rejected: the subscription is cancelled, `trial_cancelled_at` is set, the school is told nothing was charged, and Grant is alerted if the cancel fails. The later Stripe deletion sends no second email.
+- `checkout`: nothing is moved on approval and nothing is extended.
+- The date on the admin page before approval is the placeholder from Checkout, not the real end.
+- With this step merged, `TRIAL_REQUIRES_CARD` can be tried in the Stripe sandbox. Do not enable it in live until the sandbox scenarios pass and Grant says so.

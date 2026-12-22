@@ -40,6 +40,8 @@ export type StripeGateway = {
   createPortalSession(input: { customerId: string; returnUrl: string; configurationId?: string }): Promise<{ url: string }>;
   cancelSubscription(id: string): Promise<void>;
   cancelAtPeriodEnd(id: string): Promise<void>;
+  /** Move the end of a trial. Used by the go-live clock; no proration is created. */
+  setTrialEnd?(id: string, trialEnd: Date): Promise<void>;
 };
 
 /** Charging extra minutes. Used only once OVERAGE_CHARGING_FROM is set. */
@@ -123,6 +125,12 @@ export function createLiveStripeGateway(secretKey: string, fetchImpl?: typeof fe
     },
     async cancelAtPeriodEnd(id) {
       await stripe.subscriptions.update(id, { cancel_at_period_end: true });
+    },
+    async setTrialEnd(id, trialEnd) {
+      await stripe.subscriptions.update(id, {
+        trial_end: Math.floor(trialEnd.getTime() / 1000),
+        proration_behavior: "none",
+      });
     },
     async findOverageItem(customerId, periodId) {
       const found = await stripe.invoiceItems.list({ customer: customerId, limit: 100 });

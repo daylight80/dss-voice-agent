@@ -6,6 +6,8 @@ import { receptionistConfig } from "../config.js";
 import { withTransaction } from "../db/pool.js";
 import { renderGreeting } from "../script/render.js";
 import type { ClientFacts } from "../clients/facts.js";
+import { cancelRejectedTrial, startTrialAtGoLive } from "../stripe/golive.js";
+import type { StripeGateway } from "../stripe/gateway.js";
 import { hashToken, newToken } from "../tokens.js";
 
 export type Check = { name: string; ok: boolean; required: boolean };
@@ -150,7 +152,15 @@ export type ApprovalDecision = "approved" | "changes_requested" | "rejected";
 
 export async function decideApproval(
   pool: pg.Pool,
-  input: { token: string; decision: ApprovalDecision; note: string; key: Buffer; now: Date },
+  input: {
+    token: string;
+    decision: ApprovalDecision;
+    note: string;
+    key: Buffer;
+    now: Date;
+    stripe?: StripeGateway;
+    sendMail?: (message: { to: string; subject: string; text: string }) => Promise<void> | void;
+  },
 ): Promise<{ ok: true; clientId: string } | { ok: false; reason: string }> {
   const found = await pool.query<{ id: string; client_id: string; expires_at: Date; used_at: Date | null }>(
     `select id, client_id, expires_at, used_at from magic_links where token_hash = $1 and purpose = 'approval'`,
@@ -195,6 +205,12 @@ export async function decideApproval(
       [link.client_id, JSON.stringify({ decision: input.decision })],
     );
   });
+  // Card-backed trials only; both are no-ops for every other client and never undo the decision.
+  if (input.decision === "approved") {
+    await startTrialAtGoLive(pool, { clientId: link.client_id, now: input.now, gateway: input.stripe, send: input.sendMail });
+  } else if (input.decision === "rejected") {
+    await cancelRejectedTrial(pool, { clientId: link.client_id, now: input.now, gateway: input.stripe, send: input.sendMail });
+  }
   return { ok: true, clientId: link.client_id };
 }
 

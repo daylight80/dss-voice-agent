@@ -188,7 +188,7 @@ async function start(): Promise<void> {
     const reminder = setInterval(remind, 24 * 60 * 60 * 1000);
     reminder.unref?.();
     const maintain = () => {
-      void runBillingMaintenance(pool).catch((err: unknown) => {
+      void runBillingMaintenance(pool, new Date(), defaultStripeMail, receptionist?.stripe).catch((err: unknown) => {
         console.error("[billing] daily check failed", err instanceof Error ? err.message : "error");
       });
     };

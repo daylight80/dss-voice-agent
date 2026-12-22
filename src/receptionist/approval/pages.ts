@@ -36,6 +36,8 @@ export async function handleApproval(req: express.Request, res: express.Response
     note: String(req.body?.note ?? "").slice(0, 1000),
     key: runtime.encryptionKey,
     now,
+    stripe: runtime.stripe,
+    sendMail: runtime.sendMail,
   });
   if (!result.ok) {
     send(res, 400, "This link cannot be used", `<p>${escapeHtml(result.reason)}</p>`);
