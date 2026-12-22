@@ -221,7 +221,8 @@ async function submitOnboarding(
   clientId: string,
   email: string,
   mobile: string,
-): Promise<{ status: number; html: string }> {
+  extra: { postcode?: string; schoolName?: string } = {},
+): Promise<{ status: number; html: string; reviewStatus: number; reviewHtml: string }> {
   const { token, hash } = newToken();
   await pool.query(
     "insert into magic_links (client_id, purpose, token_hash, expires_at) values ($1, 'onboarding', $2, now() + interval '1 day')",
@@ -240,7 +241,8 @@ async function submitOnboarding(
   const form = new URLSearchParams({
     csrf,
     go: "review",
-    school_name: `Alpha Driving ${email}`.slice(0, 30),
+    school_name: extra.schoolName ?? `Alpha Driving ${email}`.slice(0, 30),
+    ...(extra.postcode === undefined ? { school_postcode: "RH2 0AA" } : extra.postcode ? { school_postcode: extra.postcode } : {}),
     contact_name: "Sam",
     contact_email: email,
     contact_mobile: mobile,
@@ -257,7 +259,7 @@ async function submitOnboarding(
   }
   form.set("closed_saturday", "yes");
   form.set("closed_sunday", "yes");
-  await fetch(`${base}/amber/onboarding`, {
+  const reviewed = await fetch(`${base}/amber/onboarding`, {
     method: "POST",
     headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
     body: form,
@@ -269,5 +271,109 @@ async function submitOnboarding(
     body: new URLSearchParams({ csrf, prices_confirmed: "yes", terms_accepted: "yes" }),
     redirect: "manual",
   });
-  return { status: done.status, html: await done.text() };
+  return { status: done.status, html: await done.text(), reviewStatus: reviewed.status, reviewHtml: await reviewed.text() };
 }
+
+test("checkOnboardingTrial blocks the same school name and postcode area, not a different one", { skip: databaseSkip }, async () => {
+  await withSchema(async (pool) => {
+    const a = await insertClient(pool, { plan: "entry", contactEmail: "a@school.test" });
+    const b = await insertClient(pool, { plan: "entry", contactEmail: "b@school.test" });
+    await recordTrial(pool, { email: "a@school.test", schoolKey: null, websiteDomain: null }, a);
+    await recordTrial(pool, { email: "b@school.test", schoolKey: null, websiteDomain: null }, b);
+
+    assert.equal(await checkOnboardingTrial(pool, a, { name: "Alpha Driving School", postcode: "SM1 4DP" }), undefined);
+    assert.equal((await pool.query("select school_key from trial_history where client_id = $1", [a])).rows[0].school_key, "school:alpha driving school|SM1");
+    // Same school, different spacing, case and street within the same area.
+    assert.equal(await checkOnboardingTrial(pool, b, { name: "ALPHA  driving school", postcode: "sm13xy" }), "school");
+    assert.equal(await checkOnboardingTrial(pool, b, { name: "Alpha Driving School", postcode: "CR0 1AA" }), undefined);
+    assert.equal(await checkOnboardingTrial(pool, b, { name: "Beta Driving School", postcode: "SM1 4DP" }), undefined);
+    // Without a postcode nothing is checked or recorded.
+    assert.equal(await checkOnboardingTrial(pool, a, { name: "Gamma", postcode: undefined }), undefined);
+  });
+});
+
+test("a card-backed trial must give a valid full postcode at set-up, and a school match is blocked", { skip: databaseSkip }, async () => {
+  const saved = [process.env.ADMIN_EMAIL, process.env.PUBLIC_BASE_URL, process.env.WP_THANK_YOU_URL];
+  process.env.WP_THANK_YOU_URL = "https://example.test/thank-you";
+  process.env.ADMIN_EMAIL = "grant@example.test";
+  process.env.PUBLIC_BASE_URL = "https://amber.example.test";
+  try {
+    await withSchema(async (pool) => {
+      const cancelled: string[] = [];
+      const stripe = {
+        async cancelSubscription(id: string) {
+          cancelled.push(id);
+        },
+      } as unknown as StripeGateway;
+      const app = createApp({
+        receptionist: { enabled: true, pool, encryptionKey: testEncryptionKey(), stripe, sendMail: async () => undefined },
+      });
+      const server = app.listen(0, "127.0.0.1");
+      await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+      const address = server.address();
+      const base = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+      try {
+        const cardTrial = async (email: string, subscription: string) => {
+          const id = await insertClient(pool, { plan: "entry", contactEmail: email, contactName: "Sam" });
+          await pool.query("update clients set trial_card_required = true, stripe_subscription_id = $2 where id = $1", [id, subscription]);
+          await recordTrial(pool, { email, schoolKey: null, websiteDomain: null }, id);
+          return id;
+        };
+        const legacy = await insertClient(pool, { plan: "entry", contactEmail: "old@gamma.test", contactName: "Sam" });
+        const noCard = await submitOnboarding(pool, base, legacy, "old@gamma.test", "07700900999", { postcode: "" });
+        assert.equal(noCard.reviewStatus, 303);
+        assert.ok(!noCard.reviewHtml.includes("School postcode"));
+
+        const missing = await cardTrial("m@alpha.test", "sub_m");
+        const none = await submitOnboarding(pool, base, missing, "m@alpha.test", "07700900301", { postcode: "" });
+        assert.equal(none.reviewStatus, 200);
+        assert.match(none.reviewHtml, /School postcode/);
+        assert.match(none.reviewHtml, /full postcode/);
+        assert.equal(none.status, 400);
+        assert.equal((await pool.query("select status from clients where id = $1", [missing])).rows[0].status, "onboarding");
+
+        const bad = await cardTrial("b@alpha.test", "sub_b");
+        const junk = await submitOnboarding(pool, base, bad, "b@alpha.test", "07700900302", { postcode: "SM1" });
+        assert.equal(junk.reviewStatus, 200);
+        assert.match(junk.reviewHtml, /full postcode/);
+
+        const first = await cardTrial("first@alpha.test", "sub_first");
+        const ok = await submitOnboarding(pool, base, first, "first@alpha.test", "07700900303", {
+          postcode: "sm14dp",
+          schoolName: "Alpha Driving School",
+        });
+        assert.equal(ok.reviewStatus, 303);
+        assert.equal(ok.status, 303);
+        assert.equal(cancelled.length, 0);
+
+        const repeat = await cardTrial("again@other.test", "sub_again");
+        const blocked = await submitOnboarding(pool, base, repeat, "again@other.test", "07700900304", {
+          postcode: "SM1 3XY",
+          schoolName: "alpha driving  school",
+        });
+        assert.equal(blocked.status, 200);
+        assert.match(blocked.html, /second free trial is not available/i);
+        assert.deepEqual(cancelled, ["sub_again"]);
+        const row = (await pool.query("select status, trial_blocked_reason from clients where id = $1", [repeat])).rows[0];
+        assert.equal(row.status, "closed");
+        assert.equal(row.trial_blocked_reason, "school");
+
+        // Same name in a different postcode area is a different school.
+        const elsewhere = await cardTrial("else@other.test", "sub_else");
+        const fine = await submitOnboarding(pool, base, elsewhere, "else@other.test", "07700900305", {
+          postcode: "CR0 1AA",
+          schoolName: "Alpha Driving School",
+        });
+        assert.equal(fine.status, 303);
+        assert.equal(cancelled.length, 1);
+      } finally {
+        await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+      }
+    });
+  } finally {
+    for (const [index, name] of ["ADMIN_EMAIL", "PUBLIC_BASE_URL", "WP_THANK_YOU_URL"].entries()) {
+      if (saved[index] === undefined) delete process.env[name];
+      else process.env[name] = saved[index];
+    }
+  }
+});

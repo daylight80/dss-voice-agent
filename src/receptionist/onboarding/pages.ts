@@ -13,7 +13,7 @@ import { blockingChecks, prefillFromFacts, type OnboardingDraft } from "../scan/
 import type { KeptFact } from "../scan/rules.js";
 import { checkScanUrl } from "../scan/url-safety.js";
 import { provisionAndTest } from "../provisioning/resume.js";
-import { cardLink, checkOnboardingTrial, trialHoldLabel } from "../stripe/trial.js";
+import { cardLink, checkOnboardingTrial, normaliseFullPostcode, trialHoldLabel } from "../stripe/trial.js";
 import { escapeHtml, sendAmberPage, type AmberOnboardingStep, type AmberPageOptions } from "../web/html.js";
 import { consumeMagicLink, csrfMatches, csrfToken, readClientSession, writeSessionCookie, type ClientSession } from "./session.js";
 
@@ -32,6 +32,7 @@ type Draft = OnboardingDraft & {
   contact_name?: string;
   contact_email?: string;
   contact_mobile?: string;
+  school_postcode?: string;
   assistant_name?: string;
   uses_dualcontrol?: boolean;
   dualcontrol_key?: string;
@@ -155,6 +156,7 @@ async function details(req: express.Request, res: express.Response, runtime: Rec
     return;
   }
   let errors: Record<string, string> = {};
+  const needsPostcode = await isCardTrial(runtime, session.clientId);
   if (req.method === "POST") {
     if (!csrfMatches(session.csrfSecret, String(req.body?.csrf ?? ""))) {
       send(res, 400, "Please try again", "<p>The form expired. Go back and try again.</p>", { step: "details" });
@@ -173,13 +175,21 @@ async function details(req: express.Request, res: express.Response, runtime: Rec
       const parsed = parseFacts(buildFacts(draft), { reservedNames: receptionistConfig.reservedAssistantNames });
       if (!parsed.ok) errors = parsed.errors;
       if (blockingChecks(draft, confirmed(req.body)).length) errors.checks = "Please check the details we found on your website.";
+      if (needsPostcode && !normaliseFullPostcode(draft.school_postcode)) {
+        errors.school_postcode = "Enter your school's full postcode, for example SM1 4DP.";
+      }
       if (Object.keys(errors).length === 0) {
         res.redirect(303, "/amber/onboarding/review");
         return;
       }
     }
   }
-  send(res, 200, "Your details", formHtml(draft, errors, csrfToken(session.csrfSecret), runtime.now?.() ?? new Date()), { step: "details" });
+  send(res, 200, "Your details", formHtml(draft, errors, csrfToken(session.csrfSecret), runtime.now?.() ?? new Date(), needsPostcode), { step: "details" });
+}
+
+async function isCardTrial(runtime: ReceptionistRuntime, clientId: string): Promise<boolean> {
+  const row = await runtime.pool.query<{ trial_card_required: boolean | null }>("select trial_card_required from clients where id = $1", [clientId]);
+  return row.rows[0]?.trial_card_required === true;
 }
 
 async function review(req: express.Request, res: express.Response, runtime: ReceptionistRuntime, session: ClientSession): Promise<void> {
@@ -246,7 +256,8 @@ async function submit(req: express.Request, res: express.Response, runtime: Rece
     return;
   }
   const parsed = parseFacts(buildFacts(draft), { reservedNames: receptionistConfig.reservedAssistantNames });
-  if (!parsed.ok || blockingChecks(draft, new Set(draft.confirmed ?? [])).length > 0) {
+  const postcodeMissing = (await isCardTrial(runtime, session.clientId)) && !normaliseFullPostcode(draft.school_postcode);
+  if (!parsed.ok || postcodeMissing || blockingChecks(draft, new Set(draft.confirmed ?? [])).length > 0) {
     send(res, 400, "Check these details", `<p>Some details still need attention.</p><p><a href="/amber/onboarding">Change something</a></p>`, { step: "review" });
     return;
   }
@@ -273,7 +284,7 @@ async function submit(req: express.Request, res: express.Response, runtime: Rece
       key ? encryptSecret(key, runtime.encryptionKey) : null,
     ],
   );
-  if (await blockRepeatTrial(runtime, session.clientId, parsed.facts.website_url, parsed.facts.contact_mobile)) {
+  if (await blockRepeatTrial(runtime, session.clientId, parsed.facts.website_url, parsed.facts.contact_mobile, parsed.facts.school_name, draft.school_postcode)) {
     send(
       res,
       200,
@@ -323,6 +334,8 @@ async function blockRepeatTrial(
   clientId: string,
   website: string | undefined,
   mobile: string | undefined,
+  schoolName?: string,
+  postcode?: string,
 ): Promise<boolean> {
   const found = await runtime.pool.query<{
     trial_card_required: boolean;
@@ -332,7 +345,7 @@ async function blockRepeatTrial(
   }>("select trial_card_required, stripe_subscription_id, contact_email, school_name from clients where id = $1", [clientId]);
   const row = found.rows[0];
   if (!row?.trial_card_required) return false;
-  const reason = await checkOnboardingTrial(runtime.pool, clientId, { website, mobile });
+  const reason = await checkOnboardingTrial(runtime.pool, clientId, { website, mobile, name: schoolName, postcode: normaliseFullPostcode(postcode) });
   if (!reason) return false;
 
   let cancelled = false;
@@ -392,7 +405,7 @@ function finishSubmit(res: express.Response): void {
   res.redirect(303, thanks);
 }
 
-function formHtml(draft: Draft, errors: Record<string, string>, token: string, now: Date): string {
+function formHtml(draft: Draft, errors: Record<string, string>, token: string, now: Date, needsPostcode = false): string {
   const greeting = renderGreeting({
     schoolName: draft.school_name || "your school",
     assistantName: draft.assistant_name || "your receptionist",
@@ -426,6 +439,8 @@ function formHtml(draft: Draft, errors: Record<string, string>, token: string, n
     formOpen("/amber/onboarding", token),
     labelled("school_name", "School name", "text", draft.school_name ?? "", true),
     err(errors, "school_name"),
+    needsPostcode ? labelled("school_postcode", "School postcode", "text", draft.school_postcode ?? "", true) : "",
+    needsPostcode ? err(errors, "school_postcode") : "",
     labelled("contact_name", "Your name", "text", draft.contact_name ?? "", true),
     err(errors, "contact_name"),
     labelled("contact_email", "Email", "email", draft.contact_email ?? "", true),
@@ -457,6 +472,7 @@ function formHtml(draft: Draft, errors: Record<string, string>, token: string, n
 
 function applyBody(draft: Draft, body: Record<string, unknown>): void {
   draft.school_name = String(body.school_name ?? "");
+  if (body.school_postcode !== undefined) draft.school_postcode = String(body.school_postcode).trim().slice(0, 12);
   draft.contact_name = String(body.contact_name ?? "");
   draft.contact_email = String(body.contact_email ?? "");
   draft.contact_mobile = String(body.contact_mobile ?? "");

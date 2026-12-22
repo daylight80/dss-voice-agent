@@ -64,10 +64,15 @@ export function normaliseMobile(value: string | null | undefined): string | unde
 export async function checkOnboardingTrial(
   db: pg.Pool | pg.PoolClient,
   clientId: string,
-  input: { website?: string | null; mobile?: string | null },
-): Promise<"website" | "mobile" | undefined> {
+  input: { website?: string | null; mobile?: string | null; name?: string | null; postcode?: string | null },
+): Promise<"website" | "mobile" | "school" | undefined> {
   const domain = websiteDomain(input.website);
   const mobile = normaliseMobile(input.mobile);
+  const key = schoolKey(input.name, input.postcode);
+  if (key) {
+    const other = await db.query("select 1 from trial_history where school_key = $1 and client_id is distinct from $2", [key, clientId]);
+    if ((other.rowCount ?? 0) > 0) return "school";
+  }
   if (domain) {
     const other = await db.query("select 1 from trial_history where website_domain = $1 and client_id is distinct from $2", [domain, clientId]);
     if ((other.rowCount ?? 0) > 0) return "website";
@@ -78,11 +83,19 @@ export async function checkOnboardingTrial(
   }
   await db.query(
     `update trial_history
-     set website_domain = coalesce(website_domain, $2), contact_mobile = coalesce(contact_mobile, $3)
+     set website_domain = coalesce(website_domain, $2), contact_mobile = coalesce(contact_mobile, $3),
+         school_key = coalesce(school_key, $4)
      where client_id = $1`,
-    [clientId, domain ?? null, mobile ?? null],
+    [clientId, domain ?? null, mobile ?? null, key],
   );
   return undefined;
+}
+
+/** A full UK postcode in its usual form, or undefined. Outward areas alone are not accepted here. */
+export function normaliseFullPostcode(value: string | null | undefined): string | undefined {
+  const compact = (value ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const match = compact.match(/^([A-Z]{1,2}\d[A-Z\d]?)(\d[A-Z]{2})$/);
+  return match ? `${match[1]} ${match[2]}` : undefined;
 }
 
 export function cardLink(): string {
