@@ -143,6 +143,7 @@ export async function remindTrials(db: pg.Pool | pg.PoolClient, now: Date): Prom
   const rows = await db.query<{ id: string; contact_email: string; school_name: string | null; trial_ends_at: Date }>(
     `select id, contact_email, school_name, trial_ends_at from clients
      where trial_ends_at > $1 and trial_ends_at <= $2 and trial_lapsed_at is null
+       and trial_card_required = false
        and coalesce(subscription_status, 'trialing') <> 'active'
        and not exists (
          select 1 from audit_log a where a.client_id = clients.id and a.action = 'trial_reminder'
@@ -174,6 +175,7 @@ export async function expireTrials(db: pg.PoolClient, now: Date): Promise<Recept
   const due = await db.query<{ id: string }>(
     `select id from clients
      where trial_ends_at <= $1 and trial_lapsed_at is null and status <> 'closed'
+       and trial_card_required = false
        and coalesce(subscription_status, '') <> 'active'
      for update`,
     [now],
