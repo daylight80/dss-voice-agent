@@ -20,6 +20,8 @@ export type SettingsPatch = {
   live_view_enabled?: unknown;
   takeover_enabled?: unknown;
   callback_nudges_enabled?: unknown;
+  areas?: unknown;
+  prices?: unknown;
 };
 
 export async function applyCompanionSettings(
@@ -133,8 +135,24 @@ export async function applyCompanionSettings(
     else nudges = patch.callback_nudges_enabled;
   }
 
+  let areas: string[] | undefined;
+  if (patch.areas !== undefined) {
+    const checked = checkAreas(patch.areas);
+    if (!checked.ok) errors.areas = checked.error;
+    else areas = checked.areas;
+  }
+
+  let prices: ClientFacts["prices"] | undefined;
+  if (patch.prices !== undefined) {
+    const checked = checkPrices(patch.prices);
+    if (!checked.ok) errors.prices = checked.error;
+    else prices = checked.prices;
+  }
+
   if (Object.keys(errors).length) return { ok: false, errors };
 
+  if (areas) facts.areas = areas;
+  if (prices) facts.prices = prices;
   if (receptionist) {
     facts.assistant_name = receptionist;
   }
@@ -178,6 +196,43 @@ export async function applyCompanionSettings(
     ],
   );
   return { ok: true };
+}
+
+function checkAreas(value: unknown): { ok: true; areas: string[] } | { ok: false; error: string } {
+  if (!Array.isArray(value)) return { ok: false, error: "Areas must be a list." };
+  const areas: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") return { ok: false, error: "Each area must be text." };
+    const area = cleanText(item, 61);
+    if (!area) continue;
+    if (area.length > 60) return { ok: false, error: "Each area can be at most 60 characters." };
+    if (!areas.some((existing) => existing.toLowerCase() === area.toLowerCase())) areas.push(area);
+  }
+  if (areas.length < 1) return { ok: false, error: "Enter at least one area." };
+  if (areas.length > 20) return { ok: false, error: "Enter at most 20 areas." };
+  return { ok: true, areas };
+}
+
+function checkPrices(value: unknown): { ok: true; prices: ClientFacts["prices"] } | { ok: false; error: string } {
+  if (!Array.isArray(value)) return { ok: false, error: "Prices must be a list." };
+  if (value.length > 30) return { ok: false, error: "Enter at most 30 prices." };
+  const prices: ClientFacts["prices"] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return { ok: false, error: "Each price needs a label and an amount in pence." };
+    }
+    const record = item as Record<string, unknown>;
+    const label = cleanText(record.label, 81);
+    const amount = record.amount_pence;
+    if (!label) return { ok: false, error: "Each price needs a label." };
+    if (label.length > 80) return { ok: false, error: "Each price label can be at most 80 characters." };
+    if (typeof amount !== "number" || !Number.isInteger(amount) || amount < 0) {
+      return { ok: false, error: "Each price needs a whole number of pence, not below zero." };
+    }
+    if (amount > 1_000_000) return { ok: false, error: "A price cannot be more than £10,000." };
+    prices.push({ label, amount_pence: amount });
+  }
+  return { ok: true, prices };
 }
 
 function parseOpeningHours(
