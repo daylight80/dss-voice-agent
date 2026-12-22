@@ -13,6 +13,8 @@ export type CallNotificationEmail = {
   summaryBody: string;
   openInAmberUrl: string;
   viewCallUrl: string;
+  /** Optional pupil qualification as label and value pairs. Blank fields are left out by the caller. */
+  qualification?: Array<[string, string]>;
 };
 
 export function renderCallNotificationEmail(input: CallNotificationEmail): { subject: string; text: string; html: string } {
@@ -22,6 +24,7 @@ export function renderCallNotificationEmail(input: CallNotificationEmail): { sub
   const tel = telHref(phone);
   const whatsapp = whatsappHref(phone);
   const subject = `New call received: ${phone}`;
+  const qualification = input.qualification ?? [];
 
   const text = [
     `${receptionist} by Driving School Solutions`,
@@ -39,6 +42,7 @@ export function renderCallNotificationEmail(input: CallNotificationEmail): { sub
     `UK Call Time: ${when.date}, ${when.time} (London)`,
     tel ? `Call: ${tel}` : "",
     whatsapp ? `WhatsApp: ${whatsapp}` : "",
+    ...(qualification.length ? ["", "ABOUT THE PUPIL", ...qualification.map(([label, value]) => `${label}: ${value}`)] : []),
     "",
     "CALL SUMMARY",
     input.summaryHeadline,
@@ -110,7 +114,15 @@ export function renderCallNotificationEmail(input: CallNotificationEmail): { sub
         ${whatsapp ? `<a class="btn whatsapp" href="${escapeHtml(whatsapp)}">WhatsApp</a>` : ""}
       </div>
     </div>
-    <div class="card">
+    ${
+      qualification.length
+        ? `<div class="card">
+      <p class="label" style="color:inherit">ABOUT THE PUPIL</p>
+      ${qualification.map(([label, value]) => `<p class="row"><strong>${escapeHtml(label)}</strong>${escapeHtml(value)}</p>`).join("\n      ")}
+    </div>
+    `
+        : ""
+    }<div class="card">
       <p class="label" style="color:inherit">CALL SUMMARY</p>
       <p class="headline">${escapeHtml(input.summaryHeadline)}</p>
       <p class="muted">${escapeHtml(input.summaryBody)}</p>

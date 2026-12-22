@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { qualificationFields, qualificationLines } from "./qualification.js";
 import type { IncomingCallMeta, JoinOptions } from "../../call-session.js";
 import { joinCall } from "../../call-session.js";
 import type { CallerMemory } from "../../caller-memory.js";
@@ -233,6 +234,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
             summaryBody: `${summaryBits}${note}`.trim(),
             openInAmberUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
             viewCallUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
+            qualification: qualificationLines(details),
           });
           try {
             await handoffLead(deps.pool, {
@@ -250,6 +252,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
                 interest: details.interest,
                 preferredTime: details.preferred_time,
                 message: details.message,
+                qualification: qualificationLines(details),
                 callerNumber,
                 when: now,
                 consent: details.consent_to_contact === true,
@@ -430,13 +433,14 @@ async function lookupMemory(pool: pg.Pool, clientId: string, e164: string): Prom
   return { name: row.name, calledAt };
 }
 
-function leadDetails(args: Record<string, unknown>): Record<string, unknown> {
+export function leadDetails(args: Record<string, unknown>): Record<string, unknown> {
   return {
     ...(clip(args.area, 120) ? { area: clip(args.area, 120) } : {}),
     ...(clip(args.interest, 300) ? { interest: clip(args.interest, 300) } : {}),
     ...(clip(args.preferred_time, 200) ? { preferred_time: clip(args.preferred_time, 200) } : {}),
     ...(clip(args.message, 2000) ? { message: clip(args.message, 2000) } : {}),
     ...(clip(args.notes, 2000) ? { notes: clip(args.notes, 2000) } : {}),
+    ...qualificationFields(args),
     consent_to_contact: args.consent_to_contact === true,
   };
 }
@@ -450,6 +454,7 @@ function leadEmailBody(input: {
   interest?: unknown;
   preferredTime?: unknown;
   message?: unknown;
+  qualification?: Array<[string, string]>;
   callerNumber?: string;
   when: Date;
   consent: boolean;
@@ -463,6 +468,7 @@ function leadEmailBody(input: {
     `What they want: ${textOr(input.interest)}`,
     `Preferred time: ${textOr(input.preferredTime)}`,
     `Message: ${textOr(input.message)}`,
+    ...(input.qualification ?? []).map(([label, value]) => `${label}: ${value}`),
     `Caller number: ${input.callerNumber || "Unknown"}`,
     `Call time (London): ${formatLondonDateTime(input.when).date}, ${formatLondonDateTime(input.when).time}`,
     `Happy to be contacted: ${input.consent ? "Yes" : "No"}`,

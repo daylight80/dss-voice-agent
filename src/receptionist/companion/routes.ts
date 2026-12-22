@@ -1,4 +1,5 @@
 import type express from "express";
+import { qualificationFromDetails } from "../calls/qualification.js";
 import { createRateLimiter } from "../../mirra-guard.js";
 import { getClient } from "../clients/repo.js";
 import { receptionistConfig } from "../config.js";
@@ -190,7 +191,10 @@ async function listCalls(req: express.Request, res: express.Response, runtime: R
   const result = await runtime.pool.query(
     `select id, call_sid, caller_number, callback_number, call_reason, outcome,
             needs_you_headline, needs_you_summary, summary_headline, summary_body,
-            dualcontrol_synced, started_at, duration_seconds, expires_at, lead_label
+            dualcontrol_synced, started_at, duration_seconds, expires_at, lead_label,
+            (select l.details from leads l join calls c on c.id = l.call_id
+              where c.xai_call_id = call_transcripts.call_sid and c.client_id = call_transcripts.client_id
+              order by l.created_at desc limit 1) as lead_details
      from call_transcripts
      where client_id = $1
        and started_at >= $2
@@ -220,7 +224,10 @@ async function callDetail(req: express.Request, res: express.Response, runtime: 
   const result = await runtime.pool.query(
     `select id, call_sid, caller_number, callback_number, call_reason, outcome,
             needs_you_headline, needs_you_summary, summary_headline, summary_body,
-            transcript_turns, dualcontrol_synced, started_at, duration_seconds, expires_at, taken_over_at, lead_label
+            transcript_turns, dualcontrol_synced, started_at, duration_seconds, expires_at, taken_over_at, lead_label,
+            (select l.details from leads l join calls c on c.id = l.call_id
+              where c.xai_call_id = call_transcripts.call_sid and c.client_id = call_transcripts.client_id
+              order by l.created_at desc limit 1) as lead_details
      from call_transcripts
      where id = $1 and client_id = $2 and expires_at > $3`,
     [id, session.clientId, now],
@@ -442,5 +449,6 @@ function publicCall(row: Record<string, unknown>) {
     duration_seconds: row.duration_seconds,
     expires_at: row.expires_at instanceof Date ? row.expires_at.toISOString() : row.expires_at,
     lead_label: row.lead_label ?? "new",
+    qualification: qualificationFromDetails(row.lead_details),
   };
 }
