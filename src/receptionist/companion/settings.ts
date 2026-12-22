@@ -19,6 +19,7 @@ export type SettingsPatch = {
   email_notifications_enabled?: unknown;
   live_view_enabled?: unknown;
   takeover_enabled?: unknown;
+  callback_nudges_enabled?: unknown;
 };
 
 export async function applyCompanionSettings(
@@ -126,6 +127,12 @@ export async function applyCompanionSettings(
     else takeover = patch.takeover_enabled;
   }
 
+  let nudges: boolean | undefined;
+  if (patch.callback_nudges_enabled !== undefined) {
+    if (typeof patch.callback_nudges_enabled !== "boolean") errors.callback_nudges_enabled = "Use true or false.";
+    else nudges = patch.callback_nudges_enabled;
+  }
+
   if (Object.keys(errors).length) return { ok: false, errors };
 
   if (receptionist) {
@@ -146,6 +153,10 @@ export async function applyCompanionSettings(
        email_notifications_enabled = coalesce($10, email_notifications_enabled),
        live_view_enabled = coalesce($12, live_view_enabled),
        takeover_enabled = coalesce($13, takeover_enabled),
+       callback_nudges_enabled_at = case
+         when $14::boolean is null then callback_nudges_enabled_at
+         when $14::boolean then coalesce(callback_nudges_enabled_at, now())
+         else null end,
        facts = $11::jsonb,
        updated_at = now()
      where id = $1`,
@@ -163,6 +174,7 @@ export async function applyCompanionSettings(
       JSON.stringify(parsed.ok ? { ...parsed.facts, ...facts } : facts),
       liveView ?? null,
       takeover ?? null,
+      nudges ?? null,
     ],
   );
   return { ok: true };
