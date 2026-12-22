@@ -24,7 +24,7 @@ export function resetCheckoutLimitsForTests(): void {
 /**
  * GET /amber/checkout?plan=entry|plan200|plan300
  * An anonymous visit creates a Checkout Session and nothing in the database.
- * trial=1 starts the 7-day Entry trial and does not ask for a card.
+ * trial=1 starts the 7-day Entry trial. It asks for a card only when TRIAL_REQUIRES_CARD is on.
  */
 export async function handleCheckout(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
   const planRaw = String(req.query.plan ?? "");
@@ -60,6 +60,8 @@ export async function handleCheckout(req: express.Request, res: express.Response
     priceId,
     trial,
     trialDays: receptionistConfig.trialDays,
+    trialRequiresCard: receptionistConfig.trialRequiresCard,
+    trialMinutes: receptionistConfig.trialMinutes,
     successUrl: `${base}/amber/welcome?cs={CHECKOUT_SESSION_ID}`,
     cancelUrl,
     allowPromotionCodes: receptionistConfig.stripeAllowPromoCodes,

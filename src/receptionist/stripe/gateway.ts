@@ -89,7 +89,9 @@ export function createLiveStripeGateway(secretKey: string, fetchImpl?: typeof fe
                   ? {
                       trial_period_days: input.subscriptionData.trialPeriodDays,
                       trial_settings: {
-                        end_behavior: { missing_payment_method: "pause" as const },
+                        end_behavior: {
+                          missing_payment_method: input.subscriptionData.missingPaymentMethod ?? ("pause" as const),
+                        },
                       },
                     }
                   : {}),
