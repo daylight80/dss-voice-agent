@@ -200,3 +200,13 @@ Off until `OVERAGE_CHARGING_FROM` is set to a date, for example `2027-01-01`. Pe
 - Admin shows each school's minutes not yet charged.
 
 Before setting the date: add `invoice.created` to the Stripe webhook, try a renewal in Stripe test mode with a test clock, and check that the terms tell schools how extra minutes are billed.
+
+## 15. Card-backed free trial (in progress, off by default)
+
+This is built in steps. The first step only changes how Checkout starts a trial. Nothing below is switched on until Grant sets `TRIAL_REQUIRES_CARD=true`, and it must not be switched on until the later steps (webhook handling, the trial reminder, conversion, duplicate checks and the go-live clock) are merged, because until then nothing recognises a card-backed trial after Checkout.
+
+- With `TRIAL_REQUIRES_CARD` unset or `false`, `trial=1` is the no-card Entry trial described in section 2. Nothing changes.
+- With `TRIAL_REQUIRES_CARD=true`, `trial=1` creates an Entry subscription Checkout with `payment_method_collection` set to `always` and `trial_settings.end_behavior.missing_payment_method` set to `cancel`, so a trial can never turn into a charge without a card. The Checkout page states the price after the trial and how to cancel. Trials stay Entry only, whatever plan is in the link.
+- Paid Checkout without `trial=1`, top-ups and the Customer Portal are unchanged.
+- Migration `013_card_trial.sql` adds the columns the later steps use. It stores no card number, brand, last four digits or fingerprint.
+- Stripe sandbox only for now. Nothing is created in live.

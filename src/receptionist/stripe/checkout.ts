@@ -1,4 +1,4 @@
-import type { PlanKey } from "../plans.js";
+import { PLANS, type PlanKey } from "../plans.js";
 import { receptionistConfig } from "../config.js";
 
 export function priceIdFor(plan: PlanKey): string {
@@ -19,6 +19,15 @@ export function planForPriceId(priceId: string): PlanKey | undefined {
 export const CHECKOUT_SUBMIT_MESSAGE =
   "Monthly plan. Cancel any time; your plan runs to the end of the paid month. No refunds for part months. No set-up fee. No VAT is added.";
 
+/**
+ * Shown on the Stripe payment page for a card-backed free trial. The card is taken now and charged
+ * when the trial ends, so the price and the way out are stated here, before the school agrees.
+ */
+export function cardTrialSubmitMessage(trialDays: number, trialMinutes: number): string {
+  const price = `£${(PLANS.entry.pricePence / 100).toFixed(2)}`;
+  return `${trialDays} days free (up to ${trialMinutes} minutes), then ${price} a month charged to this card. Cancel any time before the trial ends and you pay nothing. No set-up fee. No VAT is added.`;
+}
+
 export type CheckoutLine =
   | { price: string; quantity: 1 }
   | { quantity: 1; priceData: { currency: "gbp"; unitAmount: number; productName: string } };
@@ -33,10 +42,11 @@ export type BuiltCheckout = {
   subscriptionData?: {
     metadata: Record<string, string>;
     trialPeriodDays?: number;
-    missingPaymentMethod?: "pause";
+    /** "pause" is the no-card trial. "cancel" is the card-backed trial, which must never convert without a card. */
+    missingPaymentMethod?: "pause" | "cancel";
   };
-  /** Set for a trial so Checkout does not ask for a card. Omitted on a paid plan. */
-  paymentMethodCollection?: "if_required";
+  /** "if_required" is the no-card trial, "always" the card-backed trial. Omitted on a paid plan. */
+  paymentMethodCollection?: "if_required" | "always";
   billingAddressCollection: "auto";
   termsOfService: "required";
   submitMessage: string;
@@ -49,13 +59,18 @@ export function planCheckout(input: {
   priceId: string;
   trial: boolean;
   trialDays: number;
+  /** Collect the card at Checkout and charge it when the trial ends. Only meaningful with `trial`. */
+  trialRequiresCard?: boolean;
+  trialMinutes?: number;
   successUrl: string;
   cancelUrl: string;
   allowPromotionCodes: boolean;
 }): BuiltCheckout {
   const plan: PlanKey = input.trial ? "entry" : input.plan;
+  const cardTrial = input.trial && input.trialRequiresCard === true;
   const metadata: Record<string, string> = { plan };
   if (input.trial) metadata.trial = "true";
+  if (cardTrial) metadata.card_trial = "true";
   return {
     mode: "subscription",
     lineItems: [{ price: input.priceId, quantity: 1 }],
@@ -67,13 +82,15 @@ export function planCheckout(input: {
       ? {
           metadata,
           trialPeriodDays: input.trialDays,
-          missingPaymentMethod: "pause",
+          missingPaymentMethod: cardTrial ? ("cancel" as const) : ("pause" as const),
         }
       : { metadata },
-    ...(input.trial ? { paymentMethodCollection: "if_required" as const } : {}),
+    ...(input.trial
+      ? { paymentMethodCollection: cardTrial ? ("always" as const) : ("if_required" as const) }
+      : {}),
     billingAddressCollection: "auto",
     termsOfService: "required",
-    submitMessage: CHECKOUT_SUBMIT_MESSAGE,
+    submitMessage: cardTrial ? cardTrialSubmitMessage(input.trialDays, input.trialMinutes ?? 30) : CHECKOUT_SUBMIT_MESSAGE,
     allowPromotionCodes: input.allowPromotionCodes,
     automaticTax: false,
   };
