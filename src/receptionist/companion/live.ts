@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { EFFECTIVE_AVAILABILITY_SQL } from "../clients/availability.js";
 import { parseFacts } from "../clients/facts.js";
 import { receptionistConfig } from "../config.js";
 import { transferToSchool } from "../calls/transfer.js";
@@ -156,7 +157,7 @@ async function loadSchool(pool: pg.Pool, clientId: string) {
     transfer_number: string | null;
     availability_override: string;
     takeover_enabled: boolean;
-  }>("select facts, transfer_number, availability_override, takeover_enabled from clients where id = $1", [clientId]);
+  }>(`select facts, transfer_number, ${EFFECTIVE_AVAILABILITY_SQL} as availability_override, takeover_enabled from clients where id = $1`, [clientId]);
   const row = result.rows[0];
   if (!row) return undefined;
   const parsed = parseFacts(row.facts, {
