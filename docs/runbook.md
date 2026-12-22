@@ -40,7 +40,8 @@ Live keys are set only by Grant in Render, and only when he is ready. Developmen
 - [ ] For a trial Checkout Session, the code sets `payment_method_collection` to `if_required` and `subscription_data.trial_settings.end_behavior.missing_payment_method` to `pause`. That matches Stripe's current Checkout guide (checked 15 December 2026): a trial with no card pauses the subscription instead of cancelling it. No extra dashboard product is required for that behaviour. Stripe's own trial-ending reminder emails are optional; Amber sends its own.
 - [ ] Turn on Stripe smart retries and Stripe's dunning emails for a 7-day retry window. Amber keeps answering for those 7 days, then pauses on day 8. The number is held 30 days.
 - [ ] In Settings → Billing → Customer portal, allow customers to cancel at the end of the billing period. Add one optional cancellation-reason question. Copy the configuration id into `STRIPE_PORTAL_CONFIGURATION_ID`. If you leave it unset, Amber uses the account's default portal configuration.
-- [ ] Add a webhook endpoint pointing at `https://<the Render host>/amber/stripe/webhook`, listening for `checkout.session.completed`, `invoice.created`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated` and `customer.subscription.deleted`. Put the signing secret in `STRIPE_WEBHOOK_SECRET`.
+- [ ] Add a webhook endpoint pointing at `https://<the Render host>/amber/stripe/webhook`, listening for `checkout.session.completed`, `invoice.created`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated`, `customer.subscription.deleted` and, for the card-backed trial, `customer.subscription.trial_will_end`. Put the signing secret in `STRIPE_WEBHOOK_SECRET`.
+- [ ] Card-backed free trial (off by default, see section 15): in the sandbox, add `customer.subscription.trial_will_end` to the webhook; confirm in the Customer Portal that a school that cancels during a trial ends with no charge; set `TRIAL_REQUIRES_CARD=true` only on the sandbox service. With it on, a trial Checkout asks for a card (`payment_method_collection=always`) and cancels at the end of the trial if no card is on file (`missing_payment_method=cancel`) instead of pausing. Leave `TRIAL_CLOCK_START` at `go_live` so the trial starts when Grant approves the school. Do not set any of this in live until the sandbox scenarios in section 15.4 pass and Grant says so.
 - [ ] Put the secret key in `STRIPE_SECRET_KEY` (test mode until you are ready for live). The price ids go in `STRIPE_PRICE_ENTRY`, `STRIPE_PRICE_PLAN200` and `STRIPE_PRICE_PLAN300`.
 - [ ] Set `PUBLIC_BASE_URL` to the service address and `WP_PRODUCT_URL` to the product page, so Checkout can send people back to the pricing section.
 - [ ] Leave `STRIPE_ALLOW_PROMO_CODES` unset (default false) unless Formula Jon's pilot needs a discount code.
@@ -99,7 +100,7 @@ The existing route `POST /webhooks/xai/incoming` stays as it is. A lapsed free t
 
 ## 6. What is already decided
 
-Prices £29.99 / £44.99 / £59.99, allowances 100 / 200 / 300 minutes, no VAT, no set-up fee. Paid plans keep answering past the allowance and bill overage at 30p / 25p / 20p, with an optional monthly spending limit. Top-up minutes last 90 days. Trial is 7 days, no card, Entry features, 30 minutes, one per school and email. Numbers are local first (areas that accept any UK address), mobile as fallback, and return to a pool rather than to Twilio. Cancellation is self-serve in the Stripe Customer Portal; the plan runs to the end of the paid month. DualControl posts are for Pro and Franchise schools only. The website scan is in version one. Google Business Profile is stored as a link only.
+Prices £29.99 / £44.99 / £59.99, allowances 100 / 200 / 300 minutes, no VAT, no set-up fee. Paid plans keep answering past the allowance and bill overage at 30p / 25p / 20p, with an optional monthly spending limit. Top-up minutes last 90 days. Trial is 7 days, Entry features, 30 minutes, one per school and email. Today it takes no card. The card-backed trial (section 15) is built but off: it takes a card at sign-up, starts when Grant approves the school, charges £29.99 a month when it ends unless cancelled, and holds a cancelled trial's number for 1 day. Grant confirmed these on 22 December 2026, and that existing no-card trials finish under the old rules. Numbers are local first (areas that accept any UK address), mobile as fallback, and return to a pool rather than to Twilio. Cancellation is self-serve in the Stripe Customer Portal; the plan runs to the end of the paid month. DualControl posts are for Pro and Franchise schools only. The website scan is in version one. Google Business Profile is stored as a link only.
 
 ## 7. Still open (defaults are in code)
 
@@ -162,6 +163,8 @@ To try it end to end in Stripe test mode, after the checklist in section 2:
 
 Overage is still not sent to Stripe.
 
+The card-backed trial is also on this branch behind `TRIAL_REQUIRES_CARD` (default off). With it off, nothing above changes. With it on, step 2's `trial=1` link asks for a card, and step 3's welcome page accepts the card-backed trial in the same way (Stripe reports `no_payment_required` while the trial is running). See section 15 for what each webhook does and section 15.4 for the sandbox scenarios.
+
 The Twilio bundles and the Supabase project are still required before `RECEPTIONIST_ENABLED` is turned on for a real school. They are not required to run the automated tests.
 
 ## 12. Email and the website draft
@@ -201,9 +204,9 @@ Off until `OVERAGE_CHARGING_FROM` is set to a date, for example `2027-01-01`. Pe
 
 Before setting the date: add `invoice.created` to the Stripe webhook, try a renewal in Stripe test mode with a test clock, and check that the terms tell schools how extra minutes are billed.
 
-## 15. Card-backed free trial (in progress, off by default)
+## 15. Card-backed free trial (built, off by default)
 
-This is built in steps. The first step only changes how Checkout starts a trial. Nothing below is switched on until Grant sets `TRIAL_REQUIRES_CARD=true`, and it must not be switched on until the later steps (webhook handling, the trial reminder, conversion, duplicate checks and the go-live clock) are merged, because until then nothing recognises a card-backed trial after Checkout.
+This is a card-backed 7-day trial with automatic billing. Nothing below is on until Grant sets `TRIAL_REQUIRES_CARD=true`, and it is to be tried in the Stripe sandbox first (section 15.4). Sections 15.1 to 15.3 say what each part does.
 
 - With `TRIAL_REQUIRES_CARD` unset or `false`, `trial=1` is the no-card Entry trial described in section 2. Nothing changes.
 - With `TRIAL_REQUIRES_CARD=true`, `trial=1` creates an Entry subscription Checkout with `payment_method_collection` set to `always` and `trial_settings.end_behavior.missing_payment_method` set to `cancel`, so a trial can never turn into a charge without a card. The Checkout page states the price after the trial and how to cancel. Trials stay Entry only, whatever plan is in the link.
@@ -241,3 +244,19 @@ Applies only to Checkout sessions created with `TRIAL_REQUIRES_CARD=true` (metad
 - `checkout`: nothing is moved on approval and nothing is extended.
 - The date on the admin page before approval is the placeholder from Checkout, not the real end.
 - With this step merged, `TRIAL_REQUIRES_CARD` can be tried in the Stripe sandbox. Do not enable it in live until the sandbox scenarios pass and Grant says so.
+
+### 15.4 Sandbox checks before any live use (Grant, with Stripe CLI and test clocks)
+
+Test mode only, on a non-production service, with `TRIAL_REQUIRES_CARD=true`, `PROVISIONING_DRY_RUN=true` and the sandbox webhook secret.
+
+1. Happy path: `/amber/checkout?plan=entry&trial=1` with test card 4242, onboarding, approve the school, trial start email, reminder, charge at trial end, conversion, full allowance, "plan has started" email.
+2. Cancel from the portal before the trial ends: no charge, trial recorded as cancelled, number held for 1 day.
+3. Repeat email blocked at Checkout; repeat school website or mobile blocked at set-up; a returning customer is offered a paid plan with no trial.
+4. Declined card at trial end: 7-day grace, day 8 pause, 30-day hold, paying during the hold resumes.
+5. Same webhook delivered twice: one client, one email, one usage period.
+6. Subscription update before checkout completion: retried by Stripe, then succeeds.
+7. Approve late and reject: trial end moves on approval; an unapproved trial is extended before any charge; rejection cancels with no charge.
+8. `TRIAL_REQUIRES_CARD=false`: the no-card trial behaves as before.
+9. Row level security: `anon` and `authenticated` cannot read any table.
+
+Live cutover (new live prices, a live webhook with `customer.subscription.trial_will_end`, switching Render's Stripe variables) is Grant's call after these pass. The code never creates live Stripe objects.

@@ -5,7 +5,7 @@ import type pg from "pg";
 import { createApp } from "../../src/index.js";
 import type { ReceptionistMail } from "../../src/receptionist/runtime.js";
 import { resetCheckoutLimitsForTests } from "../../src/receptionist/stripe/http.js";
-import type { StripeGateway } from "../../src/receptionist/stripe/gateway.js";
+import type { RetrievedCheckout, StripeGateway } from "../../src/receptionist/stripe/gateway.js";
 import { expireTrials, remindTrials } from "../../src/receptionist/stripe/trial.js";
 import { databaseSkip, withSchema } from "../helpers/receptionist.js";
 
@@ -357,11 +357,37 @@ test("a no-card trial checkout is unchanged", { skip: databaseSkip }, async () =
   });
 });
 
+test("the welcome page accepts a completed card-backed trial and opens onboarding", { skip: databaseSkip }, async () => {
+  await run(async ({ base, stripe }) => {
+    await postEvent(base, checkout("evt_wl", "cus_wl", "sub_wl", "wl@school.test"));
+    stripe.retrieved = {
+      id: "cs_wl",
+      status: "complete",
+      paymentStatus: "no_payment_required",
+      mode: "subscription",
+      customerId: "cus_wl",
+      subscriptionId: "sub_wl",
+      metadata: { plan: "entry", trial: "true", card_trial: "true" },
+      email: "wl@school.test",
+      name: "Sam Taylor",
+      postcode: "SM5 2AB",
+      termsAccepted: true,
+      amountTotal: 0,
+      currency: "gbp",
+    };
+    const welcome = await fetch(`${base}/amber/welcome?cs=cs_wl`, { redirect: "manual" });
+    assert.equal(welcome.status, 302);
+    assert.equal(welcome.headers.get("location"), "/amber/onboarding");
+    assert.match(welcome.headers.get("set-cookie") ?? "", /amber_session=/);
+    assert.equal((await welcome.text()).includes("cs_wl"), false);
+  });
+});
+
 type Ctx = {
   pool: pg.Pool;
   base: string;
   mails: ReceptionistMail[];
-  stripe: StripeGateway & { cancelled: string[] };
+  stripe: StripeGateway & { cancelled: string[]; retrieved?: RetrievedCheckout };
   now: () => Date;
 };
 
@@ -383,13 +409,13 @@ async function run(fn: (ctx: Ctx) => Promise<void>): Promise<void> {
     await withSchema(async (pool) => {
       const mails: ReceptionistMail[] = [];
       const cancelled: string[] = [];
-      const stripe: StripeGateway & { cancelled: string[] } = {
+      const stripe: StripeGateway & { cancelled: string[]; retrieved?: RetrievedCheckout } = {
         cancelled,
         async createCheckoutSession() {
           return { id: "cs_x", url: "https://checkout.stripe.test/x" };
         },
         async retrieveCheckoutSession() {
-          return undefined;
+          return stripe.retrieved;
         },
         async retrieveSubscription(id) {
           return {
@@ -419,6 +445,7 @@ async function run(fn: (ctx: Ctx) => Promise<void>): Promise<void> {
           sendMail: async (message) => {
             mails.push(message);
           },
+          welcomePoll: { attempts: 2, delayMs: 5 },
         },
       });
       const server = app.listen(0, "127.0.0.1");
