@@ -1,3 +1,16 @@
+const QUALIFICATION_PROPERTIES = {
+  transmission: { type: "string", enum: ["manual", "automatic", "either"], description: "Preferred gearbox, only if they said" },
+  postcode: { type: "string", description: "Short UK postcode or outward area, such as SM1 or SM1 4DP, only if they gave it" },
+  provisional_licence: { type: "string", enum: ["yes", "no", "unsure"], description: "Whether they hold a UK provisional licence" },
+  experience: {
+    type: "string",
+    enum: ["beginner", "some_lessons", "nearly_ready", "refresher", "full_licence"],
+    description: "Prior driving experience",
+  },
+  test_date: { type: "string", description: "Booked test date as YYYY-MM-DD, or a short phrase such as March 2027. Leave out if none is booked" },
+  preferred_days: { type: "string", description: "Days or times that suit them, such as weekday evenings" },
+};
+
 /** Tools for a school's receptionist. transfer_call never receives a destination. */
 export const CLIENT_TOOLS = [
   {
@@ -18,6 +31,7 @@ export const CLIENT_TOOLS = [
           description: "True only when the caller agreed to be contacted on this number",
         },
         notes: { type: "string" },
+        ...QUALIFICATION_PROPERTIES,
       },
       required: ["name", "phone", "consent_to_contact"],
     },
@@ -34,6 +48,7 @@ export const CLIENT_TOOLS = [
         preferred_time: { type: "string", description: "When the school should ring back" },
         consent_to_contact: { type: "boolean" },
         notes: { type: "string" },
+        ...QUALIFICATION_PROPERTIES,
       },
       required: ["name", "phone"],
     },

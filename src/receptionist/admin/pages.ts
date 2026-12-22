@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { qualificationLines } from "../calls/qualification.js";
 import { formatPence } from "../plans.js";
 import type express from "express";
 import { createRateLimiter } from "../../mirra-guard.js";
@@ -386,8 +387,8 @@ async function detail(res: express.Response, pool: pg.Pool, clientId: string, cs
     "select field, source_url, confidence from scan_facts where client_id = $1 order by field",
     [clientId],
   );
-  const leads = await pool.query<{ name: string | null; dualcontrol_status: string; emailed_at: Date | null }>(
-    "select name, dualcontrol_status, emailed_at from leads where client_id = $1 order by id desc limit 20",
+  const leads = await pool.query<{ name: string | null; dualcontrol_status: string; emailed_at: Date | null; details: unknown }>(
+    "select name, dualcontrol_status, emailed_at, details from leads where client_id = $1 order by id desc limit 20",
     [clientId],
   );
   const script = await pool.query<{ version: number; greeting: string }>(
@@ -407,7 +408,12 @@ async function detail(res: express.Response, pool: pg.Pool, clientId: string, cs
     .map((fact) => `<li>${escapeHtml(fact.field)} (${escapeHtml(fact.confidence)}) <a href="${escapeHtml(fact.source_url)}">Source</a></li>`)
     .join("");
   const leadList = leads.rows
-    .map((lead) => `<li>${escapeHtml(lead.name || "Caller")} ${escapeHtml(lead.dualcontrol_status)} ${lead.emailed_at ? "emailed" : "not emailed"}</li>`)
+    .map((lead) => {
+      const about = qualificationLines(lead.details)
+        .map(([label, value]) => `${escapeHtml(label)}: ${escapeHtml(value)}`)
+        .join("; ");
+      return `<li>${escapeHtml(lead.name || "Caller")} ${escapeHtml(lead.dualcontrol_status)} ${lead.emailed_at ? "emailed" : "not emailed"}${about ? ` (${about})` : ""}</li>`;
+    })
     .join("");
   const versions = script.rows.map((item) => `<li>Version ${item.version}: ${escapeHtml(item.greeting)}</li>`).join("");
   const dual = row.dualcontrol_linked
