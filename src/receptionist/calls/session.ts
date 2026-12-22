@@ -397,6 +397,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
                   now,
                   clientId: deps.client.id,
                   pool: deps.pool,
+                  cardTrial: deps.client.trial_card_required === true,
                 }).catch((err: unknown) => {
                   console.error(`[call ${meta.callId}] usage email failed`, err instanceof Error ? err.message : "error");
                 });

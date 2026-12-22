@@ -147,6 +147,7 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
       overage_rate_pence: overagePence(row.plan),
       overage_spend_limit_gbp: limitPence == null ? null : limitPence / 100,
       trial: isOnTrial({ trial_ends_at: row.trial_ends_at }, now),
+      trial_ends_at: isOnTrial({ trial_ends_at: row.trial_ends_at }, now) && row.trial_ends_at ? new Date(row.trial_ends_at).toISOString() : null,
     },
     extra_minutes: {
       balance_minutes: topupBalance,

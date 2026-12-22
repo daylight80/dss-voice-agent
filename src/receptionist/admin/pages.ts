@@ -247,9 +247,41 @@ async function act(runtime: ReceptionistRuntime, clientId: string, action: strin
   );
 }
 
+type TrialView = {
+  trial_card_required: boolean;
+  subscription_status: string | null;
+  trial_ends_at: Date | null;
+  trial_started_at: Date | null;
+  trial_converted_at: Date | null;
+  trial_cancelled_at: Date | null;
+  trial_blocked_reason: string | null;
+};
+
+function ukDate(value: Date | null): string {
+  if (!value) return "";
+  return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/London" }).format(new Date(value));
+}
+
+/** One line for the trial. Never includes card details. */
+function trialSummary(row: TrialView): string {
+  const type = row.trial_card_required ? "Card-backed trial" : row.trial_ends_at || row.trial_started_at ? "No-card trial" : "";
+  if (!type) return "";
+  const parts = [type];
+  if (row.subscription_status) parts.push(`status ${row.subscription_status}`);
+  if (row.trial_ends_at) parts.push(`ends ${ukDate(row.trial_ends_at)}`);
+  if (row.trial_converted_at) parts.push(`converted ${ukDate(row.trial_converted_at)}`);
+  if (row.trial_cancelled_at) parts.push(`cancelled during the trial ${ukDate(row.trial_cancelled_at)}`);
+  if (row.trial_blocked_reason) parts.push(`blocked: ${row.trial_blocked_reason}`);
+  return parts.join(", ");
+}
+
 async function list(res: express.Response, runtime: ReceptionistRuntime, csrf: string, notice = ""): Promise<void> {
-  const rows = await runtime.pool.query<{ id: string; school_name: string | null; plan: string; status: string; e164: string | null; used: string }>(
+  const rows = await runtime.pool.query<
+    { id: string; school_name: string | null; plan: string; status: string; e164: string | null; used: string } & TrialView
+  >(
     `select c.id, c.school_name, c.plan::text, c.status::text, n.e164,
+            c.trial_card_required, c.subscription_status, c.trial_ends_at, c.trial_started_at,
+            c.trial_converted_at, c.trial_cancelled_at, c.trial_blocked_reason,
             coalesce((select used_minutes from usage_periods u where u.client_id = c.id order by period_start desc limit 1), 0)::text as used
      from clients c
      left join client_numbers n on n.client_id = c.id and n.status = 'active'
@@ -258,7 +290,7 @@ async function list(res: express.Response, runtime: ReceptionistRuntime, csrf: s
   const items = rows.rows
     .map(
       (row) =>
-        `<li><a href="/amber/admin/clients/${row.id}">${escapeHtml(row.school_name || "Unnamed school")}</a> ${escapeHtml(row.plan)} ${escapeHtml(row.status)} ${escapeHtml(row.e164 || "no number")} ${escapeHtml(row.used)} minutes</li>`,
+        `<li><a href="/amber/admin/clients/${row.id}">${escapeHtml(row.school_name || "Unnamed school")}</a> ${escapeHtml(row.plan)} ${escapeHtml(row.status)} ${escapeHtml(row.e164 || "no number")} ${escapeHtml(row.used)} minutes${trialSummary(row) ? ` (${escapeHtml(trialSummary(row))})` : ""}</li>`,
     )
     .join("");
   send(
@@ -332,8 +364,13 @@ async function poolSection(runtime: ReceptionistRuntime, csrf: string): Promise<
 }
 
 async function detail(res: express.Response, pool: pg.Pool, clientId: string, csrf: string): Promise<void> {
-  const client = await pool.query<{ school_name: string | null; status: string; plan: string; assistant_name: string | null; dualcontrol_linked: boolean }>(
-    `select school_name, status::text, plan::text, assistant_name, dualcontrol_linked from clients where id = $1`,
+  const client = await pool.query<
+    { school_name: string | null; status: string; plan: string; assistant_name: string | null; dualcontrol_linked: boolean } & TrialView
+  >(
+    `select school_name, status::text, plan::text, assistant_name, dualcontrol_linked,
+            trial_card_required, subscription_status, trial_ends_at, trial_started_at,
+            trial_converted_at, trial_cancelled_at, trial_blocked_reason
+     from clients where id = $1`,
     [clientId],
   );
   const row = client.rows[0];
@@ -383,6 +420,7 @@ async function detail(res: express.Response, pool: pg.Pool, clientId: string, cs
     [
       banner(),
       `<p>Status: ${escapeHtml(row.status)}. Plan: ${escapeHtml(row.plan)}. Assistant: ${escapeHtml(row.assistant_name || "")}.</p>`,
+      trialSummary(row) ? `<p>Trial: ${escapeHtml(trialSummary(row))}.</p>` : "",
       `<p>${escapeHtml(dual)}</p>`,
       `<p>Extra minutes not yet charged: ${extraMinutes}, ${escapeHtml(formatPence(extraPence))}.</p>`,
       `<h2>Provisioning</h2><ul>${stepList || "<li>No steps.</li>"}</ul>`,

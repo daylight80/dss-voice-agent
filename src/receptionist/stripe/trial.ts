@@ -47,6 +47,44 @@ export async function recordTrial(db: pg.Pool | pg.PoolClient, identity: TrialId
   );
 }
 
+/** UK mobile as digits with a leading 0, so +44 and 0044 forms match. Undefined if it is too short to use. */
+export function normaliseMobile(value: string | null | undefined): string | undefined {
+  let digits = (value ?? "").replace(/\D/g, "");
+  if (digits.startsWith("0044")) digits = digits.slice(4);
+  else if (digits.startsWith("44")) digits = digits.slice(2);
+  else if (digits.startsWith("0")) digits = digits.slice(1);
+  if (digits.length < 9 || digits.length > 11) return undefined;
+  return `0${digits}`;
+}
+
+/**
+ * At onboarding submit: another school's trial with the same website or mobile blocks this one.
+ * Otherwise the website domain and mobile are recorded on this client's trial_history row.
+ */
+export async function checkOnboardingTrial(
+  db: pg.Pool | pg.PoolClient,
+  clientId: string,
+  input: { website?: string | null; mobile?: string | null },
+): Promise<"website" | "mobile" | undefined> {
+  const domain = websiteDomain(input.website);
+  const mobile = normaliseMobile(input.mobile);
+  if (domain) {
+    const other = await db.query("select 1 from trial_history where website_domain = $1 and client_id is distinct from $2", [domain, clientId]);
+    if ((other.rowCount ?? 0) > 0) return "website";
+  }
+  if (mobile) {
+    const other = await db.query("select 1 from trial_history where contact_mobile = $1 and client_id is distinct from $2", [mobile, clientId]);
+    if ((other.rowCount ?? 0) > 0) return "mobile";
+  }
+  await db.query(
+    `update trial_history
+     set website_domain = coalesce(website_domain, $2), contact_mobile = coalesce(contact_mobile, $3)
+     where client_id = $1`,
+    [clientId, domain ?? null, mobile ?? null],
+  );
+  return undefined;
+}
+
 export function cardLink(): string {
   const base = receptionistConfig.publicBaseUrl;
   return base ? `${base}/amber/checkout?plan=entry` : "";
@@ -247,7 +285,7 @@ function postcodeArea(postcode: string | null | undefined): string | null {
   return match?.[1] ?? null;
 }
 
-function websiteDomain(website: string | null | undefined): string | null {
+export function websiteDomain(website: string | null | undefined): string | null {
   const raw = website?.trim();
   if (!raw) return null;
   try {

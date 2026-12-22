@@ -213,6 +213,7 @@ export async function dispatchUsageAlerts(
     now: Date;
     clientId?: string;
     pool?: pg.Pool;
+    cardTrial?: boolean;
     send?: (message: UsageMail) => Promise<void>;
   },
 ): Promise<void> {
@@ -252,7 +253,17 @@ export async function dispatchUsageAlerts(
       ].join("\n\n"),
     });
   }
-  if (alerts.trialCard) {
+  if (alerts.trialCard && input.cardTrial) {
+    await send({
+      to,
+      subject: `Your AI Call Assist trial minutes have been used`,
+      text: [
+        `${school} has used the ${receptionistConfig.trialMinutes} minutes included in the free trial.`,
+        "AI Call Assist can still take a short message, and will answer in full again when your plan starts at the end of the trial.",
+        "You do not need to do anything. If you want to cancel before the trial ends, use the link in your trial emails.",
+      ].join("\n\n"),
+    });
+  } else if (alerts.trialCard) {
     const card = cardLink();
     await send({
       to,

@@ -222,3 +222,11 @@ Applies only to Checkout sessions created with `TRIAL_REQUIRES_CARD=true` (metad
 - `customer.subscription.deleted` during a trial with no payment: audit `trial_cancelled`, client closed, number held for `TRIAL_NUMBER_HOLD_DAYS` (1 day), then returned by the existing cancellation job.
 - A failed first charge follows the existing 7-day grace, day 8 pause and 30-day hold.
 - Still off by default. Do not turn `TRIAL_REQUIRES_CARD` on until the go-live clock step is merged.
+
+### 15.2 Set-up checks, emails, admin and companion (step 3)
+
+- At `POST /amber/onboarding/submit`, a card-backed trial is checked against other schools' trials by website domain and normalised mobile (`+44`, `0044` and `0` forms match). A match cancels the subscription before it converts, closes the client, stops provisioning, records `trial_blocked_reason`, audits `card_trial_blocked` and emails the school (with the paid-plan link) and Grant. No match records the website domain and mobile on the client's `trial_history` row. No-card trials and paid clients are not checked here.
+- The school name plus postcode area check is not repeated at set-up because the set-up facts hold no postcode. It still runs at Checkout, using the billing postcode.
+- The "trial minutes used" email for a card-backed trial no longer says to add a card; it says full answering returns when the plan starts. No-card trials keep the old wording.
+- Admin list and client page show the trial type, status, end date (UK date), converted or cancelled-in-trial dates and any blocked reason. No card details.
+- `GET /api/amber/me` gains `plan.trial_ends_at` (ISO string while on a trial, otherwise null). Nothing removed or renamed.
