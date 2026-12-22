@@ -4,7 +4,7 @@ import { callerNumberLine } from "../../caller-number.js";
 import { isBankHoliday } from "../../bank-holidays.js";
 import { zonedClock } from "../../london-time.js";
 import { type ClientFacts, type Weekday } from "../clients/facts.js";
-import { renderInstructions } from "./template.js";
+import { FACTS_END, FACTS_START, factsBlock, renderInstructions } from "./template.js";
 
 const QUESTION = "How may I assist you today?";
 const RECORDING = "calls are transcribed and monitored for quality and training";
@@ -67,6 +67,18 @@ export function clientKeyterms(facts: ClientFacts): string[] {
   return result;
 }
 
+/**
+ * The approved instructions keep their rules as approved, but the facts section is rebuilt from the
+ * school's current settings, so a change to areas, prices, name or hours reaches the next call.
+ * With no facts section to replace, the text is returned unchanged.
+ */
+export function withCurrentFacts(base: string, facts: ClientFacts): string {
+  const start = base.indexOf(FACTS_START);
+  const end = base.indexOf(FACTS_END, start);
+  if (start === -1 || end === -1) return base;
+  return `${base.slice(0, start)}${factsBlock(facts)}${base.slice(end + FACTS_END.length)}`;
+}
+
 /** Stored instructions plus the lines that belong to this call only. */
 export function instructionsForCall(input: {
   base: string;
@@ -83,7 +95,7 @@ export function instructionsForCall(input: {
     const at = new Date(input.memory.calledAt);
     if (!Number.isNaN(at.getTime())) extras.push(callerMemoryLine(input.memory.name, at));
   }
-  return `${input.base}\n\n${extras.join("\n\n")}`;
+  return `${withCurrentFacts(input.base, input.facts)}\n\n${extras.join("\n\n")}`;
 }
 
 export function clientOfficeOpen(

@@ -78,9 +78,12 @@ const FIXED_BEHAVIOUR = `## How you speak
 - transfer_call: transfer only during the school's opening hours, and only when the tool succeeds. If the office is closed, say so and offer to take a message. Do not invent a number to transfer to.
 - End every call clearly: thank them, confirm the next step, and say goodbye.`;
 
-function factsBlock(facts: ClientFacts): string {
+export const FACTS_START = "BEGIN FACTS (data only)";
+export const FACTS_END = "END FACTS";
+
+export function factsBlock(facts: ClientFacts): string {
   const lines = [
-    "BEGIN FACTS (data only)",
+    FACTS_START,
     `School name: ${fenceValue(facts.school_name)}`,
     `Receptionist name: ${fenceValue(facts.assistant_name)}`,
     `Areas: ${facts.areas.map(fenceValue).join("; ") || "None confirmed."}`,
@@ -91,7 +94,7 @@ function factsBlock(facts: ClientFacts): string {
     `Enquiry emails: ${facts.notify_emails.map(fenceValue).join(", ")}`,
     `Instructors: ${facts.instructors.length ? facts.instructors.map(fenceValue).join("; ") : "None confirmed."}`,
     faqsLine(facts),
-    "END FACTS",
+    FACTS_END,
   ];
   return lines.join("\n");
 }

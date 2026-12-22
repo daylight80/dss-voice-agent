@@ -111,6 +111,8 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
       status: row.status,
       website_url: row.website_url ?? facts.website_url ?? null,
       gbp_url: row.gbp_url ?? facts.gbp_url ?? null,
+      areas: facts.areas ?? [],
+      prices: facts.prices ?? [],
     },
     receptionist_name: row.assistant_name ?? facts.assistant_name ?? "Amber",
     voice_id: clientVoiceId(row),
