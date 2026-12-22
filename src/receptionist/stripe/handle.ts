@@ -313,8 +313,10 @@ async function subscriptionDeleted(
     stripe_subscription_id: string | null;
     contact_email: string;
     school_name: string | null;
+    trial_blocked_reason: string | null;
   }>(
-    `select trial_card_required, trial_converted_at, payment_failed_at, stripe_subscription_id, contact_email, school_name
+    `select trial_card_required, trial_converted_at, payment_failed_at, stripe_subscription_id, contact_email, school_name,
+            trial_blocked_reason
      from clients where id = $1`,
     [found],
   );
@@ -333,6 +335,8 @@ async function subscriptionDeleted(
     now,
   ]);
   await audit(db, found, "trial_cancelled", { card_backed: true });
+  // A blocked duplicate has already had its own email.
+  if (row.trial_blocked_reason) return [];
   return [
     {
       to: row.contact_email,

@@ -13,6 +13,7 @@ import { blockingChecks, prefillFromFacts, type OnboardingDraft } from "../scan/
 import type { KeptFact } from "../scan/rules.js";
 import { checkScanUrl } from "../scan/url-safety.js";
 import { provisionAndTest } from "../provisioning/resume.js";
+import { cardLink, checkOnboardingTrial, trialHoldLabel } from "../stripe/trial.js";
 import { escapeHtml, sendAmberPage, type AmberOnboardingStep, type AmberPageOptions } from "../web/html.js";
 import { consumeMagicLink, csrfMatches, csrfToken, readClientSession, writeSessionCookie, type ClientSession } from "./session.js";
 
@@ -272,6 +273,21 @@ async function submit(req: express.Request, res: express.Response, runtime: Rece
       key ? encryptSecret(key, runtime.encryptionKey) : null,
     ],
   );
+  if (await blockRepeatTrial(runtime, session.clientId, parsed.facts.website_url, parsed.facts.contact_mobile)) {
+    send(
+      res,
+      200,
+      "A second free trial is not available",
+      [
+        "<p>This school has already had an AI Call Assist free trial, so a second one cannot be started. Your card has not been charged and the trial has been cancelled.</p>",
+        cardLink()
+          ? `<p>You can take a paid plan with no trial: <a href="${escapeHtml(cardLink())}">choose a plan</a>.</p>`
+          : "<p>You can take a paid plan from the pricing page.</p>",
+      ].join(""),
+      { step: "review" },
+    );
+    return;
+  }
   const script = renderClientScript(parsed.facts, runtime.now?.() ?? new Date());
   await insertScriptVersion(runtime.pool, {
     clientId: session.clientId,
@@ -296,6 +312,75 @@ async function submit(req: express.Request, res: express.Response, runtime: Rece
     console.error("[provisioning]", err instanceof Error ? err.message : "error");
   }
   finishSubmit(res);
+}
+
+/**
+ * A card-backed trial only. If another school's trial already used this website or mobile, cancel the
+ * subscription before it converts, stop provisioning, and tell the school and Grant. Returns true if blocked.
+ */
+async function blockRepeatTrial(
+  runtime: ReceptionistRuntime,
+  clientId: string,
+  website: string | undefined,
+  mobile: string | undefined,
+): Promise<boolean> {
+  const found = await runtime.pool.query<{
+    trial_card_required: boolean;
+    stripe_subscription_id: string | null;
+    contact_email: string;
+    school_name: string | null;
+  }>("select trial_card_required, stripe_subscription_id, contact_email, school_name from clients where id = $1", [clientId]);
+  const row = found.rows[0];
+  if (!row?.trial_card_required) return false;
+  const reason = await checkOnboardingTrial(runtime.pool, clientId, { website, mobile });
+  if (!reason) return false;
+
+  let cancelled = false;
+  if (runtime.stripe && row.stripe_subscription_id) {
+    await runtime.stripe.cancelSubscription(row.stripe_subscription_id);
+    cancelled = true;
+  }
+  await runtime.pool.query("update clients set trial_blocked_reason = $2, updated_at = now() where id = $1", [clientId, reason]);
+  await runtime.pool.query(
+    `insert into audit_log (actor, action, client_id, meta) values ('system', 'card_trial_blocked', $1, $2::jsonb)`,
+    [clientId, JSON.stringify({ reason, stage: "onboarding", subscription_cancelled: cancelled })],
+  );
+  try {
+    await transitionClient(runtime.pool, { clientId, to: "closed", actor: "system", meta: { reason: "repeat_trial" } });
+  } catch (err) {
+    console.error("[onboarding]", err instanceof Error ? err.message : "error");
+  }
+  if (runtime.sendMail) {
+    const link = cardLink();
+    const school = row.school_name || "your school";
+    const grant = receptionistConfig.adminFallbackEmail;
+    try {
+      await runtime.sendMail({
+        to: row.contact_email,
+        subject: "AI Call Assist free trial",
+        text: [
+          `This school has already had an AI Call Assist free trial, so a second one cannot be started for ${school}. Your card has not been charged and the trial has been cancelled.`,
+          link ? `You can take a paid plan with no trial here:\n\n${link}` : "You can take a paid plan from the pricing page.",
+        ].join("\n\n"),
+      });
+      if (grant) {
+        await runtime.sendMail({
+          to: grant,
+          subject: "AI Call Assist repeat trial blocked",
+          text: [
+            `A card-backed free trial was blocked at set-up because the ${reason} matches an earlier trial.`,
+            cancelled ? "The subscription was cancelled before any charge." : "The subscription could not be cancelled from here. Please cancel it in Stripe.",
+            `Number hold if one had been assigned: ${trialHoldLabel()}.`,
+            "",
+            `Client: ${clientId}`,
+          ].join("\n"),
+        });
+      }
+    } catch (err) {
+      console.error("[onboarding]", err instanceof Error ? err.message : "error");
+    }
+  }
+  return true;
 }
 
 function finishSubmit(res: express.Response): void {

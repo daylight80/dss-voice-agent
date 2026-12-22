@@ -28,6 +28,7 @@ export type ClientRow = {
   spending_limit_pence: number | null;
   trial_ends_at: Date | null;
   trial_lapsed_at: Date | null;
+  trial_card_required?: boolean;
 };
 
 export type ActiveNumber = {
@@ -84,7 +85,7 @@ export async function getClient(pool: pg.Pool, clientId: string): Promise<Client
             ${EFFECTIVE_AVAILABILITY_SQL} as availability_override, push_notifications_enabled, email_notifications_enabled,
             live_view_enabled, takeover_enabled,
             transfer_number, notify_emails, facts, dualcontrol_linked, retention_days,
-            spending_limit_pence, trial_ends_at, trial_lapsed_at
+            spending_limit_pence, trial_ends_at, trial_lapsed_at, trial_card_required
      from clients where id = $1`,
     [clientId],
   );
