@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { EFFECTIVE_AVAILABILITY_SQL, EFFECTIVE_AVAILABILITY_UNTIL_SQL } from "../clients/availability.js";
 import { parseFacts, type ClientFacts } from "../clients/facts.js";
 import { PLANS, overagePence, topupPricePence, type PlanKey } from "../plans.js";
 import { isOnTrial } from "../calls/usage.js";
@@ -24,6 +25,7 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
     voice: string;
     voice_id: string;
     availability_override: string;
+    availability_until: Date | null;
     push_notifications_enabled: boolean;
     email_notifications_enabled: boolean;
     live_view_enabled: boolean;
@@ -39,7 +41,9 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
     stripe_customer_id: string | null;
   }>(
     `select id, status, plan, school_name, contact_name, contact_email, assistant_name, voice, voice_id,
-            availability_override, push_notifications_enabled, email_notifications_enabled,
+            ${EFFECTIVE_AVAILABILITY_SQL} as availability_override,
+            ${EFFECTIVE_AVAILABILITY_UNTIL_SQL} as availability_until,
+            push_notifications_enabled, email_notifications_enabled,
             live_view_enabled, takeover_enabled, callback_nudges_enabled_at,
             transfer_number, website_url, gbp_url, dualcontrol_linked, spending_limit_pence,
             trial_ends_at, facts, stripe_customer_id
@@ -115,6 +119,7 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
     receptionist_name: row.assistant_name ?? facts.assistant_name ?? "Amber",
     voice_id: clientVoiceId(row),
     availability_override: row.availability_override,
+    availability_until: row.availability_until ? new Date(row.availability_until).toISOString() : null,
     opening_hours: facts.opening_hours ?? null,
     transfer_number: row.transfer_number ?? facts.transfer_number ?? null,
     dualcontrol: {

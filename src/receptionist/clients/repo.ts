@@ -2,6 +2,7 @@ import pg from "pg";
 import { assertSpendingLimitPence, type PlanKey } from "../plans.js";
 import { decryptSecret, encryptSecret } from "../db/crypto.js";
 import type { ClientFacts } from "./facts.js";
+import { EFFECTIVE_AVAILABILITY_SQL } from "./availability.js";
 import type { ClientStatus } from "./state.js";
 
 export type ClientRow = {
@@ -80,7 +81,7 @@ export async function insertClient(
 export async function getClient(pool: pg.Pool, clientId: string): Promise<ClientRow | undefined> {
   const result = await pool.query<ClientRow>(
     `select id, status, plan, school_name, contact_name, contact_email, assistant_name, voice, voice_id,
-            availability_override, push_notifications_enabled, email_notifications_enabled,
+            ${EFFECTIVE_AVAILABILITY_SQL} as availability_override, push_notifications_enabled, email_notifications_enabled,
             live_view_enabled, takeover_enabled,
             transfer_number, notify_emails, facts, dualcontrol_linked, retention_days,
             spending_limit_pence, trial_ends_at, trial_lapsed_at

@@ -1,5 +1,6 @@
 import type pg from "pg";
 import { assistantNameError, cleanText, parseFacts, WEEKDAYS, type ClientFacts, type DayHours } from "../clients/facts.js";
+import { checkAwayUntil, EFFECTIVE_AVAILABILITY_SQL } from "../clients/availability.js";
 import { ownNumbers } from "../clients/repo.js";
 import { checkTransferNumber, transferRejectionMessage } from "../clients/transfer-number.js";
 import { receptionistConfig } from "../config.js";
@@ -12,6 +13,7 @@ export type SettingsPatch = {
   voice_id?: unknown;
   receptionist_name?: unknown;
   availability_override?: unknown;
+  availability_until?: unknown;
   opening_hours?: unknown;
   transfer_number?: unknown;
   overage_spend_limit_gbp?: unknown;
@@ -26,6 +28,7 @@ export async function applyCompanionSettings(
   pool: pg.Pool,
   clientId: string,
   patch: SettingsPatch,
+  now: Date = new Date(),
 ): Promise<{ ok: true } | { ok: false; errors: Record<string, string> }> {
   const errors: Record<string, string> = {};
   const current = await pool.query<{
@@ -33,7 +36,12 @@ export async function applyCompanionSettings(
     transfer_number: string | null;
     facts: unknown;
     voice_id: string;
-  }>("select assistant_name, transfer_number, facts, voice_id from clients where id = $1", [clientId]);
+    availability_override: string;
+  }>(
+    `select assistant_name, transfer_number, facts, voice_id, ${EFFECTIVE_AVAILABILITY_SQL} as availability_override
+     from clients where id = $1`,
+    [clientId],
+  );
   const row = current.rows[0];
   if (!row) return { ok: false, errors: { form: "This school could not be found." } };
 
@@ -63,6 +71,26 @@ export async function applyCompanionSettings(
     if (!isAvailabilityOverride(value)) {
       errors.availability_override = "Choose answering, on_lesson or out_of_hours.";
     } else availability = value;
+  }
+
+  // An end time goes with the setting it belongs to. A new setting without one clears any old end time,
+  // and Answering never has one.
+  let untilTouched = false;
+  let until: Date | null = null;
+  const resultingAvailability = availability ?? row.availability_override;
+  if (patch.availability_override !== undefined || patch.availability_until !== undefined) {
+    if (patch.availability_until !== undefined && patch.availability_until !== null && resultingAvailability !== "answering") {
+      const checked = checkAwayUntil(patch.availability_until, now);
+      if (!checked.ok) errors.availability_until = checked.error;
+      else until = checked.at;
+    } else if (
+      patch.availability_until !== undefined &&
+      patch.availability_until !== null &&
+      patch.availability_override === undefined
+    ) {
+      errors.availability_until = "Choose On a lesson or Out of hours first.";
+    }
+    untilTouched = !errors.availability_until;
   }
 
   let hours: ClientFacts["opening_hours"] | undefined;
@@ -153,6 +181,7 @@ export async function applyCompanionSettings(
        email_notifications_enabled = coalesce($10, email_notifications_enabled),
        live_view_enabled = coalesce($12, live_view_enabled),
        takeover_enabled = coalesce($13, takeover_enabled),
+       availability_until = case when $15::boolean then $16::timestamptz else availability_until end,
        callback_nudges_enabled_at = case
          when $14::boolean is null then callback_nudges_enabled_at
          when $14::boolean then coalesce(callback_nudges_enabled_at, now())
@@ -175,6 +204,8 @@ export async function applyCompanionSettings(
       liveView ?? null,
       takeover ?? null,
       nudges ?? null,
+      untilTouched,
+      until,
     ],
   );
   return { ok: true };
