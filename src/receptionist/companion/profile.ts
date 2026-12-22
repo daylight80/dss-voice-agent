@@ -28,6 +28,7 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
     email_notifications_enabled: boolean;
     live_view_enabled: boolean;
     takeover_enabled: boolean;
+    callback_nudges_enabled_at: Date | null;
     transfer_number: string | null;
     website_url: string | null;
     gbp_url: string | null;
@@ -39,7 +40,7 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
   }>(
     `select id, status, plan, school_name, contact_name, contact_email, assistant_name, voice, voice_id,
             availability_override, push_notifications_enabled, email_notifications_enabled,
-            live_view_enabled, takeover_enabled,
+            live_view_enabled, takeover_enabled, callback_nudges_enabled_at,
             transfer_number, website_url, gbp_url, dualcontrol_linked, spending_limit_pence,
             trial_ends_at, facts, stripe_customer_id
      from clients where id = $1`,
@@ -123,6 +124,7 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
     notifications: {
       push_notifications_enabled: row.push_notifications_enabled,
       email_notifications_enabled: row.email_notifications_enabled,
+      callback_nudges_enabled: row.callback_nudges_enabled_at != null,
     },
     live_calls: {
       live_view_enabled: row.live_view_enabled,
