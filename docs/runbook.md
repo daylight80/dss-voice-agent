@@ -210,3 +210,15 @@ This is built in steps. The first step only changes how Checkout starts a trial.
 - Paid Checkout without `trial=1`, top-ups and the Customer Portal are unchanged.
 - Migration `013_card_trial.sql` adds the columns the later steps use. It stores no card number, brand, last four digits or fingerprint.
 - Stripe sandbox only for now. Nothing is created in live.
+
+### 15.1 Webhook behaviour for card-backed trials (step 2)
+
+Applies only to Checkout sessions created with `TRIAL_REQUIRES_CARD=true` (metadata `card_trial=true`). No-card trials keep the old handling.
+
+- `checkout.session.completed`: creates one client with `trial_card_required`, `trial_started_at`, status `trialing`, `trial_ends_at` from Stripe, and a trial usage period. A second trial for the same email or school (or any existing client with that email) cancels the new subscription before any charge, audits `card_trial_blocked` (reason only) and emails a link to the paid plan.
+- `invoice.paid` for £0 is the trial start and is not a conversion. The first invoice above £0 sets `trial_converted_at`, opens the paid period with the full allowance and sends "Your AI Call Assist plan has started" once.
+- `customer.subscription.trial_will_end`: one reminder with the end date, price and portal link (audit action `trial_reminder`). The daily trial reminder and the old no-card lapse skip card-backed trials.
+- `customer.subscription.updated`: records `trial_cancelled_at` when a school cancels during the trial (and clears it if withdrawn); records conversion on trialing to active. Client status is never moved illegally.
+- `customer.subscription.deleted` during a trial with no payment: audit `trial_cancelled`, client closed, number held for `TRIAL_NUMBER_HOLD_DAYS` (1 day), then returned by the existing cancellation job.
+- A failed first charge follows the existing 7-day grace, day 8 pause and 30-day hold.
+- Still off by default. Do not turn `TRIAL_REQUIRES_CARD` on until the go-live clock step is merged.

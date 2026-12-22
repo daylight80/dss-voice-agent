@@ -43,7 +43,7 @@ export async function closeSubscription(
   clientId: string,
   subscriptionId: string,
   now: Date,
-  reason: { feedback: string | null; comment: string | null },
+  reason: { feedback: string | null; comment: string | null; holdDays?: number },
 ): Promise<void> {
   const found = await db.query<{ status: ClientStatus; stripe_subscription_id: string | null }>(
     "select status, stripe_subscription_id from clients where id = $1 for update",
@@ -65,7 +65,7 @@ export async function closeSubscription(
   if (canTransition(status, "closed")) {
     await applyTransition(db, { clientId, to: "closed", actor: "system", meta: { reason: "subscription_deleted" } });
   }
-  const until = addDays(now, receptionistConfig.numberPoolHoldDays);
+  const until = addDays(now, reason.holdDays ?? receptionistConfig.numberPoolHoldDays);
   await db.query(
     `update clients set number_hold_until = $2, number_hold_reason = 'cancellation', subscription_status = 'canceled', updated_at = now() where id = $1`,
     [clientId, until],
