@@ -50,8 +50,9 @@ test("request-link is neutral, verify issues a bearer token, and logout revokes 
       assert.deepEqual(await unknown.json(), await known.json());
       assert.equal(mail.length, 1);
       assert.equal(mail[0].to, "sam@alpha.test");
-      const code = mail[0].text.match(/code in the AI Call Assist app: (\d{6})/)?.[1];
+      const code = mail[0].text.match(/code in the AI Call Assist app within 15 minutes: (\d{6})/)?.[1];
       assert.ok(code);
+      assert.ok(!mail[0].text.includes("http"), "the email carries no link");
       const verified = await post(base, "/api/amber/auth/verify", { email: "sam@alpha.test", code });
       assert.equal(verified.status, 200);
       const body = (await verified.json()) as { token: string };

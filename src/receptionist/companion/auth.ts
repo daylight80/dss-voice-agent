@@ -7,7 +7,7 @@ export const COMPANION_SESSION_DAYS = 30;
 
 export type CompanionSession = { id: string; clientId: string };
 
-const NEUTRAL = { ok: true as const, message: "If that email is on an AI Call Assist account, a sign-in link is on its way." };
+const NEUTRAL = { ok: true as const, message: "If that email is on an AI Call Assist account, a sign-in code is on its way." };
 
 export function neutralAuthResponse(): typeof NEUTRAL {
   return NEUTRAL;
