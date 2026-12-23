@@ -32,6 +32,7 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
     takeover_enabled: boolean;
     callback_nudges_enabled_at: Date | null;
     weekly_summary_enabled_at: Date | null;
+    has_password: boolean;
     transfer_number: string | null;
     website_url: string | null;
     gbp_url: string | null;
@@ -47,7 +48,8 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
             push_notifications_enabled, email_notifications_enabled,
             live_view_enabled, takeover_enabled, callback_nudges_enabled_at, weekly_summary_enabled_at,
             transfer_number, website_url, gbp_url, dualcontrol_linked, spending_limit_pence,
-            trial_ends_at, facts, stripe_customer_id
+            trial_ends_at, facts, stripe_customer_id,
+            password_hash is not null as has_password
      from clients where id = $1`,
     [clientId],
   );
@@ -119,6 +121,7 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
       areas: facts.areas ?? [],
       prices: facts.prices ?? [],
     },
+    has_password: row.has_password,
     receptionist_name: row.assistant_name ?? facts.assistant_name ?? "Amber",
     voice_id: clientVoiceId(row),
     availability_override: row.availability_override,

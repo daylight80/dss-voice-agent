@@ -18,6 +18,7 @@ import {
   revokeAppSession,
   type CompanionSession,
 } from "./auth.js";
+import { checkPasswordLogin, passwordProblem, setPassword } from "./password.js";
 import { companionCallUrl } from "./email.js";
 import { getLiveCall, listLiveCalls, takeLiveCall } from "./live.js";
 import { loadCompanionProfile } from "./profile.js";
@@ -29,6 +30,8 @@ let linkLimiter = createRateLimiter([
   { windowMs: 60 * 60_000, max: 12 },
 ]);
 let verifyLimiter = createRateLimiter([{ windowMs: 15 * 60_000, max: 10 }]);
+let passwordIpLimiter = createRateLimiter([{ windowMs: 15 * 60_000, max: 20 }]);
+let passwordEmailLimiter = createRateLimiter([{ windowMs: 15 * 60_000, max: 8 }]);
 let apiLimiter = createRateLimiter([{ windowMs: 60_000, max: 60 }]);
 // The app asks about a live call every second or two, so it has its own allowance.
 let liveLimiter = createRateLimiter([{ windowMs: 60_000, max: 150 }]);
@@ -39,6 +42,8 @@ export function resetCompanionLimitsForTests(): void {
     { windowMs: 60 * 60_000, max: 12 },
   ]);
   verifyLimiter = createRateLimiter([{ windowMs: 15 * 60_000, max: 10 }]);
+  passwordIpLimiter = createRateLimiter([{ windowMs: 15 * 60_000, max: 20 }]);
+  passwordEmailLimiter = createRateLimiter([{ windowMs: 15 * 60_000, max: 8 }]);
   apiLimiter = createRateLimiter([{ windowMs: 60_000, max: 60 }]);
   liveLimiter = createRateLimiter([{ windowMs: 60_000, max: 150 }]);
 }
@@ -68,6 +73,8 @@ export function mountCompanionApi(router: express.Router, runtime?: Receptionist
 
   router.post("/api/amber/auth/request-link", (req, res) => guard(res, () => requestLink(req, res, runtime!)));
   router.post("/api/amber/auth/verify", (req, res) => guard(res, () => verify(req, res, runtime!)));
+  router.post("/api/amber/auth/password-login", (req, res) => guard(res, () => passwordLogin(req, res, runtime!)));
+  router.post("/api/amber/password", (req, res) => guard(res, () => changePassword(req, res, runtime!)));
   router.post("/api/amber/auth/logout", (req, res) => guard(res, () => logout(req, res, runtime!)));
   router.get("/api/amber/me", (req, res) => guard(res, () => me(req, res, runtime!)));
   router.get("/api/amber/calls", (req, res) => guard(res, () => listCalls(req, res, runtime!)));
@@ -154,6 +161,47 @@ async function verify(req: express.Request, res: express.Response, runtime: Rece
     token_type: "Bearer",
     expires_at: session.expiresAt.toISOString(),
   });
+}
+
+async function passwordLogin(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
+  const email = typeof req.body?.email === "string" ? req.body.email.trim() : "";
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  const byIp = passwordIpLimiter.allow(`companion-password:${req.ip || "unknown"}`);
+  const decision = byIp.ok ? passwordEmailLimiter.allow(`companion-password-email:${email.toLowerCase()}`) : byIp;
+  if (!decision.ok) {
+    res.setHeader("Retry-After", String(decision.retryAfterSeconds));
+    res.status(429).json({ error: "Too many attempts. Wait a few minutes, or sign in with an emailed code." });
+    return;
+  }
+  const clientId = await checkPasswordLogin(runtime.pool, email, password);
+  if (!clientId) {
+    res.status(401).json({ error: "That email or password is not right." });
+    return;
+  }
+  const session = await createAppSession(runtime.pool, clientId, runtime.now?.() ?? new Date());
+  res.status(200).json({
+    token: session.token,
+    token_type: "Bearer",
+    expires_at: session.expiresAt.toISOString(),
+  });
+}
+
+async function changePassword(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
+  const session = await requireSession(req, res, runtime);
+  if (!session) return;
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  const problem = passwordProblem(password);
+  if (problem) {
+    res.status(400).json({ error: problem });
+    return;
+  }
+  await setPassword(runtime.pool, {
+    clientId: session.clientId,
+    sessionId: session.id,
+    password,
+    now: runtime.now?.() ?? new Date(),
+  });
+  res.status(200).json({ ok: true });
 }
 
 async function logout(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
