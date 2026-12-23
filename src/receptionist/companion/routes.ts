@@ -105,15 +105,12 @@ async function requestLink(req: express.Request, res: express.Response, runtime:
     const client = await findClientByOwnerEmail(runtime.pool, email);
     if (client) {
       const issued = await issueCompanionLink(runtime.pool, client.id, now);
-      const base = receptionistConfig.publicBaseUrl;
-      const link = `${base}/amber/app/sign-in?t=${encodeURIComponent(issued.token)}`;
       const name = client.assistant_name || "Amber";
       const school = client.school_name || "your school";
       const text = [
         `Sign in to ${name} for ${school}.`,
         "",
-        `Open this link within 15 minutes: ${link}`,
-        `Or enter this code in the AI Call Assist app: ${issued.code}`,
+        `Enter this code in the AI Call Assist app within 15 minutes: ${issued.code}`,
         "",
         "If you did not ask to sign in, you can ignore this email.",
       ].join("\n");
@@ -121,7 +118,7 @@ async function requestLink(req: express.Request, res: express.Response, runtime:
         if (runtime.sendMail) {
           await runtime.sendMail({
             to: client.contact_email,
-            subject: `Your ${name} sign-in link`,
+            subject: `Your ${name} sign-in code`,
             text,
           });
         }
