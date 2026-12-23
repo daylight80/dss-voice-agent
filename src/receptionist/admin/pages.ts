@@ -16,6 +16,7 @@ import { requestCancelAtPeriodEnd } from "../stripe/billing.js";
 import { provisionAndTest } from "../provisioning/resume.js";
 import { liveServices, type ProvisioningDeps } from "../provisioning/run.js";
 import type { TwilioProvider } from "../provisioning/twilio.js";
+import { deleteSchool, deletionConfirmText } from "./delete-school.js";
 import { eraseCaller, purgeExpired } from "./retention.js";
 import { addPoolNumber, canRetirePoolNumber, listPoolNumbers, markPoolAvailable, retirePoolNumber, updatePoolSecret } from "./pool.js";
 import type pg from "pg";
@@ -110,6 +111,15 @@ export async function handleAdmin(req: express.Request, res: express.Response, r
   if (req.method === "POST") {
     if (!csrfMatches(session.csrfSecret, String(req.body?.csrf ?? ""))) {
       send(res, 400, "Please try again", "<p>The form expired.</p>");
+      return;
+    }
+    if (req.body?.action === "delete_school") {
+      const deleted = await deleteSchool(runtime.pool, { clientId, confirm: String(req.body?.confirm ?? ""), actor: "grant" });
+      if (!deleted.ok) {
+        send(res, 400, "School not deleted", `<p>${escapeHtml(deleted.error)}</p><p><a href="/amber/admin">Back to admin</a></p>`);
+        return;
+      }
+      res.redirect(303, `/amber/admin?notice=${encodeURIComponent("The school's data has been deleted.")}`);
       return;
     }
     const poolResult = await actPool(runtime, req.body ?? {});
@@ -366,9 +376,9 @@ async function poolSection(runtime: ReceptionistRuntime, csrf: string): Promise<
 
 async function detail(res: express.Response, pool: pg.Pool, clientId: string, csrf: string): Promise<void> {
   const client = await pool.query<
-    { school_name: string | null; status: string; plan: string; assistant_name: string | null; dualcontrol_linked: boolean } & TrialView
+    { school_name: string | null; contact_email: string; status: string; plan: string; assistant_name: string | null; dualcontrol_linked: boolean } & TrialView
   >(
-    `select school_name, status::text, plan::text, assistant_name, dualcontrol_linked,
+    `select school_name, contact_email, status::text, plan::text, assistant_name, dualcontrol_linked,
             trial_card_required, subscription_status, trial_ends_at, trial_started_at,
             trial_converted_at, trial_cancelled_at, trial_blocked_reason
      from clients where id = $1`,
@@ -451,6 +461,15 @@ async function detail(res: express.Response, pool: pg.Pool, clientId: string, cs
       `<label for="assistant">Receptionist name</label>`,
       `<input id="assistant" name="value" value="${escapeHtml(row.assistant_name || "Amber")}">`,
       `<button type="submit">Save and re-render</button>`,
+      END("form"),
+      `<h2>Delete school</h2>`,
+      `<p>This cannot be undone. Cancel the plan in Stripe first. Billing records and the free trial email are kept.</p>`,
+      `<form method="post" action="/amber/admin/clients/${clientId}">`,
+      `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`,
+      `<input type="hidden" name="action" value="delete_school">`,
+      `<label for="confirm-delete">Type ${escapeHtml(deletionConfirmText(row))} to confirm</label>`,
+      `<input id="confirm-delete" name="confirm" autocomplete="off">`,
+      `<button type="submit">Delete school</button>`,
       END("form"),
     ].join(""),
   );
