@@ -90,3 +90,14 @@ test("services can be edited, and a scan only suggests additions that the school
     }
   });
 });
+
+test("Aurora can be stored as a school's voice and stays in step", { skip: databaseSkip }, async () => {
+  await withSchema(async (pool) => {
+    const id = await insertClient(pool, { plan: "entry", contactEmail: "sam@alpha.test" });
+    const row = await pool.query<{ voice: string; voice_id: string }>(
+      "update clients set voice_id = 'aurora' where id = $1 returning voice, voice_id",
+      [id],
+    );
+    assert.deepEqual(row.rows[0], { voice: "aurora", voice_id: "aurora" });
+  });
+});

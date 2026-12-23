@@ -59,7 +59,7 @@ export async function applyCompanionSettings(
   let voiceId: string | undefined;
   if (patch.voice_id !== undefined) {
     const value = typeof patch.voice_id === "string" ? patch.voice_id.trim().toLowerCase() : "";
-    if (!isVoiceId(value)) errors.voice_id = "Choose eve, sal, rex, leo or ara.";
+    if (!isVoiceId(value)) errors.voice_id = "Choose eve, sal, rex, leo, ara or aurora.";
     else voiceId = value;
   }
 
