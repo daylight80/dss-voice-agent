@@ -31,6 +31,7 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
     live_view_enabled: boolean;
     takeover_enabled: boolean;
     callback_nudges_enabled_at: Date | null;
+    weekly_summary_enabled_at: Date | null;
     transfer_number: string | null;
     website_url: string | null;
     gbp_url: string | null;
@@ -44,7 +45,7 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
             ${EFFECTIVE_AVAILABILITY_SQL} as availability_override,
             ${EFFECTIVE_AVAILABILITY_UNTIL_SQL} as availability_until,
             push_notifications_enabled, email_notifications_enabled,
-            live_view_enabled, takeover_enabled, callback_nudges_enabled_at,
+            live_view_enabled, takeover_enabled, callback_nudges_enabled_at, weekly_summary_enabled_at,
             transfer_number, website_url, gbp_url, dualcontrol_linked, spending_limit_pence,
             trial_ends_at, facts, stripe_customer_id
      from clients where id = $1`,
@@ -132,6 +133,7 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
       push_notifications_enabled: row.push_notifications_enabled,
       email_notifications_enabled: row.email_notifications_enabled,
       callback_nudges_enabled: row.callback_nudges_enabled_at != null,
+      weekly_summary_enabled: row.weekly_summary_enabled_at != null,
     },
     live_calls: {
       live_view_enabled: row.live_view_enabled,

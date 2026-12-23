@@ -22,6 +22,7 @@ export type SettingsPatch = {
   live_view_enabled?: unknown;
   takeover_enabled?: unknown;
   callback_nudges_enabled?: unknown;
+  weekly_summary_enabled?: unknown;
   areas?: unknown;
   prices?: unknown;
 };
@@ -163,6 +164,12 @@ export async function applyCompanionSettings(
     else nudges = patch.callback_nudges_enabled;
   }
 
+  let weekly: boolean | undefined;
+  if (patch.weekly_summary_enabled !== undefined) {
+    if (typeof patch.weekly_summary_enabled !== "boolean") errors.weekly_summary_enabled = "Use true or false.";
+    else weekly = patch.weekly_summary_enabled;
+  }
+
   let areas: string[] | undefined;
   if (patch.areas !== undefined) {
     const checked = checkAreas(patch.areas);
@@ -204,6 +211,10 @@ export async function applyCompanionSettings(
          when $14::boolean is null then callback_nudges_enabled_at
          when $14::boolean then coalesce(callback_nudges_enabled_at, now())
          else null end,
+       weekly_summary_enabled_at = case
+         when $17::boolean is null then weekly_summary_enabled_at
+         when $17::boolean then coalesce(weekly_summary_enabled_at, now())
+         else null end,
        facts = $11::jsonb,
        updated_at = now()
      where id = $1`,
@@ -224,6 +235,7 @@ export async function applyCompanionSettings(
       nudges ?? null,
       untilTouched,
       until,
+      weekly ?? null,
     ],
   );
   return { ok: true };
