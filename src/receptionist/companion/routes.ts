@@ -19,6 +19,7 @@ import {
   type CompanionSession,
 } from "./auth.js";
 import { checkPasswordLogin, passwordProblem, setPassword } from "./password.js";
+import { readAppScan, startAppScan } from "./scan.js";
 import { companionCallUrl } from "./email.js";
 import { getLiveCall, listLiveCalls, takeLiveCall } from "./live.js";
 import { loadCompanionProfile } from "./profile.js";
@@ -83,6 +84,8 @@ export function mountCompanionApi(router: express.Router, runtime?: Receptionist
   router.patch("/api/amber/settings", (req, res) => guard(res, () => patchSettings(req, res, runtime!)));
   router.get("/amber/weekly-summary/off", (req, res) => guard(res, () => weeklySummaryOff(req, res, runtime!)));
   router.post("/amber/weekly-summary/off", (req, res) => guard(res, () => weeklySummaryOff(req, res, runtime!)));
+  router.post("/api/amber/scan", (req, res) => guard(res, () => startScan(req, res, runtime!)));
+  router.get("/api/amber/scan/:id", (req, res) => guard(res, () => scanResult(req, res, runtime!)));
   router.get("/api/amber/live", (req, res) => guard(res, () => liveList(req, res, runtime!)));
   router.get("/api/amber/live/:callSid", (req, res) => guard(res, () => liveDetail(req, res, runtime!)));
   router.post("/api/amber/live/:callSid/take", (req, res) => guard(res, () => liveTake(req, res, runtime!)));
@@ -199,6 +202,29 @@ async function changePassword(req: express.Request, res: express.Response, runti
     now: runtime.now?.() ?? new Date(),
   });
   res.status(200).json({ ok: true });
+}
+
+async function startScan(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
+  const session = await requireSession(req, res, runtime);
+  if (!session) return;
+  const started = await startAppScan(runtime.pool, session.clientId, runtime.now?.() ?? new Date(), runtime.scan);
+  if (!started.ok) {
+    res.status(started.status).json({ error: started.error });
+    return;
+  }
+  res.status(202).json({ scan_id: started.scanId });
+}
+
+async function scanResult(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
+  const session = await requireSession(req, res, runtime);
+  if (!session) return;
+  const id = String(req.params.id ?? "");
+  const found = /^[0-9a-f-]{36}$/i.test(id) ? await readAppScan(runtime.pool, session.clientId, id) : undefined;
+  if (!found) {
+    res.status(404).json({ error: "not found" });
+    return;
+  }
+  res.status(200).json(found);
 }
 
 async function logout(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
