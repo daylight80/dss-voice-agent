@@ -1,4 +1,4 @@
-export const VOICE_IDS = ["eve", "sal", "rex", "leo", "ara"] as const;
+export const VOICE_IDS = ["eve", "sal", "rex", "leo", "ara", "aurora"] as const;
 export type VoiceId = (typeof VOICE_IDS)[number];
 
 export const AVAILABILITY_OVERRIDES = ["answering", "on_lesson", "out_of_hours"] as const;
