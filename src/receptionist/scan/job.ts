@@ -22,21 +22,29 @@ let active = 0;
 /** Queue a scan. The request returns before the crawl finishes. At most two run at once. */
 export async function enqueueScan(
   pool: pg.Pool,
-  input: { clientId: string; startUrl: string; now?: Date },
+  input: { clientId: string; startUrl: string; now?: Date; source?: "signup" | "app" },
   deps: ScanDeps = {},
 ): Promise<{ id: string; started: boolean; reason?: string }> {
   const now = input.now ?? new Date();
+  const source = input.source ?? "signup";
+  // Sign-up has a lifetime limit; the app has its own, over the last 30 days.
   const count = await pool.query<{ n: number }>(
-    "select count(*)::int as n from scan_runs where client_id = $1",
-    [input.clientId],
+    `select count(*)::int as n from scan_runs
+     where client_id = $1 and source = $2
+       and ($2 = 'signup' or started_at > $3::timestamptz - interval '30 days')`,
+    [input.clientId, source, now],
   );
-  if ((count.rows[0]?.n ?? 0) >= receptionistConfig.scanMaxRunsPerClient) {
+  const limit = source === "app" ? 3 : receptionistConfig.scanMaxRunsPerClient;
+  if ((count.rows[0]?.n ?? 0) >= limit) {
     return { id: "", started: false, reason: "limit" };
   }
-  const purge = new Date(now.getTime() + receptionistConfig.defaultRetentionDays * 24 * 60 * 60 * 1000);
+  // App scans are kept for at least 31 days so the 30-day limit can count them.
+  const days = Math.max(receptionistConfig.defaultRetentionDays, source === "app" ? 31 : 0);
+  const purge = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
   const created = await pool.query<{ id: string }>(
-    `insert into scan_runs (client_id, start_url, status, purge_after) values ($1, $2, 'queued', $3) returning id`,
-    [input.clientId, input.startUrl, purge],
+    `insert into scan_runs (client_id, start_url, status, purge_after, source, started_at)
+     values ($1, $2, 'queued', $3, $4, $5) returning id`,
+    [input.clientId, input.startUrl, purge, source, now],
   );
   const id = created.rows[0].id;
   const job = runWhenFree(pool, id, input.startUrl, deps);

@@ -5,6 +5,7 @@ import { ownNumbers } from "../clients/repo.js";
 import { checkTransferNumber, transferRejectionMessage } from "../clients/transfer-number.js";
 import { receptionistConfig } from "../config.js";
 import { assertSpendingLimitPence, SpendingLimitError } from "../plans.js";
+import { SERVICE_KEYS } from "./scan.js";
 import { isAvailabilityOverride, isVoiceId } from "./voices.js";
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -25,6 +26,7 @@ export type SettingsPatch = {
   weekly_summary_enabled?: unknown;
   areas?: unknown;
   prices?: unknown;
+  services?: unknown;
 };
 
 export async function applyCompanionSettings(
@@ -184,8 +186,28 @@ export async function applyCompanionSettings(
     else prices = checked.prices;
   }
 
+  let lessons: Record<string, unknown> | undefined;
+  if (patch.services !== undefined) {
+    const value = patch.services;
+    if (!value || typeof value !== "object" || Array.isArray(value)) errors.services = "Choose your services.";
+    else {
+      const current = (facts.lesson_types ?? {}) as Record<string, unknown>;
+      const next: Record<string, unknown> = { ...current };
+      for (const [key, on] of Object.entries(value)) {
+        if (!(SERVICE_KEYS as readonly string[]).includes(key) || typeof on !== "boolean") {
+          errors.services = "Choose from the listed services.";
+        } else next[key] = on;
+      }
+      if (!errors.services && !SERVICE_KEYS.some((key) => next[key] === true) && !next.other) {
+        errors.services = "Keep at least one service switched on.";
+      }
+      lessons = next;
+    }
+  }
+
   if (Object.keys(errors).length) return { ok: false, errors };
 
+  if (lessons) facts.lesson_types = lessons;
   if (areas) facts.areas = areas;
   if (prices) facts.prices = prices;
   if (receptionist) {

@@ -1,3 +1,4 @@
+import { appScansLeft, servicesFrom } from "./scan.js";
 import type pg from "pg";
 import { EFFECTIVE_AVAILABILITY_SQL, EFFECTIVE_AVAILABILITY_UNTIL_SQL } from "../clients/availability.js";
 import { parseFacts, type ClientFacts } from "../clients/facts.js";
@@ -120,8 +121,10 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
       gbp_url: row.gbp_url ?? facts.gbp_url ?? null,
       areas: facts.areas ?? [],
       prices: facts.prices ?? [],
+      services: servicesFrom(facts.lesson_types),
     },
     has_password: row.has_password,
+    app_scans_left: await appScansLeft(pool, clientId, now),
     receptionist_name: row.assistant_name ?? facts.assistant_name ?? "Amber",
     voice_id: clientVoiceId(row),
     availability_override: row.availability_override,
