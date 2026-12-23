@@ -349,6 +349,8 @@ export type CallSummaryOptions = {
     callerNumber?: string;
     startedAt: Date;
   }) => { subject: string; text: string; html?: string };
+  /** Runs last, after the record and the email. A failure is logged and changes nothing else. */
+  after?: (record: CallSummaryRecord) => Promise<void>;
   summarise?: (
     input: { transcript: string; details: string; outcome: string; system?: string },
   ) => Promise<{ summary: string; source: "model" | "fallback" }>;
@@ -456,6 +458,12 @@ export async function publishCallSummary(
       console.log(`[call ${input.callId}] call summary email: ${sent.detail}`);
     } catch (err) {
       console.error(`[call ${input.callId}] could not email call summary`, err);
+    }
+
+    try {
+      await options?.after?.(record);
+    } catch (err) {
+      console.error(`[call ${input.callId}] could not copy the call`, err instanceof Error ? err.message : "error");
     }
   } catch (err) {
     console.error(`[call ${input.callId}] call summary failed`, err);

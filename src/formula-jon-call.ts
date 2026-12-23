@@ -41,6 +41,13 @@ export async function handleFormulaJonTool(input: FormulaJonToolInput): Promise<
   }
 }
 
+const copiedToDualControl = new Set<string>();
+
+/** Whether this call's enquiry reached DualControl. Asking also forgets it. */
+export function sentToDualControl(callId: string): boolean {
+  return copiedToDualControl.delete(callId);
+}
+
 export async function hangupFormulaJonCall(callId: string): Promise<void> {
   const res = await fetch(`https://api.x.ai/v1/realtime/calls/${encodeURIComponent(callId)}/hangup`, {
     method: "POST",
@@ -85,6 +92,7 @@ async function saveEnquiry(input: FormulaJonToolInput): Promise<Record<string, u
 
   if (isLessonEnquiry(enquiryType)) {
     record.dualcontrol = await copyLessonEnquiry(input.callId, lessonEnquirySource(input.args, phone));
+    if (record.dualcontrol === "sent") copiedToDualControl.add(input.callId);
   }
 
   const file = await persistRecord(record, FORMULA_JON_LEADS_FILE);

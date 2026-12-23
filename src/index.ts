@@ -22,6 +22,7 @@ import { resumeProvisioning } from "./receptionist/provisioning/resume.js";
 import { defaultStripeMail } from "./receptionist/stripe/handle.js";
 import { canChargeOverage, chargeOverage } from "./receptionist/stripe/overage.js";
 import { startRetentionJob } from "./receptionist/admin/retention.js";
+import { copyFormulaJonCall } from "./receptionist/companion/formula-jon-copy.js";
 import { startNudgeJob } from "./receptionist/companion/nudges.js";
 import { startWeeklySummaryJob } from "./receptionist/companion/weekly-summary.js";
 import type { ReceptionistRuntime } from "./receptionist/runtime.js";
@@ -113,7 +114,13 @@ export function createApp(options?: AppOptions): express.Express {
 
     setImmediate(() => {
       try {
-        joinCall({ callId, from, to });
+        const appAccount = options?.receptionist;
+        joinCall(
+          { callId, from, to },
+          appAccount?.enabled
+            ? { afterFormulaJonCall: (call) => copyFormulaJonCall(appAccount.pool, call) }
+            : undefined,
+        );
       } catch (err) {
         console.error("[webhook] failed to join call", err);
       }
