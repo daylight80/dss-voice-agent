@@ -6,7 +6,12 @@ import { callerNumberFrom, resolveToolPhone } from "./caller-number.js";
 import { lookupCallerMemory, type CallerMemory } from "./caller-memory.js";
 import { buildCallInstructions, buildGreetingInstructions } from "./call-context.js";
 import { TranscriptLog } from "./transcript.js";
-import { publishCallSummary, type CallSummaryOptions, type CapturedTool } from "./call-summary.js";
+import {
+  publishCallSummary,
+  type CallSummaryOptions,
+  type CapturedTool,
+  type CallSummaryRecord,
+} from "./call-summary.js";
 import { officeAssessment } from "./opening-hours.js";
 import { selectVoiceClient, type VoiceClientId } from "./voice-client.js";
 import { buildFormulaJonGreeting, buildFormulaJonInstructions, FORMULA_JON_KEYTERMS, FORMULA_JON_SUMMARY_SYSTEM } from "./formula-jon-prompt.js";
@@ -68,6 +73,8 @@ export type JoinOptions = {
   now?: () => Date;
   /** Test hook. Defaults to a short scan of DATA_DIR that never blocks the greeting. */
   lookupMemory?: (e164: string) => Promise<CallerMemory | undefined>;
+  /** Formula Jon only: copies the finished call elsewhere. */
+  afterFormulaJonCall?: (input: { record: CallSummaryRecord; tools: CapturedTool[]; assistantName: string }) => Promise<void>;
   /** Per-school call. Omitted for Driving School Solutions and Formula Jon. */
   profile?: ClientCallProfile;
 };
@@ -460,7 +467,13 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
               lines: transcript.lines(),
               tools: [...tools],
             },
-            mode === "formula_jon" ? formulaJonSummaryOptions(speakerLabel) : undefined,
+            mode === "formula_jon"
+              ? {
+                  ...formulaJonSummaryOptions(speakerLabel),
+                  after: async (record) =>
+                    options?.afterFormulaJonCall?.({ record, tools: [...tools], assistantName: speakerLabel }),
+                }
+              : undefined,
           );
         } catch (err) {
           console.error(`[call ${meta.callId}] call summary failed`, err);
