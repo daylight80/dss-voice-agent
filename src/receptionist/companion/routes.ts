@@ -1,4 +1,5 @@
 import type express from "express";
+import { weeklySummaryOff } from "./weekly-summary.js";
 import { qualificationFromDetails } from "../calls/qualification.js";
 import { createRateLimiter } from "../../mirra-guard.js";
 import { getClient } from "../clients/repo.js";
@@ -73,6 +74,8 @@ export function mountCompanionApi(router: express.Router, runtime?: Receptionist
   router.get("/api/amber/calls/:id", (req, res) => guard(res, () => callDetail(req, res, runtime!)));
   router.patch("/api/amber/calls/:id/label", (req, res) => guard(res, () => setCallLabel(req, res, runtime!)));
   router.patch("/api/amber/settings", (req, res) => guard(res, () => patchSettings(req, res, runtime!)));
+  router.get("/amber/weekly-summary/off", (req, res) => guard(res, () => weeklySummaryOff(req, res, runtime!)));
+  router.post("/amber/weekly-summary/off", (req, res) => guard(res, () => weeklySummaryOff(req, res, runtime!)));
   router.get("/api/amber/live", (req, res) => guard(res, () => liveList(req, res, runtime!)));
   router.get("/api/amber/live/:callSid", (req, res) => guard(res, () => liveDetail(req, res, runtime!)));
   router.post("/api/amber/live/:callSid/take", (req, res) => guard(res, () => liveTake(req, res, runtime!)));

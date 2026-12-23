@@ -23,6 +23,7 @@ import { defaultStripeMail } from "./receptionist/stripe/handle.js";
 import { canChargeOverage, chargeOverage } from "./receptionist/stripe/overage.js";
 import { startRetentionJob } from "./receptionist/admin/retention.js";
 import { startNudgeJob } from "./receptionist/companion/nudges.js";
+import { startWeeklySummaryJob } from "./receptionist/companion/weekly-summary.js";
 import type { ReceptionistRuntime } from "./receptionist/runtime.js";
 
 export type AppOptions = {
@@ -197,6 +198,7 @@ async function start(): Promise<void> {
     billing.unref?.();
     startRetentionJob(pool);
     startNudgeJob(pool);
+    startWeeklySummaryJob(pool, defaultStripeMail);
     if (!receptionistConfig.provisioningDryRun) {
       const { encryptionKey } = receptionist;
       const resume = () => {
