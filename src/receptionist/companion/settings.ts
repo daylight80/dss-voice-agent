@@ -10,6 +10,7 @@ import {
   isShortNoticePolicy,
   isShortNoticeWeeks,
 } from "../calls/short-notice.js";
+import { coveredPostcodeList, isOutOfAreaPolicy } from "../calls/coverage.js";
 import { SERVICE_KEYS } from "./scan.js";
 import { isAvailabilityOverride, isVoiceId } from "./voices.js";
 
@@ -34,6 +35,8 @@ export type SettingsPatch = {
   services?: unknown;
   short_notice_test_weeks?: unknown;
   short_notice_test_policy?: unknown;
+  covered_postcodes?: unknown;
+  out_of_area_policy?: unknown;
 };
 
 export async function applyCompanionSettings(
@@ -221,7 +224,20 @@ export async function applyCompanionSettings(
     errors.short_notice_test_policy = "Choose allow, assessment_required or decline.";
   }
 
+  let covered: string[] | undefined;
+  if (patch.covered_postcodes !== undefined) {
+    covered = coveredPostcodeList(patch.covered_postcodes);
+    if (!covered) errors.covered_postcodes = "Enter up to 50 postcode districts, such as SM1 or CR0.";
+  }
+  const areaPolicy = patch.out_of_area_policy;
+  if (areaPolicy !== undefined && !isOutOfAreaPolicy(areaPolicy)) {
+    errors.out_of_area_policy = "Choose take_details or polite_decline.";
+  }
+
   if (Object.keys(errors).length) return { ok: false, errors };
+
+  if (covered) facts.covered_postcodes = covered;
+  if (areaPolicy !== undefined) facts.out_of_area_policy = areaPolicy;
 
   if (weeksPatch !== undefined) facts.short_notice_test_weeks = weeksPatch;
   if (policyPatch !== undefined) {

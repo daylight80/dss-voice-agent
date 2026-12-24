@@ -36,6 +36,7 @@ import { releaseClientSlot } from "./concurrency.js";
 import { applyCallUsage, dispatchUsageAlerts, isOnTrial } from "./usage.js";
 import { hangupXaiCall } from "./hangup.js";
 import { CLIENT_TOOLS } from "./tools.js";
+import { isOutOfArea } from "./coverage.js";
 import { isShortNoticeTest } from "./short-notice.js";
 import { isUrgent, urgencyFields, urgentHeadline, urgentPush } from "./urgency.js";
 import { handoffLead } from "../leads/handoff.js";
@@ -188,6 +189,9 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
         const leadType = name === "book_callback" ? "callback" : name === "leave_message" ? "message" : "lead";
         const details = leadDetails(args);
         if (isShortNoticeTest(args, deps.facts, now)) details.short_notice_test = true;
+        const outside = isOutOfArea(args, deps.facts);
+        if (outside !== undefined) details.out_of_area = outside;
+        const declined = outside === true && deps.facts.out_of_area_policy === "polite_decline";
         let callRowId: string | undefined;
         try {
           callRowId = await ensureCall(callerNumber);
@@ -241,6 +245,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
             viewCallUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
             qualification: qualificationLines(details),
             urgent,
+            outOfArea: outside === true,
           });
           try {
             await handoffLead(deps.pool, {
@@ -274,7 +279,8 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
               fetchImpl,
             });
             // Sent whatever the availability setting: an instructor on a lesson still needs this one.
-            if (urgent || outcome === "enquiry" || outcome === "out_of_hours_message") {
+            // A declined out of area call is emailed and listed, but does not buzz the phone.
+            if (urgent || (!declined && (outcome === "enquiry" || outcome === "out_of_hours_message"))) {
               await sendClientPush(
                 deps.pool,
                 deps.client.id,
@@ -299,8 +305,9 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
           ok: true,
           emailed,
           ...(phone ? { phone } : {}),
-          message_for_caller:
-            leadType === "callback"
+          message_for_caller: declined && !isUrgent(args)
+            ? "Saved. The school does not cover that area, so do not promise a callback."
+            : leadType === "callback"
               ? "Callback request saved. Confirm that the school will ring them back."
               : leadType === "message"
                 ? "Message saved. Confirm that the school will receive it."
@@ -336,6 +343,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
               const needs = urgent ? { ...plain, headline: urgentHeadline(callerName) } : plain;
               return renderCallNotificationEmail({
                 urgent,
+                outOfArea: tools.some((tool) => tool.result.ok === true && isOutOfArea(tool.args, deps.facts) === true),
                 receptionistName: assistantName,
                 schoolName,
                 needsYouHeadline: needs.headline,

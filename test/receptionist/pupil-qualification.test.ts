@@ -134,7 +134,7 @@ test("the calls API adds qualification and returns null for old rows", { skip: d
       [
         school,
         call.rows[0].id,
-        JSON.stringify({ consent_to_contact: true, urgency: "urgent_today", short_notice_test: true, call_category: "existing_pupil_urgent", transmission: "automatic", postcode: "SM1 4DP", preferred_days: "<script>x</script>" }),
+        JSON.stringify({ consent_to_contact: true, urgency: "urgent_today", short_notice_test: true, out_of_area: true, call_category: "existing_pupil_urgent", transmission: "automatic", postcode: "SM1 4DP", preferred_days: "<script>x</script>" }),
         new Date("2027-01-01T00:00:00Z"),
       ],
     );
@@ -178,6 +178,20 @@ test("the calls API adds qualification and returns null for old rows", { skip: d
       };
       assert.equal(me.school.short_notice_test_weeks, 6);
       assert.equal(me.school.short_notice_test_policy, "decline");
+
+      const ids = async (query: string) =>
+        ((await (await get(base, `/api/amber/calls${query}`, token)).json()) as { calls: Listed[] }).calls.map((c) => c.id);
+      assert.deepEqual(await ids("?out_of_area=true"), [withLead]);
+      assert.deepEqual(await ids("?out_of_area=false"), [plain]);
+      assert.equal((await ids("")).length, 2);
+      assert.equal((await patch({ covered_postcodes: ["nowhere"] })).status, 400);
+      assert.equal((await patch({ covered_postcodes: ["sm1 4dp", "rh2"], out_of_area_policy: "polite_decline" })).status, 200);
+      const after = (await (await get(base, "/api/amber/me", token)).json()) as {
+        school: { covered_postcodes: string[]; out_of_area_policy: string; short_notice_test_policy: string };
+      };
+      assert.deepEqual(after.school.covered_postcodes, ["SM1", "RH2"]);
+      assert.equal(after.school.out_of_area_policy, "polite_decline");
+      assert.equal(after.school.short_notice_test_policy, "decline");
     } finally {
       await close();
     }

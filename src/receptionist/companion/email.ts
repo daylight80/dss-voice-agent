@@ -17,6 +17,8 @@ export type CallNotificationEmail = {
   qualification?: Array<[string, string]>;
   /** A current pupil with a problem today. */
   urgent?: boolean;
+  /** Their postcode is outside the ones the school covers. */
+  outOfArea?: boolean;
 };
 
 export function renderCallNotificationEmail(input: CallNotificationEmail): { subject: string; text: string; html: string } {
@@ -25,7 +27,8 @@ export function renderCallNotificationEmail(input: CallNotificationEmail): { sub
   const phone = input.phoneNumber.trim() || "Unknown";
   const tel = telHref(phone);
   const whatsapp = whatsappHref(phone);
-  const subject = `${input.urgent ? "[URGENT TODAY] " : ""}New call received: ${phone}`;
+  const subject = `${input.urgent ? "[URGENT TODAY] " : ""}${input.outOfArea ? "[Out of area] " : ""}New call received: ${phone}`;
+  const callReason = input.outOfArea ? `${input.callReason} (out of area)` : input.callReason;
   const needsLabel = input.urgent ? "URGENT TODAY · NEEDS YOU" : "NEEDS YOU · 1";
   const qualification = input.qualification ?? [];
 
@@ -41,7 +44,7 @@ export function renderCallNotificationEmail(input: CallNotificationEmail): { sub
     "",
     "CALL DETAILS",
     `Phone Number: ${phone}`,
-    `Call Reason: ${input.callReason}`,
+    `Call Reason: ${callReason}`,
     `UK Call Time: ${when.date}, ${when.time} (London)`,
     tel ? `Call: ${tel}` : "",
     whatsapp ? `WhatsApp: ${whatsapp}` : "",
@@ -109,7 +112,7 @@ export function renderCallNotificationEmail(input: CallNotificationEmail): { sub
     <div class="card">
       <p class="label" style="color:inherit">CALL DETAILS</p>
       <p class="row"><strong>Phone Number</strong>${escapeHtml(phone)}</p>
-      <p class="row"><strong>Call Reason</strong>${escapeHtml(input.callReason)}</p>
+      <p class="row"><strong>Call Reason</strong>${escapeHtml(callReason)}</p>
       <p class="row"><strong>UK Call Time</strong>${escapeHtml(`${when.date}, ${when.time} (London)`)}</p>
       <p class="row"><strong>Quick Contact</strong></p>
       <div class="actions">

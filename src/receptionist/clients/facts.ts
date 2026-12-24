@@ -5,6 +5,7 @@ import {
   isShortNoticeWeeks,
   type ShortNoticePolicy,
 } from "../calls/short-notice.js";
+import { coveredPostcodeList, isOutOfAreaPolicy, type OutOfAreaPolicy } from "../calls/coverage.js";
 import { checkMobileNumber } from "./contact-details.js";
 import { checkTransferNumber, transferRejectionMessage } from "./transfer-number.js";
 
@@ -94,6 +95,9 @@ export type ClientFacts = {
   /** Tests within this many weeks count as short notice. Null or missing means no limit. */
   short_notice_test_weeks?: number | null;
   short_notice_test_policy?: ShortNoticePolicy;
+  /** Outward postcodes such as SM1. */
+  covered_postcodes?: string[];
+  out_of_area_policy?: OutOfAreaPolicy;
 };
 
 export type FieldErrors = Record<string, string>;
@@ -203,6 +207,10 @@ export function parseFacts(
       ...(isShortNoticePolicy(source.short_notice_test_policy)
         ? { short_notice_test_policy: source.short_notice_test_policy }
         : {}),
+      ...(coveredPostcodeList(source.covered_postcodes)?.length
+        ? { covered_postcodes: coveredPostcodeList(source.covered_postcodes) }
+        : {}),
+      ...(isOutOfAreaPolicy(source.out_of_area_policy) ? { out_of_area_policy: source.out_of_area_policy } : {}),
     },
   };
 }

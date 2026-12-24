@@ -48,6 +48,15 @@ export async function sendDueNudges(
          and c.callback_nudges_enabled_at is not null
          and ct.started_at >= c.callback_nudges_enabled_at
          and c.push_notifications_enabled = true
+         -- No reminder for a caller the school told it could not take on.
+         and not (
+           coalesce(c.facts->>'out_of_area_policy', '') = 'polite_decline'
+           and exists (
+             select 1 from leads l join calls k on k.id = l.call_id
+              where k.xai_call_id = ct.call_sid and k.client_id = ct.client_id
+                and l.details->>'out_of_area' = 'true'
+           )
+         )
        order by ct.started_at
        limit 200
        for update of ct skip locked
