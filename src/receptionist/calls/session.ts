@@ -192,6 +192,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
         const outside = isOutOfArea(args, deps.facts);
         if (outside !== undefined) details.out_of_area = outside;
         const declined = outside === true && deps.facts.out_of_area_policy === "polite_decline";
+        const turnedAway = details.short_notice_test === true && deps.facts.short_notice_test_policy === "decline";
         let callRowId: string | undefined;
         try {
           callRowId = await ensureCall(callerNumber);
@@ -307,6 +308,8 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
           ...(phone ? { phone } : {}),
           message_for_caller: declined && !isUrgent(args)
             ? "Saved. The school does not cover that area, so do not promise a callback."
+            : turnedAway && !isUrgent(args)
+            ? "Saved. The school cannot take on a new pupil with a test this soon, so do not promise a callback. A current pupil will still hear from the school."
             : leadType === "callback"
               ? "Callback request saved. Confirm that the school will ring them back."
               : leadType === "message"
