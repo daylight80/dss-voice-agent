@@ -1,4 +1,4 @@
-import { mapAdiEnquiryToDualControl } from "../../adi-dualcontrol.js";
+import { mapAdiEnquiryToDualControl, type AdiEnquirySource } from "../../adi-dualcontrol.js";
 import { deliverEmail } from "../../notify.js";
 import { receptionistConfig } from "../config.js";
 import { decryptSecret } from "../db/crypto.js";
@@ -30,6 +30,8 @@ export async function handoffLead(
     keyCipher: string | null;
     encryptionKey?: Buffer;
     fetchImpl?: typeof fetch;
+    /** Pupil details for DualControl, beyond the name and number. */
+    enquiry?: AdiEnquirySource;
   },
 ): Promise<void> {
   const addresses = input.recipients.map((item) => item.trim()).filter(Boolean);
@@ -80,6 +82,7 @@ async function postDualControl(input: {
   keyCipher: string | null;
   encryptionKey?: Buffer;
   fetchImpl?: typeof fetch;
+  enquiry?: AdiEnquirySource;
 }): Promise<"sent" | "failed" | "skipped"> {
   if (!input.linked || !input.keyCipher || !input.encryptionKey) return "skipped";
   if (!input.consent || !input.name?.trim() || !input.phone?.trim()) return "skipped";
@@ -90,7 +93,10 @@ async function postDualControl(input: {
     return "failed";
   }
   if (!key) return "skipped";
-  const body = mapAdiEnquiryToDualControl({ name: input.name, phone: input.phone, message: "Phone enquiry" }, "Via AI Call Assist");
+  const body = mapAdiEnquiryToDualControl(
+    { message: "Phone enquiry", ...input.enquiry, name: input.name, phone: input.phone },
+    "Via AI Call Assist",
+  );
   if (!body) return "skipped";
   const base = receptionistConfig.dualControlApiBase.replace(/\/$/, "");
   const fetchImpl = input.fetchImpl ?? fetch;

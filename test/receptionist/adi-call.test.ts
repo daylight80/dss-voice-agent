@@ -4,13 +4,15 @@ import type pg from "pg";
 import { joinClientCall } from "../../src/receptionist/calls/session.js";
 import { getClient, insertClient, type ApprovedScript } from "../../src/receptionist/clients/repo.js";
 import { sampleFacts } from "../helpers/facts.js";
-import { databaseSkip, withSchema } from "../helpers/receptionist.js";
+import { encryptSecret } from "../../src/receptionist/db/crypto.js";
+import { databaseSkip, testEncryptionKey, withSchema } from "../helpers/receptionist.js";
 
 // Tuesday 10:00 London in winter: inside the sample opening hours.
 const OPEN = new Date("2026-01-06T10:00:00.000Z");
 
 test("on a real call, only the urgent message buzzes the phone for a declined out of area caller", { skip: databaseSkip }, async () => {
   await withSchema(async (pool) => {
+    const encryptionKey = testEncryptionKey();
     const id = await seedSchool(pool);
     await pool.query(
       "update clients set email_notifications_enabled = false, push_notifications_enabled = true, availability_override = 'on_lesson' where id = $1",
@@ -18,11 +20,17 @@ test("on a real call, only the urgent message buzzes the phone for a declined ou
     );
     await pool.query("insert into client_push_tokens (client_id, expo_push_token, platform) values ($1, 'ExponentPushToken[x]', 'android')", [id]);
     const pushes: Array<Record<string, unknown>> = [];
+    const enquiries: Array<Record<string, string>> = [];
     const fetchImpl = (async (url: unknown, init?: RequestInit) => {
+      if (String(url).includes("/public/enquiries/")) enquiries.push(JSON.parse(String(init?.body)) as Record<string, string>);
       if (String(url).includes("exp.host")) pushes.push(...(JSON.parse(String(init?.body)) as Array<Record<string, unknown>>));
       return new Response("{}", { status: 200 });
     }) as typeof fetch;
 
+    await pool.query("update clients set dualcontrol_linked = true, dualcontrol_form_key_enc = $2 where id = $1", [
+      id,
+      encryptSecret("abcd1234efgh", encryptionKey),
+    ]);
     const client = await getClient(pool, id);
     assert.ok(client);
     const facts = { ...sampleFacts(), covered_postcodes: ["SM1"], out_of_area_policy: "polite_decline" as const };
@@ -39,6 +47,7 @@ test("on a real call, only the urgent message buzzes the phone for a declined ou
         isTest: false,
         now: () => OPEN,
         fetchImpl,
+        encryptionKey,
         connect: (() => socket) as unknown as NonNullable<Parameters<typeof joinClientCall>[1]["connect"]>,
         summarise: async () => ({ summary: "A short call.", source: "fallback" }),
       },
@@ -54,8 +63,12 @@ test("on a real call, only the urgent message buzzes the phone for a declined ou
       await settle(300);
     };
 
-    await tool("t1", "save_lead", { name: "Far Away", phone: "07700900002", consent_to_contact: true, postcode: "LS1 4AB" });
+    await tool("t1", "save_lead", { name: "Far Away", phone: "07700900002", consent_to_contact: true, postcode: "LS1 4AB", transmission: "automatic", test_date: "2027-03-14", preferred_days: "weekends" });
     assert.equal(pushes.length, 0);
+    assert.equal(enquiries[0].postcode, "LS1 4AB");
+    assert.equal(enquiries[0].transmission, "Automatic");
+    assert.equal(enquiries[0].availability, "weekends");
+    assert.match(enquiries[0].message, /Test date: 2027-03-14/);
     await tool("t2", "leave_message", { name: "Jo", message: "Running late for 3pm", urgency: "urgent_today" });
     assert.equal(pushes.length, 1);
     assert.equal(pushes[0].priority, "high");

@@ -138,6 +138,8 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
     dualcontrol: {
       linked: row.dualcontrol_linked,
       status: row.dualcontrol_linked ? "linked" : "not_linked",
+      /** Tells the app this server accepts a form key in settings. */
+      editable: true,
     },
     notifications: {
       push_notifications_enabled: row.push_notifications_enabled,

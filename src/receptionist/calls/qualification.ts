@@ -107,3 +107,17 @@ export function qualificationLines(details: unknown): Array<[string, string]> {
   }
   return lines;
 }
+
+/** The same details in the shape the DualControl enquiry uses. */
+export function qualificationForDualControl(details: unknown) {
+  const q = qualificationFromDetails(details);
+  const extras = qualificationLines(details)
+    .filter(([label]) => label === "Provisional licence" || label === "Experience" || label === "Test date")
+    .map(([label, value]) => `${label}: ${value}`);
+  return {
+    pickup_postcode: q?.postcode ?? undefined,
+    lesson_type: q?.transmission ?? undefined,
+    lesson_availability: q?.preferred_days ?? undefined,
+    notes: extras.join(". ") || undefined,
+  };
+}

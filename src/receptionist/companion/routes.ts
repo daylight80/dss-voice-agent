@@ -364,7 +364,7 @@ async function patchSettings(req: express.Request, res: express.Response, runtim
   const session = await requireSession(req, res, runtime);
   if (!session) return;
   const body = (req.body ?? {}) as SettingsPatch;
-  const updated = await applyCompanionSettings(runtime.pool, session.clientId, body, runtime.now?.() ?? new Date());
+  const updated = await applyCompanionSettings(runtime.pool, session.clientId, body, runtime.now?.() ?? new Date(), runtime.encryptionKey);
   if (!updated.ok) {
     res.status(400).json({ error: "Check the settings and try again.", errors: updated.errors });
     return;
