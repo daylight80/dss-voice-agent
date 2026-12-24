@@ -36,6 +36,7 @@ import { releaseClientSlot } from "./concurrency.js";
 import { applyCallUsage, dispatchUsageAlerts, isOnTrial } from "./usage.js";
 import { hangupXaiCall } from "./hangup.js";
 import { CLIENT_TOOLS } from "./tools.js";
+import { isShortNoticeTest } from "./short-notice.js";
 import { isUrgent, urgencyFields, urgentHeadline, urgentPush } from "./urgency.js";
 import { handoffLead } from "../leads/handoff.js";
 import { transferToSchool } from "./transfer.js";
@@ -186,6 +187,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
         const phone = resolveToolPhone(given, callerNumber);
         const leadType = name === "book_callback" ? "callback" : name === "leave_message" ? "message" : "lead";
         const details = leadDetails(args);
+        if (isShortNoticeTest(args, deps.facts, now)) details.short_notice_test = true;
         let callRowId: string | undefined;
         try {
           callRowId = await ensureCall(callerNumber);

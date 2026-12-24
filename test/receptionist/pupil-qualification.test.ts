@@ -134,7 +134,7 @@ test("the calls API adds qualification and returns null for old rows", { skip: d
       [
         school,
         call.rows[0].id,
-        JSON.stringify({ consent_to_contact: true, urgency: "urgent_today", call_category: "existing_pupil_urgent", transmission: "automatic", postcode: "SM1 4DP", preferred_days: "<script>x</script>" }),
+        JSON.stringify({ consent_to_contact: true, urgency: "urgent_today", short_notice_test: true, call_category: "existing_pupil_urgent", transmission: "automatic", postcode: "SM1 4DP", preferred_days: "<script>x</script>" }),
         new Date("2027-01-01T00:00:00Z"),
       ],
     );
@@ -162,6 +162,22 @@ test("the calls API adds qualification and returns null for old rows", { skip: d
       assert.equal(flags(detail).call_category, "existing_pupil_urgent");
       assert.equal(flags(old).urgency, "normal");
       assert.equal(flags(old).call_category, null);
+      assert.equal((detail as unknown as { short_notice_test: boolean }).short_notice_test, true);
+      assert.equal((old as unknown as { short_notice_test: boolean }).short_notice_test, false);
+
+      const patch = (body: unknown) =>
+        fetch(`${base}/api/amber/settings`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+          body: JSON.stringify(body),
+        });
+      assert.equal((await patch({ short_notice_test_weeks: 13 })).status, 400);
+      assert.equal((await patch({ short_notice_test_policy: "decline" })).status, 200);
+      const me = (await (await get(base, "/api/amber/me", token)).json()) as {
+        school: { short_notice_test_weeks: number; short_notice_test_policy: string };
+      };
+      assert.equal(me.school.short_notice_test_weeks, 6);
+      assert.equal(me.school.short_notice_test_policy, "decline");
     } finally {
       await close();
     }

@@ -1,5 +1,10 @@
 import { stripEmoji } from "../../mirra-guard.js";
 import { z } from "zod";
+import {
+  isShortNoticePolicy,
+  isShortNoticeWeeks,
+  type ShortNoticePolicy,
+} from "../calls/short-notice.js";
 import { checkMobileNumber } from "./contact-details.js";
 import { checkTransferNumber, transferRejectionMessage } from "./transfer-number.js";
 
@@ -86,6 +91,9 @@ export type ClientFacts = {
   gbp_url?: string;
   uses_dualcontrol: boolean;
   terms_accepted: true;
+  /** Tests within this many weeks count as short notice. Null or missing means no limit. */
+  short_notice_test_weeks?: number | null;
+  short_notice_test_policy?: ShortNoticePolicy;
 };
 
 export type FieldErrors = Record<string, string>;
@@ -189,6 +197,12 @@ export function parseFacts(
       ...(gbp ? { gbp_url: gbp } : {}),
       uses_dualcontrol: source.uses_dualcontrol === true,
       terms_accepted: true,
+      ...(isShortNoticeWeeks(source.short_notice_test_weeks)
+        ? { short_notice_test_weeks: source.short_notice_test_weeks }
+        : {}),
+      ...(isShortNoticePolicy(source.short_notice_test_policy)
+        ? { short_notice_test_policy: source.short_notice_test_policy }
+        : {}),
     },
   };
 }

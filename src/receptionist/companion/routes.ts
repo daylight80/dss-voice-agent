@@ -249,6 +249,7 @@ async function me(req: express.Request, res: express.Response, runtime: Receptio
 /** Flags from every lead on the call, so a later note cannot hide an urgent one. */
 const LEAD_FLAGS_SQL = `(select jsonb_build_object(
               'urgent', bool_or(l.details->>'urgency' = 'urgent_today'),
+              'short_notice', bool_or(l.details->>'short_notice_test' = 'true'),
               'category', (array_agg(l.details->>'call_category' order by l.created_at desc)
                            filter (where l.details->>'call_category' is not null))[1])
               from leads l join calls c on c.id = l.call_id
@@ -517,10 +518,11 @@ async function requireSession(
 }
 
 function publicCall(row: Record<string, unknown>) {
-  const flags = (row.lead_flags ?? {}) as { urgent?: boolean | null; category?: string | null };
+  const flags = (row.lead_flags ?? {}) as { urgent?: boolean | null; category?: string | null; short_notice?: boolean | null };
   return {
     urgency: flags.urgent ? "urgent_today" : "normal",
     call_category: flags.category ?? null,
+    short_notice_test: flags.short_notice === true,
     id: row.id,
     call_sid: row.call_sid,
     caller_number: row.caller_number,

@@ -122,6 +122,8 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
       areas: facts.areas ?? [],
       prices: facts.prices ?? [],
       services: servicesFrom(facts.lesson_types),
+      short_notice_test_weeks: facts.short_notice_test_weeks ?? null,
+      short_notice_test_policy: facts.short_notice_test_policy ?? "allow",
     },
     has_password: row.has_password,
     app_scans_left: await appScansLeft(pool, clientId, now),

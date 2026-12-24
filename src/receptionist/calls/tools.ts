@@ -11,6 +11,10 @@ const QUALIFICATION_PROPERTIES = {
   preferred_days: { type: "string", description: "Days or times that suit them, such as weekday evenings" },
 };
 
+const SHORT_NOTICE_PROPERTY = {
+  short_notice_test: { type: "boolean", description: "True when their test is inside the school's short-notice window" },
+};
+
 const URGENCY_PROPERTIES = {
   urgency: {
     type: "string",
@@ -45,6 +49,7 @@ export const CLIENT_TOOLS = [
         },
         notes: { type: "string" },
         ...QUALIFICATION_PROPERTIES,
+        ...SHORT_NOTICE_PROPERTY,
         ...URGENCY_PROPERTIES,
       },
       required: ["name", "phone", "consent_to_contact"],
@@ -63,6 +68,7 @@ export const CLIENT_TOOLS = [
         consent_to_contact: { type: "boolean" },
         notes: { type: "string" },
         ...QUALIFICATION_PROPERTIES,
+        ...SHORT_NOTICE_PROPERTY,
         ...URGENCY_PROPERTIES,
       },
       required: ["name", "phone"],
