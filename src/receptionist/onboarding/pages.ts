@@ -64,6 +64,14 @@ export async function handleOnboarding(req: express.Request, res: express.Respon
   return details(req, res, runtime, session);
 }
 
+/** A finished crawl with no saved facts is an empty scan, even when the status is done. */
+export function scanProgressMessage(status: string, savedFacts: number): string {
+  const finished = ["done", "partial", "failed", "blocked"].includes(status);
+  if (!finished) return "This usually takes one to three minutes.";
+  if (status === "done" && savedFacts > 0) return "We read your website. Please check the details.";
+  return "We couldn't read enough from your website, so please fill in your details below.";
+}
+
 /** ONBOARDING_ETA_TEXT may or may not start with "usually". */
 function readySentence(): string {
   const eta = receptionistConfig.onboardingEtaText.replace(/^usually\s+/i, "");
@@ -130,12 +138,16 @@ async function progress(req: express.Request, res: express.Response, runtime: Re
     return;
   }
   const finished = ["done", "partial", "failed", "blocked"].includes(status.status);
-  if (finished) await fillDraftFromScan(runtime, session.clientId, id);
-  const message = finished
-    ? status.status === "done"
-      ? "We read your website. Please check the details."
-      : "We couldn't read enough from your website, so please fill in your details below."
-    : "This usually takes one to three minutes.";
+  let savedFacts = 0;
+  if (finished) {
+    await fillDraftFromScan(runtime, session.clientId, id);
+    const counted = await runtime.pool.query<{ n: number }>(
+      "select count(*)::int as n from scan_facts where scan_run_id = $1 and client_id = $2",
+      [id, session.clientId],
+    );
+    savedFacts = counted.rows[0]?.n ?? 0;
+  }
+  const message = scanProgressMessage(status.status, savedFacts);
   send(
     res,
     200,

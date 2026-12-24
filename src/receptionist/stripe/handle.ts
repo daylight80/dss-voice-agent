@@ -396,7 +396,7 @@ function cardTrialBlockedMail(email: string): ReceptionistMail {
   };
 }
 
-function cardTrialStartMails(input: {
+export function cardTrialStartMails(input: {
   email: string;
   link: string;
   portal: string;
@@ -415,7 +415,7 @@ function cardTrialStartMails(input: {
         input.link
           ? `Use this link to set up your receptionist. It works for 7 days.\n\n${input.link}`
           : "Reply to this email and we will send your set-up link.",
-        `Your number is assigned once set-up is approved. When the trial ends, ${input.price} a month is charged to your card unless you cancel first. There is no set-up fee, and no VAT is added.`,
+        `Your number is assigned once set-up is approved. When the trial ends, ${input.price} is charged to your card unless you cancel first. There is no set-up fee, and no VAT is added.`,
         input.portal
           ? `Cancel any time before the trial ends and you pay nothing:\n\n${input.portal}`
           : "Reply to this email if you want to cancel before the trial ends.",
@@ -474,15 +474,19 @@ async function trialWillEnd(db: pg.PoolClient, subscription: Record<string, unkn
     {
       to: row.contact_email,
       subject: "Your AI Call Assist free trial ends soon",
-      text: [
-        `The free trial for ${row.school_name || "your school"} ends on ${ends ? formatDate(ends) : "the date shown in your billing page"}.`,
-        `After that, ${price} a month is charged to the card you gave when you signed up. No VAT is added.`,
-        portal
-          ? `To cancel before then and pay nothing, or to change the card:\n\n${portal}`
-          : "Reply to this email if you want to cancel or change the card.",
-      ].join("\n\n"),
+      text: cardTrialReminderText(row.school_name || "your school", ends ? formatDate(ends) : "the date shown in your billing page", price, portal),
     },
   ];
+}
+
+export function cardTrialReminderText(school: string, endsOn: string, price: string, portal: string): string {
+  return [
+    `The free trial for ${school} ends on ${endsOn}.`,
+    `After that, ${price} is charged to the card you gave when you signed up. No VAT is added.`,
+    portal
+      ? `To cancel before then and pay nothing, or to change the card:\n\n${portal}`
+      : "Reply to this email if you want to cancel or change the card.",
+  ].join("\n\n");
 }
 
 /** Record that a card-backed trial converted, or that the school asked to cancel during the trial. */
@@ -525,13 +529,23 @@ async function planStarted(
     {
       to: row.contact_email,
       subject: "Your AI Call Assist plan has started",
-      text: [
-        `The free trial for ${row.school_name || "your school"} has ended and your ${definition?.label ?? plan} plan has started.`,
-        `You will be charged ${formatMonthlyPrice(definition?.pricePence ?? 0)} a month, with ${definition?.allowanceMinutes ?? 0} minutes included. There is no set-up fee, and no VAT is added.`,
-        portal ? `You can manage or cancel the plan here:\n\n${portal}` : "Reply to this email if you need to change or cancel the plan.",
-      ].join("\n\n"),
+      text: planStartedText(
+        row.school_name || "your school",
+        definition?.label ?? plan,
+        formatMonthlyPrice(definition?.pricePence ?? 0),
+        definition?.allowanceMinutes ?? 0,
+        portal,
+      ),
     },
   ];
+}
+
+export function planStartedText(school: string, planLabel: string, price: string, minutes: number, portal: string): string {
+  return [
+    `The free trial for ${school} has ended and your ${planLabel} plan has started.`,
+    `You will be charged ${price}, with ${minutes} minutes included. There is no set-up fee, and no VAT is added.`,
+    portal ? `You can manage or cancel the plan here:\n\n${portal}` : "Reply to this email if you need to change or cancel the plan.",
+  ].join("\n\n");
 }
 
 function formatDate(date: Date): string {

@@ -31,6 +31,67 @@ test("hostile page text cannot change the extraction rules", () => {
   }
 });
 
+test("a long price list keeps the other stated facts", () => {
+  const amounts = Array.from({ length: 80 }, (_, index) => 30 + index);
+  const lines = amounts
+    .map((pounds, index) => `<p>Manual lesson ${letterLabel(index)} £${pounds}.</p>`)
+    .join("");
+  const page = pageOf(
+    `<html><head><title>Many Prices School</title>
+      <script type="application/ld+json">{"@type":"DrivingSchool","name":"Many Prices School"}</script></head>
+      <body><h1>Many Prices School</h1>
+      <p>Manual and automatic lessons.</p>
+      ${lines}
+      <a href="tel:+447700900123">call</a>
+      <a href="mailto:office@manyprices.test">email</a>
+      </body></html>`,
+  );
+  const proposed = proposeFromPages([page]);
+  const joined = amounts.map((pounds) => `£${pounds}`).join(", ");
+  assert.equal(joined.length > 300, true);
+  assert.equal((proposed.prices?.evidence ?? "").length <= 300, true);
+  assert.equal((proposed.prices?.evidence ?? "").endsWith(","), false);
+  const kept = checkModelFacts(proposed, [page]);
+  assert.equal(kept.find((fact) => fact.field === "school_name")?.value, "Many Prices School");
+  assert.equal(kept.find((fact) => fact.field === "phone")?.value, "+447700900123");
+  assert.equal(kept.find((fact) => fact.field === "email")?.value, "office@manyprices.test");
+  assert.deepEqual(kept.find((fact) => fact.field === "lesson_types")?.value, ["manual", "automatic"]);
+  const prices = (kept.find((fact) => fact.field === "prices")?.value ?? []) as Array<{ amount_pence: number }>;
+  assert.equal(prices.length, amounts.length);
+  assert.equal((kept.find((fact) => fact.field === "prices")?.evidence ?? "").length <= 300, true);
+});
+
+test("one invalid extracted fact is dropped and the valid facts stay", () => {
+  const page = pageOf(
+    `<html><head><title>Reigate School</title>
+      <script type="application/ld+json">{"@type":"DrivingSchool","name":"Reigate School"}</script></head>
+      <body><h1>Reigate School</h1><p>Manual lesson £40.</p>
+      <a href="tel:+447700900123">call</a>
+      <a href="mailto:office@reigate.test">email</a>
+      </body></html>`,
+  );
+  const kept = checkModelFacts(
+    {
+      school_name: { value: "Reigate School", source_url: page.url, evidence: "Reigate School", confidence: "high" },
+      lesson_types: { value: ["manual"], source_url: page.url, evidence: "Manual", confidence: "medium" },
+      prices: {
+        value: [{ label: "Manual lesson", amount: "£40" }],
+        source_url: page.url,
+        evidence: "x".repeat(301),
+        confidence: "high",
+      },
+      phone: { value: "+447700900123", source_url: page.url, evidence: "+447700900123", confidence: "high" },
+      email: { value: "office@reigate.test", source_url: page.url, evidence: "office@reigate.test", confidence: "high" },
+    },
+    [page],
+  );
+  assert.equal(kept.find((fact) => fact.field === "school_name")?.value, "Reigate School");
+  assert.deepEqual(kept.find((fact) => fact.field === "lesson_types")?.value, ["manual"]);
+  assert.equal(kept.find((fact) => fact.field === "phone")?.value, "+447700900123");
+  assert.equal(kept.find((fact) => fact.field === "email")?.value, "office@reigate.test");
+  assert.equal(kept.find((fact) => fact.field === "prices"), undefined);
+});
+
 test("ten fixture schools keep only stated prices", () => {
   let expected = 0;
   let found = 0;
@@ -83,4 +144,10 @@ function school(name: string, body: string): PageRecord {
 function pageOf(html: string): PageRecord {
   const extracted = extractPage(html, "https://school.test/");
   return { url: "https://school.test/", text: extracted.text, extracted };
+}
+
+function letterLabel(index: number): string {
+  const first = String.fromCharCode(97 + Math.floor(index / 26));
+  const second = String.fromCharCode(97 + (index % 26));
+  return `${first}${second}`;
 }

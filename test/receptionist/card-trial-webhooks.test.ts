@@ -97,6 +97,7 @@ test("a card-backed trial checkout creates one trialing client with a trial peri
     assert.match(start[0].text, /\/amber\/magic\?t=/);
     assert.match(start[0].text, /\/amber\/billing\/portal\?t=/);
     assert.match(start[0].text, /£29\.99 a month/);
+    assert.equal(start[0].text.includes("a month a month"), false);
     assert.match(start[0].text, /30 minutes/);
     assert.doesNotMatch(start[0].text, /no card has been taken/i);
     assert.equal(mails.filter((mail) => mail.to === "grant@example.test").length, 1);
@@ -139,6 +140,7 @@ test("the first paid invoice converts once, opens the full allowance and sends t
     const started = mails.filter((mail) => mail.subject === "Your AI Call Assist plan has started");
     assert.equal(started.length, 1);
     assert.match(started[0].text, /£29\.99 a month/);
+    assert.equal(started[0].text.includes("a month a month"), false);
     assert.match(started[0].text, /100 minutes/);
 
     // A later monthly invoice does not send it again.
@@ -187,6 +189,7 @@ test("trial_will_end sends one reminder and the daily job sends none for a card-
     assert.equal(reminders.length, 1);
     assert.match(reminders[0].text, /22 June 2026/);
     assert.match(reminders[0].text, /£29\.99 a month/);
+    assert.equal(reminders[0].text.includes("a month a month"), false);
     assert.match(reminders[0].text, /\/amber\/billing\/portal\?t=/);
 
     await pool.query("update clients set trial_ends_at = $1", [new Date(now().getTime() + 24 * 3600 * 1000)]);

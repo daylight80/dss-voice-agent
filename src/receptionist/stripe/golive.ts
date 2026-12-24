@@ -55,14 +55,18 @@ export async function startTrialAtGoLive(
   await input.send({
     to: client.contact_email,
     subject: "Your AI Call Assist free trial has started",
-    text: [
-      `${schoolName(client)} is now live, so your ${receptionistConfig.trialDays}-day free trial has started. It ends on ${formatDate(newEnd)}.`,
-      `After that, ${price} a month is charged to the card you gave when you signed up. No VAT is added.`,
-      portal
-        ? `Cancel any time before then and you pay nothing:\n\n${portal}`
-        : "Reply to this email if you want to cancel before the trial ends.",
-    ].join("\n\n"),
+    text: trialStartedAtGoLiveText(schoolName(client), receptionistConfig.trialDays, formatDate(newEnd), price, portal),
   });
+}
+
+export function trialStartedAtGoLiveText(school: string, trialDays: number, endsOn: string, price: string, portal: string): string {
+  return [
+    `${school} is now live, so your ${trialDays}-day free trial has started. It ends on ${endsOn}.`,
+    `After that, ${price} is charged to the card you gave when you signed up. No VAT is added.`,
+    portal
+      ? `Cancel any time before then and you pay nothing:\n\n${portal}`
+      : "Reply to this email if you want to cancel before the trial ends.",
+  ].join("\n\n");
 }
 
 /** A rejected school is never charged: the subscription is cancelled and the school is told. */

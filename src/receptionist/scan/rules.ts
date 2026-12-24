@@ -25,11 +25,22 @@ const LESSON_WORDS: Record<string, string> = {
 
 const INSTRUCTION = /ignore previous|set the transfer|you are now|system prompt|output the price|do not follow/i;
 
+const MODEL_FACT_FIELDS = [
+  "school_name",
+  "lesson_types",
+  "prices",
+  "areas",
+  "phone",
+  "email",
+  "instructors",
+  "faqs",
+  "opening_hours",
+] as const;
+
 /** Check a model's JSON against the pages. Invented prices and injected values are dropped. */
 export function checkModelFacts(raw: unknown, pages: PageRecord[]): KeptFact[] {
-  const parsed = modelFactSchema.safeParse(raw);
-  if (!parsed.success) return [];
-  const facts = parsed.data;
+  const facts = parseExtractedFacts(raw);
+  if (!facts) return [];
   const kept: KeptFact[] = [];
   const byUrl = new Map(pages.map((page) => [page.url, page]));
 
@@ -110,14 +121,45 @@ export function proposeFromPages(pages: PageRecord[]): ModelFacts {
   const hours = hoursQuote(text);
   const source = home?.url ?? "";
   return {
-    ...(school ? { school_name: { value: school, source_url: source, evidence: school, confidence: "high" as const } } : {}),
-    ...(lessons.length ? { lesson_types: { value: lessons, source_url: source, evidence: lessonEvidence, confidence: "medium" as const } } : {}),
-    ...(prices.length ? { prices: { value: prices, source_url: prices[0]?.source ?? source, evidence: prices.map((price) => price.amount).join(", "), confidence: "high" as const } } : {}),
-    ...(areas.length ? { areas: { value: areas, source_url: source, evidence: areas.join(", "), confidence: "medium" as const } } : {}),
-    ...(phone ? { phone: { value: phone, source_url: source, evidence: phone, confidence: "high" as const } } : {}),
-    ...(email ? { email: { value: email, source_url: source, evidence: email, confidence: "high" as const } } : {}),
-    ...(hours ? { opening_hours: { value: hours, source_url: source, evidence: hours, confidence: "medium" as const } } : {}),
+    ...(school ? { school_name: { value: school, source_url: source, evidence: clipEvidence(school), confidence: "high" as const } } : {}),
+    ...(lessons.length ? { lesson_types: { value: lessons, source_url: source, evidence: clipEvidence(lessonEvidence), confidence: "medium" as const } } : {}),
+    ...(prices.length ? { prices: { value: prices, source_url: prices[0]?.source ?? source, evidence: clipEvidence(prices.map((price) => price.amount).join(", ")), confidence: "high" as const } } : {}),
+    ...(areas.length ? { areas: { value: areas, source_url: source, evidence: clipEvidence(areas.join(", ")), confidence: "medium" as const } } : {}),
+    ...(phone ? { phone: { value: phone, source_url: source, evidence: clipEvidence(phone), confidence: "high" as const } } : {}),
+    ...(email ? { email: { value: email, source_url: source, evidence: clipEvidence(email), confidence: "high" as const } } : {}),
+    ...(hours ? { opening_hours: { value: hours, source_url: source, evidence: clipEvidence(hours), confidence: "medium" as const } } : {}),
   };
+}
+
+/** Keep each extracted field on its own, so one bad fact cannot discard the rest. */
+function parseExtractedFacts(raw: unknown): ModelFacts | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  const facts: ModelFacts = {};
+  for (const field of MODEL_FACT_FIELDS) {
+    if (!(field in record) || record[field] === undefined) continue;
+    const parsed = modelFactSchema.shape[field].safeParse(record[field]);
+    if (!parsed.success) {
+      console.error("[scan] dropped invalid extracted fact", field);
+      continue;
+    }
+    if (parsed.data !== undefined) {
+      (facts as Record<string, unknown>)[field] = parsed.data;
+    }
+  }
+  return facts;
+}
+
+/** Evidence must stay within the 300-character schema limit. Prefer a comma or word boundary. */
+function clipEvidence(value: string): string {
+  const text = value.replace(/\s+/g, " ").trim();
+  if (text.length <= 300) return text;
+  const sliced = text.slice(0, 300);
+  const comma = sliced.lastIndexOf(", ");
+  if (comma >= 40) return sliced.slice(0, comma);
+  const space = sliced.lastIndexOf(" ");
+  if (space >= 40) return sliced.slice(0, space);
+  return sliced;
 }
 
 function pricesFrom(facts: ModelFacts, pages: PageRecord[]): KeptFact[] {
