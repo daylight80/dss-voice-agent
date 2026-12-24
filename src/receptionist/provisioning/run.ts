@@ -320,14 +320,14 @@ async function buyNumber(
     let found: { e164: string } | undefined;
     let kind: NumberKind = "local";
     for (const code of bundles.local ? config.localAreaCodes : []) {
-      const candidate = await provider.search("local", code);
+      const candidate = await searchAssignableNumber(provider, "local", code, known, config.provisioningDryRun);
       if (candidate && candidate.e164 !== LIVE_DSS_NUMBER) {
         found = candidate;
         break;
       }
     }
     if (!found && bundles.mobile && config.numberFallbackType === "mobile") {
-      const candidate = await provider.search("mobile");
+      const candidate = await searchAssignableNumber(provider, "mobile", undefined, known, config.provisioningDryRun);
       if (candidate && candidate.e164 !== LIVE_DSS_NUMBER) {
         found = candidate;
         kind = "mobile";
@@ -349,6 +349,29 @@ async function buyNumber(
     await recordPurchase(pool, clientId, { e164: found.e164, sid: bought.sid }, kind, bundleSid, config);
     return true;
   })) as boolean;
+}
+
+/**
+ * Live search stays a single Twilio lookup. Dry-run search is made up locally
+ * and always starts at +441737000001, so a later sign-up must skip any E.164
+ * already stored in number_pool.
+ */
+async function searchAssignableNumber(
+  provider: NumberProvider,
+  kind: NumberKind,
+  areaCode: string | undefined,
+  known: ReadonlySet<string>,
+  dryRun: boolean,
+): Promise<{ e164: string } | undefined> {
+  if (!dryRun) return provider.search(kind, areaCode);
+  const limit = known.size + 8;
+  for (let attempt = 0; attempt < limit; attempt += 1) {
+    const candidate = await provider.search(kind, areaCode);
+    if (!candidate) return undefined;
+    if (candidate.e164 === LIVE_DSS_NUMBER) return candidate;
+    if (!known.has(candidate.e164)) return candidate;
+  }
+  return undefined;
 }
 
 async function recordPurchase(
