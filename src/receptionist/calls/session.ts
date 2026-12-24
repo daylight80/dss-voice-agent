@@ -356,10 +356,8 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
               const now = endedAt;
               const outcome = companionOutcome(tools);
               const callerName = callerNameFromTools(tools);
-              const plain = needsYouCopy({ outcome, callerName, summary: record.summary });
-              const needs = tools.some((tool) => tool.result.ok === true && isUrgent(tool.args))
-                ? { ...plain, headline: urgentHeadline(callerName) }
-                : plain;
+              // The app reads the caller's name from this headline, so urgent calls keep the usual wording.
+              const needs = needsYouCopy({ outcome, callerName, summary: record.summary });
               const lead = await deps.pool.query<{ phone: string | null; dualcontrol_status: string }>(
                 `select phone, dualcontrol_status from leads where client_id = $1 and call_id = (
                    select id from calls where xai_call_id = $2
