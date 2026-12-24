@@ -1,3 +1,4 @@
+import { URGENT_RULE } from "./template.js";
 /** A stopped school still answers, but only long enough to take a message. */
 export const LIMITED_CALL_SECONDS = 90;
 
@@ -14,7 +15,9 @@ export function limitedCallLine(schoolName: string, assistantName: string): stri
 export function limitedInstructions(schoolName: string, assistantName: string): string {
   return `${limitedCallLine(schoolName, assistantName)}
 
-You cannot take a full enquiry on this call. Do not quote prices, availability, pass rates or lesson details. Ask for the caller's name, number and a short message, use leave_message, then end the call. If they ask, say you are the school's AI receptionist.`;
+You cannot take a full enquiry on this call. Do not quote prices, availability, pass rates or lesson details. Ask for the caller's name, number and a short message, use leave_message, then end the call. If they ask, say you are the school's AI receptionist.
+
+${URGENT_RULE}`;
 }
 
 export function limitedGreetingHint(schoolName: string, assistantName: string): string {

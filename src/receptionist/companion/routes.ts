@@ -246,6 +246,14 @@ async function me(req: express.Request, res: express.Response, runtime: Receptio
   res.status(200).json(body);
 }
 
+/** Flags from every lead on the call, so a later note cannot hide an urgent one. */
+const LEAD_FLAGS_SQL = `(select jsonb_build_object(
+              'urgent', bool_or(l.details->>'urgency' = 'urgent_today'),
+              'category', (array_agg(l.details->>'call_category' order by l.created_at desc)
+                           filter (where l.details->>'call_category' is not null))[1])
+              from leads l join calls c on c.id = l.call_id
+             where c.xai_call_id = call_transcripts.call_sid and c.client_id = call_transcripts.client_id) as lead_flags`;
+
 async function listCalls(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
   const session = await requireSession(req, res, runtime);
   if (!session) return;
@@ -268,7 +276,8 @@ async function listCalls(req: express.Request, res: express.Response, runtime: R
             dualcontrol_synced, started_at, duration_seconds, expires_at, lead_label,
             (select l.details from leads l join calls c on c.id = l.call_id
               where c.xai_call_id = call_transcripts.call_sid and c.client_id = call_transcripts.client_id
-              order by l.created_at desc limit 1) as lead_details
+              order by l.created_at desc limit 1) as lead_details,
+            ${LEAD_FLAGS_SQL}
      from call_transcripts
      where client_id = $1
        and started_at >= $2
@@ -301,7 +310,8 @@ async function callDetail(req: express.Request, res: express.Response, runtime: 
             transcript_turns, dualcontrol_synced, started_at, duration_seconds, expires_at, taken_over_at, lead_label,
             (select l.details from leads l join calls c on c.id = l.call_id
               where c.xai_call_id = call_transcripts.call_sid and c.client_id = call_transcripts.client_id
-              order by l.created_at desc limit 1) as lead_details
+              order by l.created_at desc limit 1) as lead_details,
+            ${LEAD_FLAGS_SQL}
      from call_transcripts
      where id = $1 and client_id = $2 and expires_at > $3`,
     [id, session.clientId, now],
@@ -507,7 +517,10 @@ async function requireSession(
 }
 
 function publicCall(row: Record<string, unknown>) {
+  const flags = (row.lead_flags ?? {}) as { urgent?: boolean | null; category?: string | null };
   return {
+    urgency: flags.urgent ? "urgent_today" : "normal",
+    call_category: flags.category ?? null,
     id: row.id,
     call_sid: row.call_sid,
     caller_number: row.caller_number,
