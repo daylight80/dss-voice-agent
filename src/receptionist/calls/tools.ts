@@ -15,6 +15,10 @@ const SHORT_NOTICE_PROPERTY = {
   short_notice_test: { type: "boolean", description: "True when their test is inside the school's short-notice window" },
 };
 
+const OUT_OF_AREA_PROPERTY = {
+  out_of_area: { type: "boolean", description: "True when their postcode is outside the school's covered postcodes" },
+};
+
 const URGENCY_PROPERTIES = {
   urgency: {
     type: "string",
@@ -50,6 +54,7 @@ export const CLIENT_TOOLS = [
         notes: { type: "string" },
         ...QUALIFICATION_PROPERTIES,
         ...SHORT_NOTICE_PROPERTY,
+        ...OUT_OF_AREA_PROPERTY,
         ...URGENCY_PROPERTIES,
       },
       required: ["name", "phone", "consent_to_contact"],
@@ -69,6 +74,7 @@ export const CLIENT_TOOLS = [
         notes: { type: "string" },
         ...QUALIFICATION_PROPERTIES,
         ...SHORT_NOTICE_PROPERTY,
+        ...OUT_OF_AREA_PROPERTY,
         ...URGENCY_PROPERTIES,
       },
       required: ["name", "phone"],
@@ -84,6 +90,8 @@ export const CLIENT_TOOLS = [
         name: { type: "string" },
         phone: { type: "string" },
         message: { type: "string" },
+        postcode: QUALIFICATION_PROPERTIES.postcode,
+        ...OUT_OF_AREA_PROPERTY,
         ...URGENCY_PROPERTIES,
         consent_to_contact: { type: "boolean" },
       },

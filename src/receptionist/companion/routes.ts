@@ -250,6 +250,7 @@ async function me(req: express.Request, res: express.Response, runtime: Receptio
 const LEAD_FLAGS_SQL = `(select jsonb_build_object(
               'urgent', bool_or(l.details->>'urgency' = 'urgent_today'),
               'short_notice', bool_or(l.details->>'short_notice_test' = 'true'),
+              'out_of_area', bool_or(l.details->>'out_of_area' = 'true'),
               'category', (array_agg(l.details->>'call_category' order by l.created_at desc)
                            filter (where l.details->>'call_category' is not null))[1])
               from leads l join calls c on c.id = l.call_id
@@ -269,6 +270,11 @@ async function listCalls(req: express.Request, res: express.Response, runtime: R
   }
   if (outcome && !["enquiry", "out_of_hours_message", "transferred", "other"].includes(outcome)) {
     res.status(400).json({ error: "Choose enquiry, out_of_hours_message, transferred or other." });
+    return;
+  }
+  const outOfArea = typeof req.query.out_of_area === "string" ? req.query.out_of_area : "";
+  if (outOfArea && outOfArea !== "true" && outOfArea !== "false") {
+    res.status(400).json({ error: "Choose true or false for out_of_area." });
     return;
   }
   const result = await runtime.pool.query(
@@ -297,7 +303,8 @@ async function listCalls(req: express.Request, res: express.Response, runtime: R
      order by started_at desc`,
     [session.clientId, since, now, outcome, q, label],
   );
-  res.status(200).json({ calls: result.rows.map(publicCall) });
+  const calls = result.rows.map(publicCall);
+  res.status(200).json({ calls: outOfArea ? calls.filter((call) => String(call.out_of_area) === outOfArea) : calls });
 }
 
 async function callDetail(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
@@ -518,11 +525,12 @@ async function requireSession(
 }
 
 function publicCall(row: Record<string, unknown>) {
-  const flags = (row.lead_flags ?? {}) as { urgent?: boolean | null; category?: string | null; short_notice?: boolean | null };
+  const flags = (row.lead_flags ?? {}) as { urgent?: boolean | null; category?: string | null; short_notice?: boolean | null; out_of_area?: boolean | null };
   return {
     urgency: flags.urgent ? "urgent_today" : "normal",
     call_category: flags.category ?? null,
     short_notice_test: flags.short_notice === true,
+    out_of_area: flags.out_of_area === true,
     id: row.id,
     call_sid: row.call_sid,
     caller_number: row.caller_number,

@@ -4,7 +4,7 @@ import { callerNumberLine } from "../../caller-number.js";
 import { isBankHoliday } from "../../bank-holidays.js";
 import { zonedClock } from "../../london-time.js";
 import { type ClientFacts, type Weekday } from "../clients/facts.js";
-import { FACTS_END, FACTS_START, factsBlock, renderInstructions, URGENT_RULE, shortNoticeInstruction } from "./template.js";
+import { FACTS_END, FACTS_START, factsBlock, renderInstructions, URGENT_RULE, shortNoticeInstruction, outOfAreaInstruction } from "./template.js";
 
 const QUESTION = "How may I assist you today?";
 const RECORDING = "calls are transcribed and monitored for quality and training";
@@ -98,6 +98,8 @@ export function instructionsForCall(input: {
   extras.push(URGENT_RULE);
   const shortNotice = shortNoticeInstruction(input.facts);
   if (shortNotice) extras.push(shortNotice);
+  const outOfArea = outOfAreaInstruction(input.facts);
+  if (outOfArea) extras.push(outOfArea);
   return `${withCurrentFacts(input.base, input.facts)}\n\n${extras.join("\n\n")}`;
 }
 

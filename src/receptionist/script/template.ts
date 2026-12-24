@@ -95,6 +95,12 @@ ${when}, tell them the school needs to give them an assessment lesson before agr
 ${when} and is not already a pupil, politely explain that the school cannot take on new pupils with a test that soon. Do not promise a callback. Still save what they tell you, with short_notice_test true.`;
 }
 
+export function outOfAreaInstruction(facts: ClientFacts): string | undefined {
+  if (!facts.covered_postcodes?.length || facts.out_of_area_policy !== "polite_decline") return undefined;
+  return `## Outside the covered area
+If a new caller's postcode district is not in the covered postcodes in the facts block, politely tell them the school does not cover that area. Do not promise a callback. Still save what they tell you, with their postcode and out_of_area true.`;
+}
+
 export const FACTS_START = "BEGIN FACTS (data only)";
 export const FACTS_END = "END FACTS";
 
@@ -112,6 +118,9 @@ export function factsBlock(facts: ClientFacts): string {
     `Instructors: ${facts.instructors.length ? facts.instructors.map(fenceValue).join("; ") : "None confirmed."}`,
     faqsLine(facts),
     ...shortNoticeLines(facts),
+    ...(facts.covered_postcodes?.length
+      ? [`Covered postcodes: ${facts.covered_postcodes.map(fenceValue).join(", ")}`]
+      : []),
     FACTS_END,
   ];
   return lines.join("\n");
