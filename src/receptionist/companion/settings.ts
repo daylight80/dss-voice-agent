@@ -11,6 +11,8 @@ import {
   isShortNoticeWeeks,
 } from "../calls/short-notice.js";
 import { coveredPostcodeList, isOutOfAreaPolicy } from "../calls/coverage.js";
+import { encryptSecret } from "../db/crypto.js";
+import { formKeyFrom } from "../leads/handoff.js";
 import { SERVICE_KEYS } from "./scan.js";
 import { isAvailabilityOverride, isVoiceId } from "./voices.js";
 
@@ -37,6 +39,8 @@ export type SettingsPatch = {
   short_notice_test_policy?: unknown;
   covered_postcodes?: unknown;
   out_of_area_policy?: unknown;
+  /** A DualControl enquiry form link or key. An empty string disconnects. Never returned by the API. */
+  dualcontrol_form_key?: unknown;
 };
 
 export async function applyCompanionSettings(
@@ -44,6 +48,7 @@ export async function applyCompanionSettings(
   clientId: string,
   patch: SettingsPatch,
   now: Date = new Date(),
+  encryptionKey?: Buffer,
 ): Promise<{ ok: true } | { ok: false; errors: Record<string, string> }> {
   const errors: Record<string, string> = {};
   const current = await pool.query<{
@@ -234,8 +239,22 @@ export async function applyCompanionSettings(
     errors.out_of_area_policy = "Choose take_details or polite_decline.";
   }
 
+  // Undefined leaves the link alone, null removes it.
+  let formKeyCipher: string | null | undefined;
+  if (patch.dualcontrol_form_key !== undefined) {
+    const raw = patch.dualcontrol_form_key;
+    if (raw === null || (typeof raw === "string" && !raw.trim())) formKeyCipher = null;
+    else {
+      const key = typeof raw === "string" ? formKeyFrom(raw) : undefined;
+      if (!key) errors.dualcontrol_form_key = "Paste your DualControl enquiry form link or key.";
+      else if (!encryptionKey) errors.dualcontrol_form_key = "DualControl cannot be connected just now.";
+      else formKeyCipher = encryptSecret(key, encryptionKey);
+    }
+  }
+
   if (Object.keys(errors).length) return { ok: false, errors };
 
+  if (formKeyCipher !== undefined) facts.uses_dualcontrol = formKeyCipher !== null;
   if (covered) facts.covered_postcodes = covered;
   if (areaPolicy !== undefined) facts.out_of_area_policy = areaPolicy;
 
@@ -278,6 +297,8 @@ export async function applyCompanionSettings(
          when $17::boolean then coalesce(weekly_summary_enabled_at, now())
          else null end,
        facts = $11::jsonb,
+       dualcontrol_form_key_enc = case when $18::boolean then $19 else dualcontrol_form_key_enc end,
+       dualcontrol_linked = case when $18::boolean then $19 is not null else dualcontrol_linked end,
        updated_at = now()
      where id = $1`,
     [
@@ -298,6 +319,8 @@ export async function applyCompanionSettings(
       untilTouched,
       until,
       weekly ?? null,
+      formKeyCipher !== undefined,
+      formKeyCipher ?? null,
     ],
   );
   return { ok: true };

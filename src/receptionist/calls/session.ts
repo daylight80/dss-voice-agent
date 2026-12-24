@@ -1,5 +1,5 @@
 import type pg from "pg";
-import { qualificationFields, qualificationLines } from "./qualification.js";
+import { qualificationFields, qualificationForDualControl, qualificationLines } from "./qualification.js";
 import type { IncomingCallMeta, JoinOptions } from "../../call-session.js";
 import { joinCall } from "../../call-session.js";
 import type { CallerMemory } from "../../caller-memory.js";
@@ -275,6 +275,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
               phone,
               consent: details.consent_to_contact === true,
               linked: deps.client.dualcontrol_linked,
+              enquiry: dualControlEnquiry(details, isUrgent(args)),
               keyCipher: await formKeyCipher(deps.pool, deps.client.id),
               encryptionKey: deps.encryptionKey,
               fetchImpl,
@@ -466,6 +467,17 @@ export function leadDetails(args: Record<string, unknown>): Record<string, unkno
     ...qualificationFields(args),
     ...urgencyFields(args),
     consent_to_contact: args.consent_to_contact === true,
+  };
+}
+
+function dualControlEnquiry(details: Record<string, unknown>, urgent: boolean) {
+  const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+  const said = [text(details.area) ? `Area: ${text(details.area)}` : "", text(details.message) ?? ""].filter(Boolean).join(". ");
+  return {
+    ...qualificationForDualControl(details),
+    interest: text(details.interest),
+    preferred_time: text(details.preferred_time),
+    message: `${urgent ? "URGENT TODAY. " : ""}${said || "Phone enquiry"}`,
   };
 }
 

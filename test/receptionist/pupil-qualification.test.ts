@@ -192,6 +192,23 @@ test("the calls API adds qualification and returns null for old rows", { skip: d
       assert.deepEqual(after.school.covered_postcodes, ["SM1", "RH2"]);
       assert.equal(after.school.out_of_area_policy, "polite_decline");
       assert.equal(after.school.short_notice_test_policy, "decline");
+
+      type Dual = { dualcontrol: { linked: boolean; editable: boolean } };
+      const stored = async () =>
+        (await pool.query<{ enc: string | null }>("select dualcontrol_form_key_enc as enc from clients where id = $1", [school])).rows[0].enc;
+      assert.equal((await patch({ dualcontrol_form_key: "no" })).status, 400);
+      const linked = await patch({ dualcontrol_form_key: "https://example.test/enquire/abcd1234efgh" });
+      assert.equal(linked.status, 200);
+      const body = await linked.text();
+      assert.ok(!body.includes("abcd1234efgh"));
+      assert.equal((JSON.parse(body) as Dual).dualcontrol.linked, true);
+      const cipher = await stored();
+      assert.ok(cipher && !cipher.includes("abcd1234efgh"));
+      assert.equal((await patch({ push_notifications_enabled: true })).status, 200);
+      assert.equal(await stored(), cipher);
+      const removed = (await (await patch({ dualcontrol_form_key: "" })).json()) as Dual;
+      assert.equal(removed.dualcontrol.linked, false);
+      assert.equal(await stored(), null);
     } finally {
       await close();
     }
