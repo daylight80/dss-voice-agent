@@ -157,7 +157,7 @@ Only quote these. Do not invent others. If a price or package is not listed, say
 - 200 minutes: ${PRICES.voice200} a month, then ${PRICES.voiceMinute200} a minute.
 - 300 minutes: ${PRICES.voice300} a month, then ${PRICES.voiceMinute300} a minute.
 - Includes a 7-day free trial, with no set-up fee.
-- Rolling monthly plan, with 30 days' notice to cancel. No VAT is added.
+- Rolling monthly plan. Cancel any time and the plan runs to the end of the paid month. No refunds for part months. No VAT is added.
 - Call transcripts are kept for 30 days, then deleted. Calls are transcribed and monitored, but not recorded.
 - For more detail, offer a callback with a member of the team.
 
