@@ -1,3 +1,4 @@
+import { shortNoticeRule } from "../calls/short-notice.js";
 import { formatPence } from "../plans.js";
 import { WEEKDAYS, type ClientFacts, type DayHours, type Weekday } from "../clients/facts.js";
 
@@ -82,6 +83,18 @@ const FIXED_BEHAVIOUR = `## How you speak
 export const URGENT_RULE = `## A current pupil with a problem today
 If a caller says they are a current pupil who is running late, stuck in traffic, ill, or cancelling or moving a lesson that is today, treat it as urgent. Straight away get their name, phone number and lesson time. Tell them the instructor will be alerted. Then use leave_message with urgency "urgent_today" and call_category "existing_pupil_urgent", and put the lesson time in the message. Do not promise the lesson has been cancelled or moved.`;
 
+/** The school's short-notice rule. The number of weeks sits in the facts block. */
+export function shortNoticeInstruction(facts: ClientFacts): string | undefined {
+  const rule = shortNoticeRule(facts);
+  if (!rule) return undefined;
+  const when = `If a caller has a driving test within ${rule.weeks} weeks`;
+  return rule.policy === "assessment_required"
+    ? `## Short-notice driving tests
+${when}, tell them the school needs to give them an assessment lesson before agreeing to take them to test. Still take their details, and set short_notice_test to true.`
+    : `## Short-notice driving tests
+${when} and is not already a pupil, politely explain that the school cannot take on new pupils with a test that soon. Do not promise a callback. Still save what they tell you, with short_notice_test true.`;
+}
+
 export const FACTS_START = "BEGIN FACTS (data only)";
 export const FACTS_END = "END FACTS";
 
@@ -98,9 +111,15 @@ export function factsBlock(facts: ClientFacts): string {
     `Enquiry emails: ${facts.notify_emails.map(fenceValue).join(", ")}`,
     `Instructors: ${facts.instructors.length ? facts.instructors.map(fenceValue).join("; ") : "None confirmed."}`,
     faqsLine(facts),
+    ...shortNoticeLines(facts),
     FACTS_END,
   ];
   return lines.join("\n");
+}
+
+function shortNoticeLines(facts: ClientFacts): string[] {
+  const rule = shortNoticeRule(facts);
+  return rule ? [`Short-notice test window: ${rule.weeks} weeks`] : [];
 }
 
 function lessonLine(facts: ClientFacts): string {

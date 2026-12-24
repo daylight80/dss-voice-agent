@@ -5,6 +5,11 @@ import { ownNumbers } from "../clients/repo.js";
 import { checkTransferNumber, transferRejectionMessage } from "../clients/transfer-number.js";
 import { receptionistConfig } from "../config.js";
 import { assertSpendingLimitPence, SpendingLimitError } from "../plans.js";
+import {
+  DEFAULT_SHORT_NOTICE_WEEKS,
+  isShortNoticePolicy,
+  isShortNoticeWeeks,
+} from "../calls/short-notice.js";
 import { SERVICE_KEYS } from "./scan.js";
 import { isAvailabilityOverride, isVoiceId } from "./voices.js";
 
@@ -27,6 +32,8 @@ export type SettingsPatch = {
   areas?: unknown;
   prices?: unknown;
   services?: unknown;
+  short_notice_test_weeks?: unknown;
+  short_notice_test_policy?: unknown;
 };
 
 export async function applyCompanionSettings(
@@ -205,7 +212,24 @@ export async function applyCompanionSettings(
     }
   }
 
+  const weeksPatch = patch.short_notice_test_weeks;
+  if (weeksPatch !== undefined && weeksPatch !== null && !isShortNoticeWeeks(weeksPatch)) {
+    errors.short_notice_test_weeks = "Choose a whole number of weeks from 1 to 12.";
+  }
+  const policyPatch = patch.short_notice_test_policy;
+  if (policyPatch !== undefined && !isShortNoticePolicy(policyPatch)) {
+    errors.short_notice_test_policy = "Choose allow, assessment_required or decline.";
+  }
+
   if (Object.keys(errors).length) return { ok: false, errors };
+
+  if (weeksPatch !== undefined) facts.short_notice_test_weeks = weeksPatch;
+  if (policyPatch !== undefined) {
+    facts.short_notice_test_policy = policyPatch;
+    if (policyPatch !== "allow" && weeksPatch === undefined && !isShortNoticeWeeks(facts.short_notice_test_weeks)) {
+      facts.short_notice_test_weeks = DEFAULT_SHORT_NOTICE_WEEKS;
+    }
+  }
 
   if (lessons) facts.lesson_types = lessons;
   if (areas) facts.areas = areas;

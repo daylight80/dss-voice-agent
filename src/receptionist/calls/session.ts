@@ -36,6 +36,7 @@ import { releaseClientSlot } from "./concurrency.js";
 import { applyCallUsage, dispatchUsageAlerts, isOnTrial } from "./usage.js";
 import { hangupXaiCall } from "./hangup.js";
 import { CLIENT_TOOLS } from "./tools.js";
+import { isShortNoticeTest } from "./short-notice.js";
 import { isUrgent, urgencyFields, urgentHeadline, urgentPush } from "./urgency.js";
 import { handoffLead } from "../leads/handoff.js";
 import { transferToSchool } from "./transfer.js";
@@ -186,6 +187,8 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
         const phone = resolveToolPhone(given, callerNumber);
         const leadType = name === "book_callback" ? "callback" : name === "leave_message" ? "message" : "lead";
         const details = leadDetails(args);
+        if (isShortNoticeTest(args, deps.facts, now)) details.short_notice_test = true;
+        const turnedAway = details.short_notice_test === true && deps.facts.short_notice_test_policy === "decline";
         let callRowId: string | undefined;
         try {
           callRowId = await ensureCall(callerNumber);
@@ -297,8 +300,9 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
           ok: true,
           emailed,
           ...(phone ? { phone } : {}),
-          message_for_caller:
-            leadType === "callback"
+          message_for_caller: turnedAway && !isUrgent(args)
+            ? "Saved. The school cannot take on a new pupil with a test this soon, so do not promise a callback. A current pupil will still hear from the school."
+            : leadType === "callback"
               ? "Callback request saved. Confirm that the school will ring them back."
               : leadType === "message"
                 ? "Message saved. Confirm that the school will receive it."
