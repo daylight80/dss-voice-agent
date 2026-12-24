@@ -15,6 +15,8 @@ export type CallNotificationEmail = {
   viewCallUrl: string;
   /** Optional pupil qualification as label and value pairs. Blank fields are left out by the caller. */
   qualification?: Array<[string, string]>;
+  /** A current pupil with a problem today. */
+  urgent?: boolean;
 };
 
 export function renderCallNotificationEmail(input: CallNotificationEmail): { subject: string; text: string; html: string } {
@@ -23,7 +25,8 @@ export function renderCallNotificationEmail(input: CallNotificationEmail): { sub
   const phone = input.phoneNumber.trim() || "Unknown";
   const tel = telHref(phone);
   const whatsapp = whatsappHref(phone);
-  const subject = `New call received: ${phone}`;
+  const subject = `${input.urgent ? "[URGENT TODAY] " : ""}New call received: ${phone}`;
+  const needsLabel = input.urgent ? "URGENT TODAY · NEEDS YOU" : "NEEDS YOU · 1";
   const qualification = input.qualification ?? [];
 
   const text = [
@@ -31,7 +34,7 @@ export function renderCallNotificationEmail(input: CallNotificationEmail): { sub
     input.schoolName,
     "New Call Received",
     "",
-    "NEEDS YOU · 1",
+    needsLabel,
     input.needsYouHeadline,
     input.needsYouSummary,
     `Open in AI Call Assist: ${input.openInAmberUrl}`,
@@ -97,8 +100,8 @@ export function renderCallNotificationEmail(input: CallNotificationEmail): { sub
       <p class="muted">${escapeHtml(input.schoolName)}</p>
       <p class="kicker">New Call Received</p>
     </div>
-    <div class="card needs">
-      <p class="label">NEEDS YOU · 1</p>
+    <div class="card needs"${input.urgent ? ' style="border: 3px solid #ff7851"' : ""}>
+      <p class="label">${needsLabel}</p>
       <p class="headline">${escapeHtml(input.needsYouHeadline)}</p>
       <p class="muted">${escapeHtml(input.needsYouSummary)}</p>
       <p><a class="link" href="${escapeHtml(input.openInAmberUrl)}">Open in AI Call Assist</a></p>

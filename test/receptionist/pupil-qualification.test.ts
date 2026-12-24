@@ -134,7 +134,7 @@ test("the calls API adds qualification and returns null for old rows", { skip: d
       [
         school,
         call.rows[0].id,
-        JSON.stringify({ consent_to_contact: true, transmission: "automatic", postcode: "SM1 4DP", preferred_days: "<script>x</script>" }),
+        JSON.stringify({ consent_to_contact: true, urgency: "urgent_today", call_category: "existing_pupil_urgent", transmission: "automatic", postcode: "SM1 4DP", preferred_days: "<script>x</script>" }),
         new Date("2027-01-01T00:00:00Z"),
       ],
     );
@@ -157,6 +157,11 @@ test("the calls API adds qualification and returns null for old rows", { skip: d
       assert.equal(detail.lead_label, "new");
       const old = (await (await get(base, `/api/amber/calls/${plain}`, token)).json()) as Listed;
       assert.equal(old.qualification, null);
+      const flags = (item: unknown) => item as { urgency: string; call_category: string | null };
+      assert.equal(flags(detail).urgency, "urgent_today");
+      assert.equal(flags(detail).call_category, "existing_pupil_urgent");
+      assert.equal(flags(old).urgency, "normal");
+      assert.equal(flags(old).call_category, null);
     } finally {
       await close();
     }

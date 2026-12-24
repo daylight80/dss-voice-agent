@@ -6,6 +6,9 @@ export type PushNotice = {
   title: string;
   body: string;
   data?: Record<string, string>;
+  priority?: "high";
+  /** Android notification channel. The app must have created it, or Android hides the alert. */
+  channelId?: string;
 };
 
 /**
@@ -36,6 +39,8 @@ export async function sendClientPush(
     body: notice.body,
     sound: "default" as const,
     data: notice.data ?? {},
+    ...(notice.priority ? { priority: notice.priority } : {}),
+    ...(notice.channelId ? { channelId: notice.channelId } : {}),
   }));
 
   try {

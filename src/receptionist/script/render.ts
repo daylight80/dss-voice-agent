@@ -4,7 +4,7 @@ import { callerNumberLine } from "../../caller-number.js";
 import { isBankHoliday } from "../../bank-holidays.js";
 import { zonedClock } from "../../london-time.js";
 import { type ClientFacts, type Weekday } from "../clients/facts.js";
-import { FACTS_END, FACTS_START, factsBlock, renderInstructions } from "./template.js";
+import { FACTS_END, FACTS_START, factsBlock, renderInstructions, URGENT_RULE } from "./template.js";
 
 const QUESTION = "How may I assist you today?";
 const RECORDING = "calls are transcribed and monitored for quality and training";
@@ -95,6 +95,7 @@ export function instructionsForCall(input: {
     const at = new Date(input.memory.calledAt);
     if (!Number.isNaN(at.getTime())) extras.push(callerMemoryLine(input.memory.name, at));
   }
+  extras.push(URGENT_RULE);
   return `${withCurrentFacts(input.base, input.facts)}\n\n${extras.join("\n\n")}`;
 }
 

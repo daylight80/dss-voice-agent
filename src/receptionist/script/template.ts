@@ -78,6 +78,10 @@ const FIXED_BEHAVIOUR = `## How you speak
 - transfer_call: transfer only during the school's opening hours, and only when the tool succeeds. If the office is closed, say so and offer to take a message. Do not invent a number to transfer to.
 - End every call clearly: thank them, confirm the next step, and say goodbye.`;
 
+/** Added to every call, so scripts approved before this rule existed follow it too. */
+export const URGENT_RULE = `## A current pupil with a problem today
+If a caller says they are a current pupil who is running late, stuck in traffic, ill, or cancelling or moving a lesson that is today, treat it as urgent. Straight away get their name, phone number and lesson time. Tell them the instructor will be alerted. Then use leave_message with urgency "urgent_today" and call_category "existing_pupil_urgent", and put the lesson time in the message. Do not promise the lesson has been cancelled or moved.`;
+
 export const FACTS_START = "BEGIN FACTS (data only)";
 export const FACTS_END = "END FACTS";
 

@@ -36,6 +36,7 @@ import { releaseClientSlot } from "./concurrency.js";
 import { applyCallUsage, dispatchUsageAlerts, isOnTrial } from "./usage.js";
 import { hangupXaiCall } from "./hangup.js";
 import { CLIENT_TOOLS } from "./tools.js";
+import { isUrgent, urgencyFields, urgentHeadline, urgentPush } from "./urgency.js";
 import { handoffLead } from "../leads/handoff.js";
 import { transferToSchool } from "./transfer.js";
 
@@ -221,7 +222,9 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
           ]
             .filter(Boolean)
             .join(" ");
-          const needs = needsYouCopy({ outcome, callerName, summary: summaryBits });
+          const urgent = isUrgent(args);
+          const plain = needsYouCopy({ outcome, callerName, summary: summaryBits });
+          const needs = urgent ? { ...plain, headline: urgentHeadline(callerName) } : plain;
           const mail = renderCallNotificationEmail({
             receptionistName: deps.facts.assistant_name,
             schoolName: deps.facts.school_name,
@@ -235,6 +238,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
             openInAmberUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
             viewCallUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
             qualification: qualificationLines(details),
+            urgent,
           });
           try {
             await handoffLead(deps.pool, {
@@ -267,13 +271,15 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
               encryptionKey: deps.encryptionKey,
               fetchImpl,
             });
-            if (outcome === "enquiry" || outcome === "out_of_hours_message") {
+            // Sent whatever the availability setting: an instructor on a lesson still needs this one.
+            if (urgent || outcome === "enquiry" || outcome === "out_of_hours_message") {
               await sendClientPush(
                 deps.pool,
                 deps.client.id,
                 {
-                  title: needs.headline,
-                  body: needs.summary,
+                  ...(urgent
+                    ? urgentPush(callerName, details.message ?? details.notes ?? details.interest)
+                    : { title: needs.headline, body: needs.summary }),
                   data: { leadId, callSid: meta.callId },
                 },
                 fetchImpl,
@@ -323,8 +329,11 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
             sendEmail: !deps.isTest && deps.client.email_notifications_enabled !== false,
             buildEmail: ({ summary, callerName, callerNumber: number, startedAt: started }) => {
               const outcome = companionOutcome(tools);
-              const needs = needsYouCopy({ outcome, callerName, summary });
+              const urgent = tools.some((tool) => tool.result.ok === true && isUrgent(tool.args));
+              const plain = needsYouCopy({ outcome, callerName, summary });
+              const needs = urgent ? { ...plain, headline: urgentHeadline(callerName) } : plain;
               return renderCallNotificationEmail({
+                urgent,
                 receptionistName: assistantName,
                 schoolName,
                 needsYouHeadline: needs.headline,
@@ -347,6 +356,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
               const now = endedAt;
               const outcome = companionOutcome(tools);
               const callerName = callerNameFromTools(tools);
+              // The app reads the caller's name from this headline, so urgent calls keep the usual wording.
               const needs = needsYouCopy({ outcome, callerName, summary: record.summary });
               const lead = await deps.pool.query<{ phone: string | null; dualcontrol_status: string }>(
                 `select phone, dualcontrol_status from leads where client_id = $1 and call_id = (
@@ -441,6 +451,7 @@ export function leadDetails(args: Record<string, unknown>): Record<string, unkno
     ...(clip(args.message, 2000) ? { message: clip(args.message, 2000) } : {}),
     ...(clip(args.notes, 2000) ? { notes: clip(args.notes, 2000) } : {}),
     ...qualificationFields(args),
+    ...urgencyFields(args),
     consent_to_contact: args.consent_to_contact === true,
   };
 }

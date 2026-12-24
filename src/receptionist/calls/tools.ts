@@ -11,6 +11,19 @@ const QUALIFICATION_PROPERTIES = {
   preferred_days: { type: "string", description: "Days or times that suit them, such as weekday evenings" },
 };
 
+const URGENCY_PROPERTIES = {
+  urgency: {
+    type: "string",
+    enum: ["normal", "urgent_today"],
+    description: "urgent_today only when a current pupil is late, stuck, ill, or cancelling or moving a lesson that is today",
+  },
+  call_category: {
+    type: "string",
+    enum: ["new_enquiry", "existing_pupil_urgent", "existing_pupil_general", "other"],
+    description: "What kind of caller this is",
+  },
+};
+
 /** Tools for a school's receptionist. transfer_call never receives a destination. */
 export const CLIENT_TOOLS = [
   {
@@ -32,6 +45,7 @@ export const CLIENT_TOOLS = [
         },
         notes: { type: "string" },
         ...QUALIFICATION_PROPERTIES,
+        ...URGENCY_PROPERTIES,
       },
       required: ["name", "phone", "consent_to_contact"],
     },
@@ -49,6 +63,7 @@ export const CLIENT_TOOLS = [
         consent_to_contact: { type: "boolean" },
         notes: { type: "string" },
         ...QUALIFICATION_PROPERTIES,
+        ...URGENCY_PROPERTIES,
       },
       required: ["name", "phone"],
     },
@@ -63,6 +78,7 @@ export const CLIENT_TOOLS = [
         name: { type: "string" },
         phone: { type: "string" },
         message: { type: "string" },
+        ...URGENCY_PROPERTIES,
         consent_to_contact: { type: "boolean" },
       },
       required: ["name", "message"],
