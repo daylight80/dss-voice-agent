@@ -140,6 +140,7 @@ test("approval moves the Stripe trial end to approval plus seven days and tells 
       assert.ok(mail);
       assert.match(mail.text, /27 June 2026/);
       assert.match(mail.text, /£29\.99 a month/);
+      assert.equal(mail.text.includes("a month a month"), false);
       assert.match(mail.text, /\/amber\/billing\/portal\?t=/);
     }),
   );
