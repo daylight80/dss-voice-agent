@@ -100,6 +100,64 @@ test("dry-run buys a local number, falls back to mobile, and stops at the daily 
   }
 });
 
+test("two consecutive dry-run provisioning runs assign distinct numbers", { skip: databaseSkip }, async () => {
+  const saved = process.env.MAX_NUMBER_PURCHASES_PER_DAY;
+  process.env.MAX_NUMBER_PURCHASES_PER_DAY = "5";
+  try {
+    await withSchema(async (pool) => {
+      const first = await submitted(pool);
+      await runProvisioning(pool, first, { encryptionKey: testEncryptionKey() });
+      const second = await submitted(pool);
+      await runProvisioning(pool, second, { encryptionKey: testEncryptionKey() });
+
+      const assigned = await pool.query<{ client_id: string; e164: string; status: string }>(
+        `select n.client_id, n.e164, c.status
+         from client_numbers n
+         join clients c on c.id = n.client_id
+         where n.client_id = any($1::uuid[]) and n.status = 'active'
+         order by n.e164`,
+        [[first, second]],
+      );
+      assert.equal(assigned.rowCount, 2);
+      assert.equal(assigned.rows[0].status, "testing");
+      assert.equal(assigned.rows[1].status, "testing");
+      assert.notEqual(assigned.rows[0].e164, assigned.rows[1].e164);
+      assert.notEqual(assigned.rows[0].e164, "+442081941993");
+      assert.notEqual(assigned.rows[1].e164, "+442081941993");
+      assert.notEqual(assigned.rows[0].e164, "+441737301674");
+      assert.notEqual(assigned.rows[1].e164, "+441737301674");
+
+      const pooled = await pool.query<{ e164: string }>("select e164 from number_pool order by e164");
+      assert.equal(pooled.rowCount, 2);
+      assert.notEqual(pooled.rows[0].e164, pooled.rows[1].e164);
+    });
+  } finally {
+    if (saved === undefined) delete process.env.MAX_NUMBER_PURCHASES_PER_DAY;
+    else process.env.MAX_NUMBER_PURCHASES_PER_DAY = saved;
+  }
+});
+
+test("dry-run number search skips an E.164 already in number_pool", { skip: databaseSkip }, async () => {
+  await withSchema(async (pool) => {
+    await pool.query(
+      `insert into number_pool (e164, number_type, twilio_number_sid, twilio_bundle_sid, state)
+       values ('+441737000001', 'local', 'PN-dry-000001', 'dry-run-bundle', 'assigned')`,
+    );
+    const id = await submitted(pool);
+    await runProvisioning(pool, id, { encryptionKey: testEncryptionKey() });
+    const number = await pool.query<{ e164: string }>(
+      "select e164 from client_numbers where client_id = $1 and status = 'active'",
+      [id],
+    );
+    const status = await pool.query<{ status: string }>("select status from clients where id = $1", [id]);
+    assert.equal(status.rows[0].status, "testing");
+    assert.equal(number.rowCount, 1);
+    assert.notEqual(number.rows[0].e164, "+441737000001");
+    const pooled = await pool.query("select 1 from number_pool where e164 = $1", [number.rows[0].e164]);
+    assert.equal(pooled.rowCount, 1);
+  });
+});
+
 test("a bundle that is not approved stops provisioning without a purchase", { skip: databaseSkip }, async () => {
   await withSchema(async (pool) => {
     const id = await submitted(pool);
