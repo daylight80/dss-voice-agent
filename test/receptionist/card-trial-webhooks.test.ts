@@ -309,17 +309,20 @@ test("a failed first charge is recorded for a client still in onboarding without
   });
 });
 
-test("an out-of-order subscription event is retried and then succeeds", { skip: databaseSkip }, async () => {
+test("an out-of-order subscription event is stored and applied when checkout completes", { skip: databaseSkip }, async () => {
   await run(async ({ pool, base }) => {
     const early = subscriptionEvent("evt_o1", "customer.subscription.updated", "sub_o1", "cus_o1", {
       status: "trialing",
       cancel_at_period_end: false,
     });
-    assert.equal((await postEvent(base, early)).status, 500);
-    await postEvent(base, checkout("evt_o2", "cus_o1", "sub_o1", "o@school.test"));
     assert.equal((await postEvent(base, early)).status, 200);
+    const parked = await pool.query("select processed_at from stripe_events where event_id = 'evt_o1'");
+    assert.equal(parked.rows[0].processed_at, null);
+    await postEvent(base, checkout("evt_o2", "cus_o1", "sub_o1", "o@school.test"));
     const done = await pool.query("select processed_at from stripe_events where event_id = 'evt_o1'");
     assert.ok(done.rows[0].processed_at);
+    const row = (await pool.query("select subscription_status from clients")).rows[0];
+    assert.equal(row.subscription_status, "trialing");
   });
 });
 

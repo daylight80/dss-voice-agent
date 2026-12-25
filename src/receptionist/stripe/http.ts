@@ -82,7 +82,7 @@ function cancelTarget(): string {
   return product.includes("#") ? product : `${product}#pricing`;
 }
 
-/** POST /amber/stripe/webhook. A bad signature is 400. A handler failure is 500 so Stripe retries. */
+/** POST /amber/stripe/webhook. A bad signature is 400. A handler failure is 500 so Stripe retries. An invoice or subscription event that arrives before the client exists is stored and applied when checkout completes. */
 export async function handleStripeWebhook(
   req: express.Request,
   res: express.Response,

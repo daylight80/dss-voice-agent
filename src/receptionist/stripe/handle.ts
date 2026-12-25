@@ -17,18 +17,33 @@ export type StripeHandlerDeps = {
   gateway?: StripeGateway;
 };
 
+/** The client row is not in Postgres yet. Checkout will replay the parked event. */
+export class StripeClientNotReady extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StripeClientNotReady";
+  }
+}
+
 /**
  * Apply one verified Stripe event. The event row is locked, so a second
  * delivery waits and then does nothing if the first finished. A thrown error
  * rolls the work back and leaves the event unprocessed, so Stripe retries.
+ * If the client is not in the database yet, the payload is kept and
+ * `processed_at` stays empty until checkout creates the client.
  */
 export async function receiveStripeEvent(pool: pg.Pool, event: Stripe.Event, deps: StripeHandlerDeps): Promise<void> {
   const client = await pool.connect();
   try {
     await client.query("begin");
+    const customerId = eventCustomerId(event);
+    if (customerId) {
+      await client.query("select pg_advisory_xact_lock(hashtext(current_schema() || ':stripe:' || $1))", [customerId]);
+    }
     await client.query(
-      `insert into stripe_events (event_id, type) values ($1, $2) on conflict (event_id) do nothing`,
-      [event.id, event.type],
+      `insert into stripe_events (event_id, type, payload) values ($1, $2, $3::jsonb)
+       on conflict (event_id) do update set payload = coalesce(stripe_events.payload, excluded.payload)`,
+      [event.id, event.type, JSON.stringify(event)],
     );
     const locked = await client.query<{ processed_at: Date | null }>(
       "select processed_at from stripe_events where event_id = $1 for update",
@@ -38,10 +53,20 @@ export async function receiveStripeEvent(pool: pg.Pool, event: Stripe.Event, dep
       await client.query("commit");
       return;
     }
-    const notices = await dispatchEvent(client, event, deps);
-    for (const notice of notices) await deps.sendMail(notice);
-    await client.query("update stripe_events set processed_at = now() where event_id = $1", [event.id]);
-    await client.query("commit");
+    try {
+      const notices = await dispatchEvent(client, event, deps);
+      for (const notice of notices) await deps.sendMail(notice);
+      await client.query("update stripe_events set processed_at = now() where event_id = $1", [event.id]);
+      await client.query("commit");
+    } catch (err) {
+      if (err instanceof StripeClientNotReady) {
+        // Keep the payload and leave processed_at empty. A later checkout, or
+        // the billing sweep, applies the event once the client row exists.
+        await client.query("commit");
+        return;
+      }
+      throw err;
+    }
   } catch (err) {
     try {
       await client.query("rollback");
@@ -54,15 +79,77 @@ export async function receiveStripeEvent(pool: pg.Pool, event: Stripe.Event, dep
   }
 }
 
+/**
+ * Apply parked events whose client now exists. Safe to run twice: a finished
+ * event is skipped by `processed_at`.
+ */
+export async function replayDeferredStripeEvents(pool: pg.Pool, deps: StripeHandlerDeps): Promise<void> {
+  const pending = await pool.query<{ payload: Stripe.Event | null }>(
+    `select payload from stripe_events
+     where processed_at is null and payload is not null
+     order by received_at, event_id`,
+  );
+  for (const row of pending.rows) {
+    const event = asStripeEvent(row.payload);
+    if (!event) continue;
+    try {
+      await receiveStripeEvent(pool, event, deps);
+    } catch (err) {
+      console.error("[stripe] deferred event failed", event.type, err instanceof Error ? err.message : "error");
+    }
+  }
+}
+
 async function dispatchEvent(db: pg.PoolClient, event: Stripe.Event, deps: StripeHandlerDeps): Promise<ReceptionistMail[]> {
   const object = asRecord(event.data?.object) ?? {};
-  if (event.type === "checkout.session.completed") return checkoutCompleted(db, object, deps);
+  if (event.type === "checkout.session.completed") {
+    const notices = await checkoutCompleted(db, object, deps);
+    const replayed = await replayParkedForCheckout(db, object, deps, event.id);
+    return [...notices, ...replayed];
+  }
   if (event.type === "invoice.paid") return invoicePaid(db, object, deps.now());
   if (event.type === "invoice.payment_failed") return paymentFailed(db, object, deps.now());
   if (event.type === "customer.subscription.trial_will_end") return trialWillEnd(db, object, deps.now());
   if (event.type === "customer.subscription.updated") return subscriptionUpdated(db, object, deps.now());
   if (event.type === "customer.subscription.deleted") return subscriptionDeleted(db, object, deps.now());
   return [];
+}
+
+async function replayParkedForCheckout(
+  db: pg.PoolClient,
+  session: Record<string, unknown>,
+  deps: StripeHandlerDeps,
+  checkoutEventId: string,
+): Promise<ReceptionistMail[]> {
+  const customerId = idOf(session.customer) ?? "";
+  const subscriptionId = idOf(session.subscription) ?? "";
+  if (!customerId && !subscriptionId) return [];
+  const found = await findClient(db, customerId || null, subscriptionId);
+  if (!found) return [];
+  const pending = await db.query<{ event_id: string; payload: Stripe.Event | null }>(
+    `select event_id, payload from stripe_events
+     where processed_at is null and payload is not null and event_id <> $1
+     order by received_at, event_id`,
+    [checkoutEventId],
+  );
+  const notices: ReceptionistMail[] = [];
+  for (const row of pending.rows) {
+    const parked = asStripeEvent(row.payload);
+    if (!parked || !eventMatchesClient(parked, customerId, subscriptionId)) continue;
+    await db.query("savepoint parked_stripe_event");
+    try {
+      const parkedNotices = await dispatchEvent(db, parked, deps);
+      await db.query("update stripe_events set processed_at = now() where event_id = $1", [row.event_id]);
+      await db.query("release savepoint parked_stripe_event");
+      notices.push(...parkedNotices);
+    } catch (err) {
+      await db.query("rollback to savepoint parked_stripe_event");
+      if (err instanceof StripeClientNotReady) continue;
+      // Keep checkout successful. The parked event stays unprocessed for the sweep.
+      console.error("[stripe] parked event failed", parked.type, err instanceof Error ? err.message : "error");
+    }
+  }
+  return notices;
 }
 
 async function checkoutCompleted(
@@ -250,7 +337,7 @@ async function subscriptionUpdated(
     [subscriptionId, customerId ?? ""],
   );
   const row = found.rows[0];
-  if (!row) throw new Error("Subscription client is not ready");
+  if (!row) throw new StripeClientNotReady("Subscription client is not ready");
   const status = stringOf(subscription.status);
   const trialEnd = unixDate(subscription.trial_end);
   const priceId = subscriptionPriceId(subscription);
@@ -300,7 +387,7 @@ async function paymentFailed(
   const customerId = idOf(invoice.customer);
   const subscriptionId = subscriptionIdOf(invoice);
   const found = await findClient(db, customerId, subscriptionId);
-  if (!found) throw new Error("Invoice client is not ready");
+  if (!found) throw new StripeClientNotReady("Invoice client is not ready");
   return recordPaymentFailed(db, found, now);
 }
 
@@ -311,8 +398,9 @@ async function subscriptionDeleted(
 ): Promise<ReceptionistMail[]> {
   const subscriptionId = stringOf(subscription.id);
   const customerId = idOf(subscription.customer);
+  if (!subscriptionId && !customerId) return [];
   const found = await findClient(db, customerId, subscriptionId);
-  if (!found) return [];
+  if (!found) throw new StripeClientNotReady("Subscription client is not ready");
   const details = asRecord(subscription.cancellation_details);
   const state = await db.query<{
     trial_card_required: boolean;
@@ -460,7 +548,7 @@ async function trialWillEnd(db: pg.PoolClient, subscription: Record<string, unkn
     [subscriptionId, customerId ?? ""],
   );
   const row = found.rows[0];
-  if (!row) throw new Error("Subscription client is not ready");
+  if (!row) throw new StripeClientNotReady("Subscription client is not ready");
   if (!row.trial_card_required || row.trial_cancelled_at || row.trial_converted_at) return [];
   // Under the go-live clock the trial has not really started until the school is approved, so there is nothing to remind about.
   if (receptionistConfig.trialClockStart === "go_live" && !row.approved_at) return [];
@@ -627,7 +715,7 @@ async function invoicePaid(db: pg.PoolClient, invoice: Record<string, unknown>, 
     [customerId, subscriptionId],
   );
   const row = client.rows[0];
-  if (!row) throw new Error("Invoice client is not ready");
+  if (!row) throw new StripeClientNotReady("Invoice client is not ready");
 
   const cardTrial = row.trial_card_required;
   const amountPaid = typeof invoice.amount_paid === "number" ? invoice.amount_paid : null;
@@ -781,4 +869,25 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 
 function isUnique(err: unknown): boolean {
   return typeof err === "object" && err !== null && "code" in err && (err as { code?: string }).code === "23505";
+}
+
+function eventCustomerId(event: Stripe.Event): string {
+  const object = asRecord(event.data?.object) ?? {};
+  return idOf(object.customer) ?? "";
+}
+
+function eventMatchesClient(event: Stripe.Event, customerId: string, subscriptionId: string): boolean {
+  const object = asRecord(event.data?.object) ?? {};
+  const eventCustomer = idOf(object.customer) ?? "";
+  const eventSubscription =
+    event.type.startsWith("customer.subscription.") ? stringOf(object.id) : subscriptionIdOf(object);
+  if (customerId && eventCustomer && eventCustomer === customerId) return true;
+  if (subscriptionId && eventSubscription && eventSubscription === subscriptionId) return true;
+  return false;
+}
+
+function asStripeEvent(value: unknown): Stripe.Event | undefined {
+  const record = asRecord(value);
+  if (!record || typeof record.id !== "string" || typeof record.type !== "string") return undefined;
+  return record as unknown as Stripe.Event;
 }
