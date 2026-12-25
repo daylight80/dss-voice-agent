@@ -6,9 +6,11 @@ import { receptionistConfig } from "../config.js";
 import { withTransaction } from "../db/pool.js";
 import { renderGreeting } from "../script/render.js";
 import type { ClientFacts } from "../clients/facts.js";
+import { isOnTrial } from "../calls/usage.js";
 import { cancelRejectedTrial, startTrialAtGoLive } from "../stripe/golive.js";
 import type { StripeGateway } from "../stripe/gateway.js";
 import { hashToken, newToken } from "../tokens.js";
+import { escapeHtml } from "../web/html.js";
 
 export type Check = { name: string; ok: boolean; required: boolean };
 
@@ -214,23 +216,75 @@ export async function decideApproval(
   return { ok: true, clientId: link.client_id };
 }
 
-export function welcomeEmail(input: { school: string; assistant: string; number: string; greeting: string; plan: string }): { subject: string; text: string } {
+const PRIVACY_POLICY_URL = "https://drivingschoolsolutions.co.uk/privacy-policy/";
+const TERMS_URL = "https://drivingschoolsolutions.co.uk/terms-and-conditions/";
+
+export function welcomeOnTrial(input: {
+  trialEndsAt: Date | string | null;
+  trialCardRequired: boolean;
+  trialConvertedAt: Date | string | null;
+  trialCancelledAt: Date | string | null;
+  now: Date;
+}): boolean {
+  if (input.trialConvertedAt || input.trialCancelledAt) return false;
+  if (input.trialCardRequired) return true;
+  const ends = input.trialEndsAt ? new Date(input.trialEndsAt) : null;
+  return isOnTrial({ trial_ends_at: ends }, input.now);
+}
+
+export function welcomeEmail(input: {
+  school: string;
+  assistant: string;
+  number: string;
+  greeting: string;
+  plan: string;
+  trial?: boolean;
+}): { subject: string; text: string; html: string } {
+  const minutes = receptionistConfig.trialMinutes;
+  const usage = input.trial
+    ? `Enquiries are emailed to the addresses you nominated. You are on a free trial. After the trial, your plan is ${input.plan}. The trial includes ${minutes} minutes. When those minutes are used, AI Call Assist takes a short message until the paid plan starts. Top-up packs are not available during the trial.`
+    : `Enquiries are emailed to the addresses you nominated. Your plan is ${input.plan}. When the included minutes are used, extra minutes are counted at the plan rate unless you set a spending limit. We email a top-up link when you have used 80% of your included minutes, and again when those minutes are used.`;
+  const legalText = `Calls are transcribed and monitored. They are not recorded. Driving School Solutions keeps the transcripts for the retention period you agreed and acts as your processor. You can read the privacy policy at ${PRIVACY_POLICY_URL} and the terms and conditions at ${TERMS_URL}. The data-processing terms are on the Driving School Solutions website.`;
+  const paragraphs = [
+    `Hello,`,
+    `${input.assistant} is ready for ${input.school}. The number to forward calls to, and to put on cards and ads, is ${input.number}.`,
+    input.greeting,
+    usage,
+    legalText,
+    `You may want to tell your pupils that an AI receptionist will answer and that calls are transcribed and monitored.`,
+    `To change a detail, reply to this email.`,
+  ];
   return {
     subject: `Your receptionist is ready, ${input.school}`,
-    text: [
-      `Hello,`,
-      ``,
-      `${input.assistant} is ready for ${input.school}. The number to forward calls to, and to put on cards and ads, is ${input.number}.`,
-      ``,
-      input.greeting,
-      ``,
-      `Enquiries are emailed to the addresses you nominated. Your plan is ${input.plan}. When the included minutes are used, extra minutes are counted at the plan rate unless you set a spending limit. You can buy a top-up pack from the link in your billing email.`,
-      ``,
-      `Calls are transcribed and monitored. They are not recorded. Driving School Solutions keeps the transcripts for the retention period you agreed and acts as your processor. The privacy notice, the data-processing terms and the service terms are on the Driving School Solutions website.`,
-      ``,
-      `You may want to tell your pupils that an AI receptionist will answer and that calls are transcribed and monitored.`,
-      ``,
-      `To change a detail, reply to this email.`,
-    ].join("\n"),
+    text: paragraphs.join("\n\n"),
+    html: welcomeHtml(paragraphs),
   };
+}
+
+function welcomeHtml(paragraphs: string[]): string {
+  const body = paragraphs
+    .map((paragraph) => `<p>${linkLegal(escapeHtml(paragraph))}</p>`)
+    .join("\n");
+  return `<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <title>Your receptionist is ready</title>
+</head>
+<body>
+${body}
+</body>
+</html>`;
+}
+
+function linkLegal(escaped: string): string {
+  return escaped
+    .replace(
+      `privacy policy at ${PRIVACY_POLICY_URL}`,
+      `<a href="${PRIVACY_POLICY_URL}">privacy policy</a>`,
+    )
+    .replace(
+      `terms and conditions at ${TERMS_URL}`,
+      `<a href="${TERMS_URL}">terms and conditions</a>`,
+    );
 }
