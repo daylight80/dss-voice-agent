@@ -78,7 +78,7 @@ test("webhooks reject a bad signature, create one client, and open the usage per
           invoiceEvent("evt_early", "cus_missing", "sub_missing", "price_entry", "2026-06-01", "2026-07-01"),
           SECRET,
         );
-        assert.equal(early.status, 500);
+        assert.equal(early.status, 200);
         const unprocessed = await pool.query<{ processed_at: Date | null }>(
           "select processed_at from stripe_events where event_id = 'evt_early'",
         );

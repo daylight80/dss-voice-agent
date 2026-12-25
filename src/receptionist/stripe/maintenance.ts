@@ -4,7 +4,7 @@ import type { ReceptionistMail } from "../runtime.js";
 import { expireFailedPayments } from "./billing.js";
 import type { StripeGateway } from "./gateway.js";
 import { extendUnapprovedTrials } from "./golive.js";
-import { defaultStripeMail } from "./handle.js";
+import { defaultStripeMail, replayDeferredStripeEvents } from "./handle.js";
 import { expireTrials, remindTrials } from "./trial.js";
 
 /**
@@ -17,6 +17,7 @@ export async function runBillingMaintenance(
   send: (message: ReceptionistMail) => Promise<void> = defaultStripeMail,
   gateway?: StripeGateway,
 ): Promise<void> {
+  await replayDeferredStripeEvents(pool, { sendMail: send, now: () => now, gateway });
   await extendUnapprovedTrials(pool, now, gateway, send);
   const reminders = await remindTrials(pool, now);
   for (const notice of reminders) await send(notice);

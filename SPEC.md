@@ -892,7 +892,7 @@ Three recurring monthly GBP prices, with tax behaviour left unset and Stripe Tax
 ### 10.3 `POST /amber/stripe/webhook`
 
 - Use the raw request body (the existing `express.json` `verify` hook already keeps `req.rawBody`; confirm it is available for this route) and `stripe.webhooks.constructEvent` with `STRIPE_WEBHOOK_SECRET`. Invalid signature returns `400`.
-- Idempotency: insert into `stripe_events` first; if the id exists and `processed_at` is set, return `200` without doing anything. Mark `processed_at` after success. Return `500` on handler failure so Stripe retries.
+- Idempotency: insert into `stripe_events` first; if the id exists and `processed_at` is set, return `200` without doing anything. Mark `processed_at` after success. Return `500` on handler failure so Stripe retries. If `invoice.paid`, `invoice.payment_failed`, or a subscription event arrives before `checkout.session.completed` has created the client, store the payload, leave `processed_at` empty, return `200`, and apply the event as soon as the client exists.
 - Events and effects:
 
 | Event | Effect |
