@@ -8,6 +8,7 @@ import {
   approvalCsrfMatches,
   decideApproval,
   welcomeEmail,
+  welcomeOnTrial,
   type ApprovalDecision,
 } from "./flow.js";
 import { hashToken } from "../tokens.js";
@@ -107,8 +108,20 @@ async function show(res: express.Response, runtime: ReceptionistRuntime, token: 
 }
 
 async function sendWelcome(runtime: ReceptionistRuntime, clientId: string): Promise<void> {
-  const found = await runtime.pool.query<{ school_name: string; assistant_name: string; contact_email: string; plan: string; e164: string | null; greeting: string | null }>(
-    `select c.school_name, c.assistant_name, c.contact_email, c.plan::text, n.e164, s.greeting
+  const found = await runtime.pool.query<{
+    school_name: string;
+    assistant_name: string;
+    contact_email: string;
+    plan: string;
+    e164: string | null;
+    greeting: string | null;
+    trial_ends_at: Date | null;
+    trial_card_required: boolean;
+    trial_converted_at: Date | null;
+    trial_cancelled_at: Date | null;
+  }>(
+    `select c.school_name, c.assistant_name, c.contact_email, c.plan::text, n.e164, s.greeting,
+            c.trial_ends_at, c.trial_card_required, c.trial_converted_at, c.trial_cancelled_at
      from clients c
      left join client_numbers n on n.client_id = c.id and n.status = 'active'
      left join script_versions s on s.client_id = c.id
@@ -119,14 +132,22 @@ async function sendWelcome(runtime: ReceptionistRuntime, clientId: string): Prom
   const row = found.rows[0];
   if (!row || !runtime.sendMail) return;
   const plan = planByKey(row.plan);
+  const now = runtime.now?.() ?? new Date();
   const message = welcomeEmail({
     school: row.school_name,
     assistant: row.assistant_name || "Amber",
     number: row.e164 || "",
     greeting: row.greeting || "",
     plan: plan ? `${plan.label}, ${formatMonthlyPrice(plan.pricePence)}` : row.plan,
+    trial: welcomeOnTrial({
+      trialEndsAt: row.trial_ends_at,
+      trialCardRequired: row.trial_card_required === true,
+      trialConvertedAt: row.trial_converted_at,
+      trialCancelledAt: row.trial_cancelled_at,
+      now,
+    }),
   });
-  await runtime.sendMail({ to: row.contact_email, subject: message.subject, text: message.text });
+  await runtime.sendMail({ to: row.contact_email, subject: message.subject, text: message.text, html: message.html });
   const grant = receptionistConfig.adminEmail;
   if (grant) await runtime.sendMail({ to: grant, subject: `${row.school_name} is live`, text: `${row.school_name} is live on ${row.e164 ?? "its number"}.` });
 }
