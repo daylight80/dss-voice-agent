@@ -245,6 +245,26 @@ test("cancelling during the trial is recorded without an illegal status move, an
   });
 });
 
+test("cancelling during the trial emails one confirmation with the end date straight away", { skip: databaseSkip }, async () => {
+  await run(async ({ pool, base, mails }) => {
+    await postEvent(base, checkout("evt_c1", "cus_c1", "sub_c1", "c@school.test"));
+    const cancel = (id: string) =>
+      subscriptionEvent(id, "customer.subscription.updated", "sub_c1", "cus_c1", {
+        status: "trialing",
+        cancel_at_period_end: true,
+        trial_end: ts("2026-06-22T09:00:00.000Z"),
+      });
+    assert.equal((await postEvent(base, cancel("evt_c2"))).status, 200);
+    assert.equal((await postEvent(base, cancel("evt_c3"))).status, 200);
+    const sent = mails.filter((mail) => mail.subject === "Your AI Call Assist cancellation is confirmed");
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].to, "c@school.test");
+    assert.match(sent[0].text, /22 June 2026/);
+    assert.match(sent[0].text, /Nothing will be charged/);
+    assert.equal((await pool.query("select 1 from audit_log where action = 'trial_cancel_requested'")).rowCount, 1);
+  });
+});
+
 test("a subscription deleted during the trial closes with no charge and a one-day hold", { skip: databaseSkip }, async () => {
   await run(async ({ pool, base, mails, now }) => {
     await postEvent(base, checkout("evt_t1", "cus_t1", "sub_t1", "t@school.test"));

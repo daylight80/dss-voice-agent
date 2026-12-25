@@ -330,8 +330,13 @@ async function subscriptionUpdated(
     trial_ends_at: Date | null;
     trial_card_required: boolean;
     trial_converted_at: Date | null;
+    trial_blocked_reason: string | null;
+    status: string;
+    contact_email: string;
+    school_name: string | null;
   }>(
-    `select id, trial_ends_at, trial_card_required, trial_converted_at from clients
+    `select id, trial_ends_at, trial_card_required, trial_converted_at, trial_blocked_reason, status, contact_email, school_name
+     from clients
      where ($1 <> '' and stripe_subscription_id = $1) or ($2 <> '' and stripe_customer_id = $2)
      limit 1`,
     [subscriptionId, customerId ?? ""],
@@ -365,8 +370,9 @@ async function subscriptionUpdated(
   const details = asRecord(subscription.cancellation_details);
   // Stripe can give a cancellation as a date in place of the older flag.
   const cancelAtPeriodEnd = subscription.cancel_at_period_end === true || typeof subscription.cancel_at === "number";
+  let cancelRequested = false;
   if (row.trial_card_required) {
-    await noteCardTrialState(db, row.id, { status, cancelAtPeriodEnd, converted: row.trial_converted_at != null }, now);
+    cancelRequested = await noteCardTrialState(db, row.id, { status, cancelAtPeriodEnd, converted: row.trial_converted_at != null }, now);
   }
   if (cancelAtPeriodEnd || subscription.cancel_at_period_end === false) {
     await noteCancellation(db, row.id, {
@@ -376,7 +382,10 @@ async function subscriptionUpdated(
     });
   }
   if (status === "active" && !cancelAtPeriodEnd) await clearTrialHold(db, row.id);
-  return [];
+  // A blocked duplicate or a rejected school has already had its own email.
+  if (!cancelRequested || row.trial_blocked_reason || row.status === "rejected") return [];
+  const ends = unixDate(subscription.cancel_at) ?? trialEnd ?? row.trial_ends_at;
+  return [await cancelConfirmedMail(db, row, ends, now)];
 }
 
 async function paymentFailed(
@@ -583,21 +592,44 @@ async function noteCardTrialState(
   clientId: string,
   input: { status: string; cancelAtPeriodEnd: boolean; converted: boolean },
   now: Date,
-): Promise<void> {
+): Promise<boolean> {
   if (input.status === "active" && !input.converted) {
     await db.query("update clients set trial_converted_at = coalesce(trial_converted_at, $2) where id = $1", [clientId, now]);
-    return;
+    return false;
   }
-  if (input.status !== "trialing") return;
+  if (input.status !== "trialing") return false;
   if (input.cancelAtPeriodEnd) {
     const marked = await db.query(
       `update clients set trial_cancelled_at = $2 where id = $1 and trial_cancelled_at is null returning id`,
       [clientId, now],
     );
-    if ((marked.rowCount ?? 0) > 0) await audit(db, clientId, "trial_cancel_requested", {});
-    return;
+    if ((marked.rowCount ?? 0) === 0) return false;
+    await audit(db, clientId, "trial_cancel_requested", {});
+    return true;
   }
   await db.query("update clients set trial_cancelled_at = null where id = $1 and trial_cancelled_at is not null", [clientId]);
+  return false;
+}
+
+/** Sent as soon as a school cancels, so they are not left waiting for the trial to end to hear back. */
+async function cancelConfirmedMail(
+  db: pg.PoolClient,
+  row: { id: string; contact_email: string; school_name: string | null },
+  ends: Date | null | undefined,
+  now: Date,
+): Promise<ReceptionistMail> {
+  const portal = await billingLink(db, row.id, now);
+  const school = row.school_name || "your school";
+  return {
+    to: row.contact_email,
+    subject: "Your AI Call Assist cancellation is confirmed",
+    text: [
+      ends
+        ? `We have your cancellation. The free trial for ${school} ends on ${formatDate(ends)}. Nothing will be charged.`
+        : `We have your cancellation. The free trial for ${school} stops when it ends. Nothing will be charged.`,
+      portal ? `Changed your mind? You can restart your plan before then:\n\n${portal}` : "Changed your mind? Reply to this email before then.",
+    ].join("\n\n"),
+  };
 }
 
 /** First charge after a card-backed trial. Sends the plan-started email once. */
