@@ -194,7 +194,14 @@ test("a card during the hold restores answering, and the trial reminder is sent 
         await runBillingMaintenance(pool, new Date("2026-10-01T11:00:00.000Z"), async (message) => {
           mails.push(message);
         });
-        assert.equal(mails.filter((mail) => mail.subject === "Your AI Call Assist free trial ends soon").length, 1);
+        const reminders = mails.filter((mail) => mail.subject === "Your AI Call Assist free trial ends soon");
+        assert.equal(reminders.length, 1);
+        assert.match(reminders[0].text, /To keep your existing number, add a card here/);
+        assert.match(reminders[0].text, /\/amber\/checkout\?plan=entry/);
+        assert.match(reminders[0].text, /local or non-geographic number/);
+        assert.match(reminders[0].text, /please contact us at hello@drivingschoolsolutions\.co\.uk/);
+        assert.match(reminders[0].text, /hello@drivingschoolsolutions\.co\.uk/);
+        assert.match(reminders[0].text, /2 October 2026/);
       } finally {
         await close();
       }

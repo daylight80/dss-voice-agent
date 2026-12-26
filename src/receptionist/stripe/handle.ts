@@ -9,7 +9,7 @@ import { newToken } from "../tokens.js";
 import { planForPriceId } from "./checkout.js";
 import type { StripeGateway } from "./gateway.js";
 import { billingLink, closeSubscription, noteCancellation, recordPaymentFailed, resumePaidClient } from "./billing.js";
-import { cardLink, clearTrialHold, findTrialBlock, lapseTrial, recordTrial, trialHoldLabel, trialIdentity } from "./trial.js";
+import { cardLink, clearTrialHold, findTrialBlock, lapseTrial, preferLocalNumberText, recordTrial, trialHoldLabel, trialIdentity } from "./trial.js";
 
 export type StripeHandlerDeps = {
   sendMail: (message: ReceptionistMail) => Promise<void>;
@@ -579,10 +579,11 @@ async function trialWillEnd(db: pg.PoolClient, subscription: Record<string, unkn
 export function cardTrialReminderText(school: string, endsOn: string, price: string, portal: string): string {
   return [
     `The free trial for ${school} ends on ${endsOn}.`,
-    `After that, ${price} is charged to the card you gave when you signed up. No VAT is added.`,
+    `To keep your existing number, you do not need to do anything. After that, ${price} is charged to the card you gave when you signed up. No VAT is added.`,
     portal
       ? `To cancel before then and pay nothing, or to change the card:\n\n${portal}`
       : "Reply to this email if you want to cancel or change the card.",
+    preferLocalNumberText(),
   ].join("\n\n");
 }
 
