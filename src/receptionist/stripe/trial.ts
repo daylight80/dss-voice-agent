@@ -1,4 +1,5 @@
 import pg from "pg";
+import { AGENCY } from "../../agency-facts.js";
 import { receptionistConfig } from "../config.js";
 import { applyTransition, canTransition, type ClientStatus } from "../clients/state.js";
 import type { ReceptionistMail } from "../runtime.js";
@@ -208,14 +209,10 @@ export async function remindTrials(db: pg.Pool | pg.PoolClient, now: Date): Prom
       [row.id],
     );
     const link = cardLink();
-    const when = row.trial_ends_at.toISOString().slice(0, 10);
     notices.push({
       to: row.contact_email,
       subject: `Your AI Call Assist free trial ends soon`,
-      text: [
-        `The free trial for ${row.school_name || "your school"} ends on ${when}.`,
-        link ? `Add a card if you want to keep the number:\n\n${link}` : "Reply to this email if you want to add a card.",
-      ].join("\n\n"),
+      text: noCardTrialReminderText(row.school_name || "your school", formatTrialDate(row.trial_ends_at), link),
     });
   }
   return notices;
@@ -308,6 +305,26 @@ export function websiteDomain(website: string | null | undefined): string | null
   } catch {
     return null;
   }
+}
+
+/** Reminder for a no-card trial: keep the current number by adding a card, or ask for a local number. */
+export function noCardTrialReminderText(school: string, endsOn: string, link: string): string {
+  return [
+    `The free trial for ${school} ends on ${endsOn}.`,
+    link
+      ? `To keep your existing number, add a card here:\n\n${link}`
+      : "To keep your existing number, reply to this email if you want to add a card.",
+    preferLocalNumberText(),
+  ].join("\n\n");
+}
+
+/** Shared line for trial reminders when a school would rather have a local or geographic number. */
+export function preferLocalNumberText(): string {
+  return `If you would prefer a local or geographic number instead, contact us at ${AGENCY.email}.`;
+}
+
+function formatTrialDate(date: Date): string {
+  return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/London" }).format(date);
 }
 
 function addDays(date: Date, days: number): Date {

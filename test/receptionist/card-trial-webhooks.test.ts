@@ -191,6 +191,9 @@ test("trial_will_end sends one reminder and the daily job sends none for a card-
     assert.match(reminders[0].text, /£29\.99 a month/);
     assert.equal(reminders[0].text.includes("a month a month"), false);
     assert.match(reminders[0].text, /\/amber\/billing\/portal\?t=/);
+    assert.match(reminders[0].text, /To keep your existing number, you do not need to do anything/);
+    assert.match(reminders[0].text, /local or geographic number/);
+    assert.match(reminders[0].text, /hello@drivingschoolsolutions\.co\.uk/);
 
     await pool.query("update clients set trial_ends_at = $1", [new Date(now().getTime() + 24 * 3600 * 1000)]);
     await pool.query("delete from audit_log where action = 'trial_reminder'");
