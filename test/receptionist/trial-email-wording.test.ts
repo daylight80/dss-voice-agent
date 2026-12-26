@@ -10,7 +10,7 @@ const PRICE = formatMonthlyPrice(PLANS.entry.pricePence);
 const CARD_LINK = "https://amber.example.test/amber/checkout?plan=entry";
 const PORTAL = "https://amber.example.test/amber/billing/portal?t=abc";
 const LOCAL_NUMBER = new RegExp(
-  `If you would prefer a local or geographic number instead, contact us at ${AGENCY.email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.`,
+  `If you would prefer a local or non-geographic number instead, please contact us at ${AGENCY.email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.`,
 );
 
 function assertNoEmoji(text: string): void {
@@ -47,7 +47,7 @@ test("a no-card trial reminder offers to keep the number or ask for a local one"
     [
       "The free trial for Test Driving School Sutton ends on 27 December 2026.",
       `To keep your existing number, add a card here:\n\n${CARD_LINK}`,
-      `If you would prefer a local or geographic number instead, contact us at ${AGENCY.email}.`,
+      `If you would prefer a local or non-geographic number instead, please contact us at ${AGENCY.email}.`,
     ].join("\n\n"),
   );
   assert.match(text, LOCAL_NUMBER);
@@ -70,7 +70,7 @@ test("a card-backed trial reminder offers to keep the number or ask for a local 
       "The free trial for Alpha School ends on 22 June 2026.",
       `To keep your existing number, you do not need to do anything. After that, ${PRICE} is charged to the card you gave when you signed up. No VAT is added.`,
       `To cancel before then and pay nothing, or to change the card:\n\n${PORTAL}`,
-      `If you would prefer a local or geographic number instead, contact us at ${AGENCY.email}.`,
+      `If you would prefer a local or non-geographic number instead, please contact us at ${AGENCY.email}.`,
     ].join("\n\n"),
   );
   assert.match(text, /£29\.99 a month/);

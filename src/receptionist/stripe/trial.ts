@@ -318,9 +318,9 @@ export function noCardTrialReminderText(school: string, endsOn: string, link: st
   ].join("\n\n");
 }
 
-/** Shared line for trial reminders when a school would rather have a local or geographic number. */
+/** Shared line for trial reminders when a school would rather have a local or non-geographic number. */
 export function preferLocalNumberText(): string {
-  return `If you would prefer a local or geographic number instead, contact us at ${AGENCY.email}.`;
+  return `If you would prefer a local or non-geographic number instead, please contact us at ${AGENCY.email}.`;
 }
 
 function formatTrialDate(date: Date): string {
