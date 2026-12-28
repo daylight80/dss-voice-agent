@@ -1,7 +1,7 @@
 import pg from "pg";
 import type Stripe from "stripe";
 import { deliverEmail } from "../../notify.js";
-import { openUsagePeriod, prepareOverageCharge, recordTopup } from "../calls/usage.js";
+import { openUsagePeriod, recordTopup } from "../calls/usage.js";
 import { receptionistConfig } from "../config.js";
 import { formatMonthlyPrice, isPlanKey, planByKey, type PlanKey, type TopupMinutes } from "../plans.js";
 import type { ReceptionistMail } from "../runtime.js";
@@ -825,14 +825,6 @@ async function invoicePaid(db: pg.PoolClient, invoice: Record<string, unknown>, 
     allowanceMinutes: allowance,
   });
   if (!opened) return [];
-  const previous = await db.query<{ id: string }>(
-    `select id from usage_periods
-     where client_id = $1 and period_end <= $2 and period_start <> $2
-     order by period_end desc
-     limit 1`,
-    [row.id, line.start],
-  );
-  if (previous.rows[0]) await prepareOverageCharge(db, previous.rows[0].id);
   await resumePaidClient(db, row.id);
   if (!cardTrial) return [];
   return planStarted(db, row, plan, now);

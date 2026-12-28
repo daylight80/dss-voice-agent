@@ -298,40 +298,6 @@ export async function dispatchUsageAlerts(
   }
 }
 
-/**
- * Notes a finished period's totals. stripe/overage.ts does the charging.
- */
-export async function prepareOverageCharge(
-  db: pg.Pool | pg.PoolClient,
-  periodId: string,
-): Promise<{ periodId: string; overageMinutes: number; overagePence: number; method: "unbilled_next_invoice" }> {
-  const found = await db.query<{ overage_minutes: number; overage_pence: number; client_id: string }>(
-    "select client_id, overage_minutes, overage_pence from usage_periods where id = $1",
-    [periodId],
-  );
-  const row = found.rows[0];
-  if (!row) throw new Error("Usage period not found");
-  await db.query(
-    `insert into audit_log (actor, action, client_id, meta)
-     values ('system', 'overage_unbilled', $1, $2::jsonb)`,
-    [
-      row.client_id,
-      JSON.stringify({
-        periodId,
-        overageMinutes: row.overage_minutes,
-        overagePence: row.overage_pence,
-        method: "unbilled_next_invoice",
-      }),
-    ],
-  );
-  return {
-    periodId,
-    overageMinutes: row.overage_minutes,
-    overagePence: row.overage_pence,
-    method: "unbilled_next_invoice",
-  };
-}
-
 /** Email once when a top-up still has minutes and expires within 7 days. */
 export async function sendTopupExpiryReminders(
   pool: pg.Pool,

@@ -243,7 +243,7 @@ export async function billingLink(db: pg.Pool | pg.PoolClient, clientId: string,
   return `${base}/amber/billing/portal?t=${encodeURIComponent(token)}`;
 }
 
-async function holdNumber(db: pg.PoolClient, clientId: string, until: Date): Promise<void> {
+export async function holdNumber(db: pg.PoolClient, clientId: string, until: Date): Promise<void> {
   await db.query(
     `update number_pool set state = 'held', held_until = $2, last_client_id = $1
      where id in (select pool_id from client_numbers where client_id = $1 and pool_id is not null)
@@ -252,7 +252,7 @@ async function holdNumber(db: pg.PoolClient, clientId: string, until: Date): Pro
   );
 }
 
-async function releaseNumber(db: pg.PoolClient, clientId: string, now: Date): Promise<void> {
+export async function releaseNumber(db: pg.PoolClient, clientId: string, now: Date): Promise<void> {
   await db.query(
     `update number_pool set state = 'available', held_until = null, pooled_at = $2
      where last_client_id = $1 and state = 'held'`,

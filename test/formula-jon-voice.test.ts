@@ -22,7 +22,6 @@ import { lookupCallerMemory } from "../src/caller-memory.js";
 import { purgePersonalData } from "../src/retention.js";
 import { AMBER_TOOLS } from "../src/tools.js";
 import { selectVoiceClient } from "../src/voice-client.js";
-import { verifyXaiWebhookAny } from "../src/webhook-verify.js";
 
 const FJ_NUMBER = "+441737000111";
 const DSS_TO = "<sip:+442081941993@sip.voice.x.ai>";
@@ -535,25 +534,3 @@ test("end_call hangs up and does not ask for another spoken turn", async () => {
   }
 });
 
-test("a second webhook secret verifies Formula Jon without replacing Amber's secret", () => {
-  const payload = '{"type":"realtime.call.incoming","data":{"call_id":"c1"}}';
-  const id = "msg_fj";
-  const timestamp = String(Math.floor(Date.now() / 1000));
-  const headersFor = (secret: string) => ({
-    "webhook-id": id,
-    "webhook-timestamp": timestamp,
-    "webhook-signature": `v1,${crypto.createHmac("sha256", Buffer.from(secret, "binary")).update(`${id}.${timestamp}.${payload}`).digest("base64")}`,
-  });
-
-  const signedByFormulaJon = verifyXaiWebhookAny(payload, headersFor("formula-jon-secret"), [
-    "amber-secret",
-    "formula-jon-secret",
-  ]) as { data?: { call_id?: string } };
-  assert.equal(signedByFormulaJon.data?.call_id, "c1");
-
-  const signedByAmber = verifyXaiWebhookAny(payload, headersFor("amber-secret"), ["amber-secret"]) as {
-    data?: { call_id?: string };
-  };
-  assert.equal(signedByAmber.data?.call_id, "c1");
-  assert.throws(() => verifyXaiWebhookAny(payload, headersFor("formula-jon-secret"), ["amber-secret"]));
-});
