@@ -47,6 +47,12 @@ export const PRICES = {
   voiceMinute200: "25p",
   voiceMinute300: "20p",
   chatgptHub: "£49",
+  adiReview1: "£9.99",
+  adiReview3: "£24.99",
+  adiReview5: "£29.99",
+  socialProvisional: "£149.99",
+  socialFullLicence: "£299.99",
+  socialPassPlus: "£699.99",
 } as const;
 
 /**
@@ -168,9 +174,19 @@ Only quote these. Do not invent others. If a price or package is not listed, say
 - An AI chat assistant set up on the driving school's website. She answers questions while the instructor is teaching and passes every enquiry to them.
 - There is no published price. Do not quote one. Offer a callback with a member of the team.
 
+### ADI Review Pack
+- 1 pack ${PRICES.adiReview1}, 3 packs ${PRICES.adiReview3}, or 5 packs ${PRICES.adiReview5}.
+- Each pack is one NFC review card and one in-car NFC sticker, set up with the instructor's Google review link.
+- Postage is included, sent by Royal Mail 2nd Class, aiming to arrive within 3 weekdays.
+
+### Social Media Management packages (monthly)
+- The Provisional Package: ${PRICES.socialProvisional} a month — 2 posts a week on one platform (Facebook or Instagram).
+- The Full Licence Package: ${PRICES.socialFullLicence} a month — 4 posts a week across Facebook and Instagram, plus review and Google Business Profile management.
+- The Pass Plus Package: ${PRICES.socialPassPlus} a month — 5 posts a week across Facebook, Instagram, and Google Business Profile, plus short-form video editing.
+
 ### Also offered (brief description; exact package detail → callback)
 - Local SEO Strategy and Google Business Profile management
-- Social Media Management and Review Management / ADI Review Pack
+- Review Management
 - Website Hosting
 - Content Marketing and Generative Engine Optimisation`;
 }
