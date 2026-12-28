@@ -23,7 +23,7 @@ import { buildXaiBody, readModelOutput, type Completer } from "../src/mirra-xai.
 import { listLeads, notifyGrant, type LeadRecord } from "../src/notify.js";
 
 const APPROVED_AMBER_SCRIPT =
-  "eddf09f5cbbcc2bd3364361d85049d21d9eeceee3306af4c65462c01ff276d34";
+  "545a0a884082468ac008e4a5c748d72e63fc92d10f467780d2542f3c1bb66b05";
 
 test("Amber's approved script is unchanged and Mirra quotes the same facts", () => {
   const hash = crypto.createHash("sha256").update(AMBER_INSTRUCTIONS).digest("hex");
@@ -64,7 +64,12 @@ test("Amber's approved script is unchanged and Mirra quotes the same facts", () 
   assert.equal(PRICES.voiceMinute300, "20p");
   assert.equal(PRICES.chatgptHub, "£49");
   assert.equal("voiceSetup" in PRICES, false);
-  assert.equal((Object.values(PRICES) as readonly string[]).includes("£24.99"), false);
+  assert.equal(PRICES.adiReview1, "£9.99");
+  assert.equal(PRICES.adiReview3, "£24.99");
+  assert.equal(PRICES.adiReview5, "£29.99");
+  assert.equal(PRICES.socialProvisional, "£149.99");
+  assert.equal(PRICES.socialFullLicence, "£299.99");
+  assert.equal(PRICES.socialPassPlus, "£699.99");
   const voiceFacts = facts.split("### AI Voice Receptionist")[1]?.split("### ChatGPT Business Hub")[0] ?? "";
   assert.match(voiceFacts, /7-day free trial/);
   assert.match(voiceFacts, /no set-up fee/i);
@@ -86,12 +91,32 @@ test("Amber's approved script is unchanged and Mirra quotes the same facts", () 
     false,
   );
   assert.equal(mentionsUnknownPrice("The AI Voice Receptionist is £29.99 a month."), false);
-  assert.equal(mentionsUnknownPrice("The AI Voice Receptionist is £24.99 a month."), true);
   assert.equal(mentionsUnknownPrice("ChatGPT Business Hub is £49, or £49.00. An extra area is £30 a month."), false);
   assert.equal(mentionsUnknownPrice("After the included minutes it is £0.30, £0.25 or £0.20 a minute."), false);
   assert.equal(mentionsUnknownPrice("It is 30 pence a minute after that."), false);
   assert.equal(mentionsUnknownPrice("That overage is 15p a minute."), true);
   assert.equal(mentionsUnknownPrice("The chat bot is £19.99 a month."), true);
+  const adiFacts = facts.split("### ADI Review Pack")[1]?.split("### Social Media Management packages (monthly)")[0] ?? "";
+  assert.match(adiFacts, /1 pack £9\.99, 3 packs £24\.99, or 5 packs £29\.99/);
+  assert.match(adiFacts, /Each pack is one NFC review card and one in-car NFC sticker, set up with the instructor's Google review link/);
+  assert.match(adiFacts, /Postage is included, sent by Royal Mail 2nd Class, aiming to arrive within 3 weekdays/);
+  const socialFacts = facts.split("### Social Media Management packages (monthly)")[1]?.split("### Also offered")[0] ?? "";
+  assert.match(socialFacts, /The Provisional Package: £149\.99 a month — 2 posts a week on one platform \(Facebook or Instagram\)/);
+  assert.match(socialFacts, /The Full Licence Package: £299\.99 a month — 4 posts a week across Facebook and Instagram, plus review and Google Business Profile management/);
+  assert.match(socialFacts, /The Pass Plus Package: £699\.99 a month — 5 posts a week across Facebook, Instagram, and Google Business Profile, plus short-form video editing/);
+  assert.match(facts, /### Social Media Management packages \(monthly\)/);
+  assert.equal(
+    mentionsUnknownPrice(
+      `ADI Review Pack: 1 pack ${PRICES.adiReview1}, 3 packs ${PRICES.adiReview3}, or 5 packs ${PRICES.adiReview5}. ` +
+        `The Provisional Package is ${PRICES.socialProvisional} a month. ` +
+        `The Full Licence Package is ${PRICES.socialFullLicence} a month. ` +
+        `The Pass Plus Package is ${PRICES.socialPassPlus} a month.`,
+    ),
+    false,
+  );
+  assert.equal(mentionsUnknownPrice("3 ADI Review Packs are £24.99."), false);
+  assert.equal(mentionsUnknownPrice("The Provisional Package is £149.99 a month."), false);
+  assert.equal(mentionsUnknownPrice("Social Media Management is £99.99 a month."), true);
 });
 
 test("chat requests stay on the agency facts and do not enable web search", () => {
@@ -312,6 +337,14 @@ test("conversation length and invented prices never reach the visitor as fact", 
   assert.equal(
     finalReply("The AI Voice Receptionist is £29.99 a month.", []),
     "The AI Voice Receptionist is £29.99 a month.",
+  );
+  assert.equal(
+    finalReply("3 ADI Review Packs are £24.99, postage included.", []),
+    "3 ADI Review Packs are £24.99, postage included.",
+  );
+  assert.equal(
+    finalReply("The Provisional Package is £149.99 a month.", []),
+    "The Provisional Package is £149.99 a month.",
   );
   assert.match(finalReply("The chat bot is £19.99 a month, then 15p.", []), /only quote the prices published/);
 });
