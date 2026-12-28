@@ -158,11 +158,17 @@ export async function applyCallUsage(
     await db.query("update topups set minutes_remaining = $2 where id = $1", [topup.id, topup.minutes_remaining]);
   }
 
-  const addedOverage = input.trial || input.spendingLimitPence === 0 ? 0 : remaining;
+  const extra = input.trial || input.spendingLimitPence === 0 ? 0 : remaining;
   const rate = overagePence(input.plan);
+  // Never charge past the school's cap. A limit lowered below what is owed does not reduce it.
+  const uncapped = period.overage_pence + extra * rate;
+  const overagePenceTotal =
+    input.spendingLimitPence == null || input.spendingLimitPence === 0
+      ? uncapped
+      : Math.max(period.overage_pence, Math.min(uncapped, input.spendingLimitPence));
+  const addedOverage = Math.ceil((overagePenceTotal - period.overage_pence) / rate);
   const usedMinutes = period.used_minutes + fromAllowance;
   const overageMinutes = period.overage_minutes + addedOverage;
-  const overagePenceTotal = period.overage_pence + addedOverage * rate;
   const capacity = allowanceCap + (input.trial ? 0 : topups.reduce((sum, topup) => sum + topup.minutes, 0));
   const consumed =
     usedMinutes + (input.trial ? 0 : topups.reduce((sum, topup) => sum + (topup.minutes - topup.minutes_remaining), 0));
