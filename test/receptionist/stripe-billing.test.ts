@@ -190,6 +190,40 @@ test("a failed payment is answered for 7 days, then paused, and a payment in the
   }
 });
 
+test("a school whose account is closed can pay again and is sent a set-up link", { skip: databaseSkip }, async () => {
+  const saved = saveEnv(["PUBLIC_BASE_URL", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRICE_ENTRY"]);
+  process.env.PUBLIC_BASE_URL = "https://amber.example.test";
+  process.env.STRIPE_WEBHOOK_SECRET = SECRET;
+  process.env.STRIPE_PRICE_ENTRY = "price_entry";
+  try {
+    await withSchema(async (pool) => {
+      const mails: ReceptionistMail[] = [];
+      const stripe = fakeStripe();
+      const { base, close } = await listen(pool, stripe, mails, () => new Date("2026-11-01T09:00:00.000Z"));
+      try {
+        await postEvent(base, paidEvent("evt_first", "cus_first", "sub_first", "sam@back.test"), SECRET);
+        await pool.query("update clients set status = 'closed'");
+        mails.length = 0;
+        const again = await postEvent(base, paidEvent("evt_again", "cus_again", "sub_again", "sam@back.test"), SECRET);
+        assert.equal(again.status, 200);
+        const rows = await pool.query<{ status: string; stripe_subscription_id: string }>(
+          "select status, stripe_subscription_id from clients order by stripe_subscription_id",
+        );
+        assert.deepEqual(rows.rows, [
+          { status: "onboarding", stripe_subscription_id: "sub_again" },
+          { status: "closed", stripe_subscription_id: "sub_first" },
+        ]);
+        assert.ok(mails.some((mail) => mail.to === "sam@back.test" && mail.text.includes("/amber/magic?t=")));
+        assert.ok(!stripe.calls.some((call) => call.startsWith("cancel:")));
+      } finally {
+        await close();
+      }
+    });
+  } finally {
+    restoreEnv(saved);
+  }
+});
+
 async function activate(pool: import("pg").Pool, id: string): Promise<void> {
   for (const status of ["details_submitted", "provisioning", "testing", "awaiting_approval", "active"] as const) {
     await transitionClient(pool, { clientId: id, to: status, actor: "system" });

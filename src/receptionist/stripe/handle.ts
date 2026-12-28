@@ -182,10 +182,12 @@ async function checkoutCompleted(
     postcode: stringOf(address?.postal_code),
     website: stringOf(metadata.website),
   });
-  const existing = await db.query<{ id: string; stripe_subscription_id: string | null }>(
-    `select id, stripe_subscription_id from clients where lower(contact_email) = $1 order by created_at limit 1 for update`,
+  const existing = await db.query<{ id: string; stripe_subscription_id: string | null; status: string }>(
+    `select id, stripe_subscription_id, status from clients where lower(contact_email) = $1 order by created_at for update`,
     [email],
   );
+  // A closed account cannot be reopened, so a school that comes back gets a new one.
+  const open = existing.rows.find((row) => row.status !== "closed");
   const consent = asRecord(session.consent);
   const termsAt = consent?.terms_of_service === "accepted" ? now : null;
 
@@ -206,17 +208,17 @@ async function checkoutCompleted(
     ];
   }
 
-  if (!trial && existing.rows[0]) {
-    const previous = existing.rows[0].stripe_subscription_id;
+  if (!trial && open) {
+    const previous = open.stripe_subscription_id;
     await db.query(
       `update clients
        set stripe_customer_id = $2, stripe_subscription_id = $3, plan = $4,
            terms_accepted_at = coalesce(terms_accepted_at, $5),
            contact_name = coalesce(contact_name, $6), updated_at = now()
        where id = $1`,
-      [existing.rows[0].id, customerId, subscriptionId, plan, termsAt, cleanName(stringOf(details?.name))],
+      [open.id, customerId, subscriptionId, plan, termsAt, cleanName(stringOf(details?.name))],
     );
-    await clearTrialHold(db, existing.rows[0].id);
+    await clearTrialHold(db, open.id);
     if (previous && previous !== subscriptionId && deps.gateway) await deps.gateway.cancelSubscription(previous);
     const price = formatMonthlyPrice(planByKey(plan)?.pricePence ?? 0);
     return [
