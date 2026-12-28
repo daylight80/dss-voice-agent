@@ -564,3 +564,26 @@ function fakeSocket(): FakeSocket {
   };
   return socket;
 }
+
+test("extra minutes are never charged past the spending limit, even across calls", { skip: databaseSkip }, async () => {
+  await withSchema(async (pool) => {
+    const id = await school(pool, "entry", { spendingLimitPence: 100 });
+    await openUsagePeriod(pool, {
+      clientId: id,
+      periodStart: new Date("2026-03-01T00:00:00.000Z"),
+      periodEnd: new Date("2026-04-01T00:00:00.000Z"),
+      allowanceMinutes: 0,
+    });
+    const now = new Date("2026-03-02T00:00:00.000Z");
+    const charged = async () =>
+      (await pool.query<{ overage_pence: number; overage_minutes: number; used_minutes: number }>(
+        "select overage_pence, overage_minutes, used_minutes from usage_periods where client_id = $1",
+        [id],
+      )).rows[0];
+    await Promise.all([draw(pool, id, 3, now), draw(pool, id, 10, now)]);
+    assert.equal((await charged()).overage_pence, 100);
+    await draw(pool, id, 5, now);
+    assert.equal((await charged()).overage_pence, 100);
+    assert.equal((await charged()).overage_minutes, Math.ceil(100 / PLANS.entry.overagePence));
+  });
+});
