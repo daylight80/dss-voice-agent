@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFile } from "node:fs/promises";
 import { createApp } from "../../src/index.js";
 import { insertClient } from "../../src/receptionist/clients/repo.js";
 import { purgeExpired } from "../../src/receptionist/admin/retention.js";
@@ -237,6 +238,18 @@ test("the profile gives each school its own active receptionist number", { skip:
     } finally {
       await close();
     }
+  });
+});
+
+test("the Formula Jon number migration records it once, for that school only", { skip: databaseSkip }, async () => {
+  await withSchema(async (pool) => {
+    const jon = await seedSchool(pool, { school: "Formula Jon Driving School" });
+    await seedSchool(pool, { email: "bea@beta.test", school: "Beta Motors School" });
+    const sql = await readFile(new URL("../../migrations/021_formula_jon_number.sql", import.meta.url), "utf8");
+    await pool.query(sql);
+    await pool.query(sql);
+    const rows = await pool.query("select client_id, e164, status, pool_id from client_numbers");
+    assert.deepEqual(rows.rows, [{ client_id: jon, e164: "+441737301674", status: "active", pool_id: null }]);
   });
 });
 
