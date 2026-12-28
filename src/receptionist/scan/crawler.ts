@@ -31,7 +31,13 @@ export type CrawlDeps = {
   userAgent?: string;
 };
 
-type ResponseLike = { status: number; headers: { get(name: string): string | null }; text(): Promise<string>; url?: string };
+type ResponseLike = {
+  status: number;
+  headers: { get(name: string): string | null };
+  text(): Promise<string>;
+  body?: ReadableStream<Uint8Array> | null;
+  url?: string;
+};
 
 /**
  * Breadth-first crawl of one site. Unsafe addresses are refused before any
@@ -53,8 +59,9 @@ export async function crawlSite(startRaw: string, deps: CrawlDeps = {}): Promise
   const origin = checked.url;
 
   const robotsUrl = new URL("/robots.txt", origin);
-  const robots = await getText(fetchImpl, robotsUrl, userAgent, timeoutMs, lookup);
-  if (robots.blocked) {
+  const robots = await getText(fetchImpl, robotsUrl, userAgent, timeoutMs, maxBytes, lookup);
+  // A cut-off robots file could lose its Disallow lines, so an oversized one blocks the scan.
+  if (robots.blocked || robots.tooLarge) {
     return { status: "blocked", failureReason: "robots_disallowed", pages: [], robotsBlocked: true };
   }
   const robotsBody = robots.status === 404 ? "" : robots.text;
@@ -70,7 +77,7 @@ export async function crawlSite(startRaw: string, deps: CrawlDeps = {}): Promise
   if (robots.status === 200 || robots.status === 404) {
     const mapUrl = new URL("/sitemap.xml", origin);
     if (robotsDecision(robotsBody, userAgent, "/sitemap.xml").allowed) {
-      const map = await getText(fetchImpl, mapUrl, userAgent, timeoutMs, lookup);
+      const map = await getText(fetchImpl, mapUrl, userAgent, timeoutMs, maxBytes, lookup);
       if (map.status === 200) {
         for (const loc of sitemapUrls(map.text)) {
           const target = await checkScanUrl(loc, lookup);
@@ -126,8 +133,9 @@ async function getText(
   url: URL,
   userAgent: string,
   timeoutMs: number,
+  maxBytes: number,
   lookup: AddressLookup | undefined,
-): Promise<{ status: number; text: string; blocked: boolean }> {
+): Promise<{ status: number; text: string; blocked: boolean; tooLarge?: boolean }> {
   const safe = await checkScanUrl(url.href, lookup);
   if (!safe.ok) return { status: 0, text: "", blocked: true };
   try {
@@ -141,8 +149,8 @@ async function getText(
       return { status: response.status, text: "", blocked: false };
     }
     if (response.status >= 500) return { status: response.status, text: "", blocked: true };
-    const text = response.status === 404 ? "" : await response.text();
-    return { status: response.status, text, blocked: false };
+    const body = response.status === 404 ? { text: "", tooLarge: false } : await readCapped(response, maxBytes);
+    return { status: response.status, text: body.text, tooLarge: body.tooLarge, blocked: false };
   } catch {
     return { status: 0, text: "", blocked: true };
   }
@@ -186,9 +194,17 @@ async function getDocument(
     return getDocument(fetchImpl, next, userAgent, timeoutMs, maxBytes, lookup, hops + 1);
   }
   const contentType = response.headers.get("content-type") ?? "";
-  const html = await response.text();
-  const bytes = Buffer.byteLength(html);
-  if (bytes > maxBytes) {
+  let body: { text: string; bytes: number; tooLarge: boolean };
+  try {
+    body = await readCapped(response, maxBytes);
+  } catch {
+    return {
+      refused: false,
+      page: { url: safe.url.href, status: response.status, contentType, bytes: 0, skipped: "timeout" },
+    };
+  }
+  const { text: html, bytes, tooLarge } = body;
+  if (tooLarge) {
     return { refused: false, page: { url: safe.url.href, status: response.status, contentType, bytes, skipped: "too_large" } };
   }
   const type = contentType.toLowerCase();
@@ -197,6 +213,30 @@ async function getDocument(
   }
   const extracted = extractPage(html, safe.url.href);
   return { refused: false, page: { url: safe.url.href, status: response.status, contentType: contentType || "text/html", bytes, extracted } };
+}
+
+/** Reads no further than the limit, so a huge file cannot use up the server's memory. */
+async function readCapped(response: ResponseLike, maxBytes: number): Promise<{ text: string; bytes: number; tooLarge: boolean }> {
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  if (response.body) {
+    const reader = response.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      bytes += value.byteLength;
+      if (bytes > maxBytes) {
+        await reader.cancel();
+        break;
+      }
+    }
+  } else {
+    const whole = Buffer.from(await response.text());
+    chunks.push(whole);
+    bytes = whole.byteLength;
+  }
+  return { text: Buffer.concat(chunks).toString("utf8"), bytes, tooLarge: bytes > maxBytes };
 }
 
 function normalise(url: URL): string {

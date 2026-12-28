@@ -47,7 +47,13 @@ export async function enqueueScan(
     [input.clientId, input.startUrl, purge, source, now],
   );
   const id = created.rows[0].id;
-  const job = runWhenFree(pool, id, input.startUrl, deps);
+  // An error here must not go unhandled: Node would stop the server and drop live calls.
+  const job = runWhenFree(pool, id, input.startUrl, deps).catch(async (err: unknown) => {
+    console.error("[scan] failed", err instanceof Error ? err.message : "error");
+    await pool
+      .query("update scan_runs set status = 'failed', failure_reason = 'error', finished_at = now() where id = $1", [id])
+      .catch(() => console.error("[scan] could not mark the run failed"));
+  });
   running.add(job);
   void job.finally(() => running.delete(job));
   return { id, started: true };

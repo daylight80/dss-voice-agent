@@ -228,3 +228,55 @@ function serve(routes: Record<string, { type: string; body: string; status?: num
     });
   });
 }
+
+test("a scan that throws is marked failed instead of crashing the server", { skip: databaseSkip }, async () => {
+  const server = await serve({
+    "/robots.txt": { type: "text/plain", body: "" },
+    "/": { type: "text/html", body: `<html><body><a href="/a">A</a></body></html>` },
+    "/a": { type: "text/html", body: "<html><body>A</body></html>" },
+  });
+  try {
+    await withSchema(async (pool) => {
+      const clientId = await insertClient(pool, { plan: "entry", contactEmail: "sam@alpha.test" });
+      const queued = await enqueueScan(pool, { clientId, startUrl: "http://school.test/" }, {
+        lookup: publicLookup,
+        fetchImpl: fixtureFetch(server.url),
+        sleep: async () => {
+          throw new Error("boom");
+        },
+        maxPages: 2,
+        userAgent: "AmberSetup/1.0",
+      });
+      await settleScans();
+      const run = await pool.query<{ status: string }>("select status from scan_runs where id = $1", [queued.id]);
+      assert.equal(run.rows[0].status, "failed");
+    });
+  } finally {
+    await server.close();
+  }
+});
+
+test("a huge page stops downloading at the size limit", async () => {
+  let pulled = 0;
+  const huge = () =>
+    new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulled >= 1000) return controller.close();
+        pulled += 1;
+        controller.enqueue(new Uint8Array(1024).fill(97));
+      },
+    });
+  const result = await crawlSite("http://school.test/", {
+    lookup: publicLookup,
+    fetchImpl: async (input) =>
+      String(input).endsWith("/")
+        ? new Response(huge(), { headers: { "content-type": "text/html" } })
+        : new Response("", { status: 404 }),
+    sleep: async () => {},
+    maxBytes: 4096,
+    maxPages: 1,
+    userAgent: "AmberSetup/1.0",
+  });
+  assert.equal(result.pages[0]?.skipped, "too_large");
+  assert.ok(pulled < 20, `read ${pulled} KB`);
+});
