@@ -8,6 +8,7 @@ import type { ReceptionistMail } from "../runtime.js";
 import { newToken } from "../tokens.js";
 import { planForPriceId } from "./checkout.js";
 import type { StripeGateway } from "./gateway.js";
+import { flushOutbox, queueMail } from "./outbox.js";
 import { billingLink, closeSubscription, noteCancellation, recordPaymentFailed, resumePaidClient } from "./billing.js";
 import { cardLink, clearTrialHold, findTrialBlock, lapseTrial, preferLocalNumberText, recordTrial, trialHoldLabel, trialIdentity } from "./trial.js";
 
@@ -55,7 +56,7 @@ export async function receiveStripeEvent(pool: pg.Pool, event: Stripe.Event, dep
     }
     try {
       const notices = await dispatchEvent(client, event, deps);
-      for (const notice of notices) await deps.sendMail(notice);
+      for (const notice of notices) await queueMail(client, notice);
       await client.query("update stripe_events set processed_at = now() where event_id = $1", [event.id]);
       await client.query("commit");
     } catch (err) {
@@ -77,6 +78,10 @@ export async function receiveStripeEvent(pool: pg.Pool, event: Stripe.Event, dep
   } finally {
     client.release();
   }
+  // After the commit: a failed send stays queued and does not undo the payment or make Stripe resend.
+  await flushOutbox(pool, deps.sendMail).catch((err: unknown) => {
+    console.error("[outbox] flush failed", err instanceof Error ? err.message : "error");
+  });
 }
 
 /**

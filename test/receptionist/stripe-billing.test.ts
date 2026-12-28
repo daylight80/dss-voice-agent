@@ -6,7 +6,9 @@ import { shouldAnswerCaller } from "../../src/receptionist/calls/answer.js";
 import { getClient } from "../../src/receptionist/clients/repo.js";
 import { transitionClient } from "../../src/receptionist/clients/state.js";
 import { requestCancelAtPeriodEnd } from "../../src/receptionist/stripe/billing.js";
+import { receiveStripeEvent } from "../../src/receptionist/stripe/handle.js";
 import { runBillingMaintenance } from "../../src/receptionist/stripe/maintenance.js";
+import { flushOutbox } from "../../src/receptionist/stripe/outbox.js";
 import type { StripeGateway } from "../../src/receptionist/stripe/gateway.js";
 import { newToken } from "../../src/receptionist/tokens.js";
 import type { ReceptionistMail } from "../../src/receptionist/runtime.js";
@@ -247,6 +249,37 @@ test("a second checkout with a paying school's email does not replace its plan",
       } finally {
         await close();
       }
+    });
+  } finally {
+    restoreEnv(saved);
+  }
+});
+
+test("a failed email keeps the payment, lets the others go, and is sent on a later run", { skip: databaseSkip }, async () => {
+  const saved = saveEnv(["PUBLIC_BASE_URL", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRICE_ENTRY", "ADMIN_APPROVAL_EMAIL"]);
+  process.env.PUBLIC_BASE_URL = "https://amber.example.test";
+  process.env.STRIPE_WEBHOOK_SECRET = SECRET;
+  process.env.STRIPE_PRICE_ENTRY = "price_entry";
+  process.env.ADMIN_APPROVAL_EMAIL = "grant@dss.test";
+  try {
+    await withSchema(async (pool) => {
+      const sent: string[] = [];
+      let down = true;
+      const send = async (message: ReceptionistMail) => {
+        if (down && message.to === "sam@mail.test") throw new Error("mail is down");
+        sent.push(message.to);
+      };
+      await receiveStripeEvent(pool, paidEvent("evt_mail", "cus_mail", "sub_mail", "sam@mail.test") as never, {
+        sendMail: send,
+        now: () => new Date(),
+      });
+      assert.equal((await pool.query("select 1 from clients")).rows.length, 1);
+      assert.deepEqual(sent, ["grant@dss.test"]);
+      down = false;
+      await pool.query("update email_outbox set next_try_at = now()");
+      await flushOutbox(pool, send);
+      assert.deepEqual(sent, ["grant@dss.test", "sam@mail.test"]);
+      assert.equal((await pool.query("select 1 from email_outbox")).rows.length, 0);
     });
   } finally {
     restoreEnv(saved);

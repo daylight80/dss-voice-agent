@@ -20,6 +20,7 @@ import { createLiveStripeGateway } from "./receptionist/stripe/gateway.js";
 import { runBillingMaintenance } from "./receptionist/stripe/maintenance.js";
 import { resumeProvisioning } from "./receptionist/provisioning/resume.js";
 import { defaultStripeMail } from "./receptionist/stripe/handle.js";
+import { flushOutbox, queueMail } from "./receptionist/stripe/outbox.js";
 import { canChargeOverage, chargeOverage } from "./receptionist/stripe/overage.js";
 import { startRetentionJob } from "./receptionist/admin/retention.js";
 import { copyFormulaJonCall } from "./receptionist/companion/formula-jon-copy.js";
@@ -188,7 +189,7 @@ async function start(): Promise<void> {
         : {}),
     };
     const remind = () => {
-      void sendTopupExpiryReminders(pool).catch((err: unknown) => {
+      void sendTopupExpiryReminders(pool, new Date(), (message) => queueMail(pool, message)).catch((err: unknown) => {
         console.error("[usage] top-up reminder failed", err instanceof Error ? err.message : "error");
       });
     };
@@ -203,6 +204,13 @@ async function start(): Promise<void> {
     maintain();
     const billing = setInterval(maintain, 24 * 60 * 60 * 1000);
     billing.unref?.();
+    // Retries billing emails that failed to send.
+    const outbox = setInterval(() => {
+      void flushOutbox(pool, defaultStripeMail).catch((err: unknown) => {
+        console.error("[outbox] flush failed", err instanceof Error ? err.message : "error");
+      });
+    }, 5 * 60 * 1000);
+    outbox.unref?.();
     startRetentionJob(pool);
     startNudgeJob(pool);
     startWeeklySummaryJob(pool, defaultStripeMail);
