@@ -31,6 +31,7 @@ let linkLimiter = createRateLimiter([
   { windowMs: 60 * 60_000, max: 12 },
 ]);
 let verifyLimiter = createRateLimiter([{ windowMs: 15 * 60_000, max: 10 }]);
+let verifyEmailLimiter = createRateLimiter([{ windowMs: 15 * 60_000, max: 10 }]);
 let passwordIpLimiter = createRateLimiter([{ windowMs: 15 * 60_000, max: 20 }]);
 let passwordEmailLimiter = createRateLimiter([{ windowMs: 15 * 60_000, max: 8 }]);
 let apiLimiter = createRateLimiter([{ windowMs: 60_000, max: 60 }]);
@@ -43,6 +44,7 @@ export function resetCompanionLimitsForTests(): void {
     { windowMs: 60 * 60_000, max: 12 },
   ]);
   verifyLimiter = createRateLimiter([{ windowMs: 15 * 60_000, max: 10 }]);
+  verifyEmailLimiter = createRateLimiter([{ windowMs: 15 * 60_000, max: 10 }]);
   passwordIpLimiter = createRateLimiter([{ windowMs: 15 * 60_000, max: 20 }]);
   passwordEmailLimiter = createRateLimiter([{ windowMs: 15 * 60_000, max: 8 }]);
   apiLimiter = createRateLimiter([{ windowMs: 60_000, max: 60 }]);
@@ -135,7 +137,10 @@ async function requestLink(req: express.Request, res: express.Response, runtime:
 
 async function verify(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
   const visitor = req.ip || "unknown";
-  const decision = verifyLimiter.allow(`companion-verify:${visitor}`);
+  const byIp = verifyLimiter.allow(`companion-verify:${visitor}`);
+  // Per account too, so a 6-digit code cannot be guessed from many addresses.
+  const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  const decision = byIp.ok && email ? verifyEmailLimiter.allow(`companion-verify-email:${email}`) : byIp;
   if (!decision.ok) {
     res.setHeader("Retry-After", String(decision.retryAfterSeconds));
     res.status(429).json({ error: "Please wait a moment and try again." });
