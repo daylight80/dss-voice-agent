@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFile } from "node:fs/promises";
 import { createApp } from "../../src/index.js";
 import { insertClient } from "../../src/receptionist/clients/repo.js";
 import { purgeExpired } from "../../src/receptionist/admin/retention.js";
@@ -210,6 +211,45 @@ test("sign-out and sign-in elsewhere stop this phone's notifications, and only t
     } finally {
       await close();
     }
+  });
+});
+
+test("the profile gives each school its own active receptionist number", { skip: databaseSkip }, async () => {
+  resetCompanionLimitsForTests();
+  await withSchema(async (pool) => {
+    const alpha = await seedSchool(pool);
+    await seedSchool(pool, { email: "bea@beta.test", school: "Beta Motors School" });
+    const add = (e164: string, status: string) =>
+      pool.query(
+        `insert into client_numbers (client_id, e164, twilio_number_sid, twilio_bundle_sid, status)
+         values ($1, $2, 'PN-test', 'BU-test', $3)`,
+        [alpha, e164, status],
+      );
+    await add("+442079460001", "released");
+    await add("+442079460002", "active");
+    const { base, close } = await listen(pool);
+    const numberFor = async (email: string) => {
+      const response = await get(base, "/api/amber/me", await signIn(pool, base, email));
+      return ((await response.json()) as { receptionist_number: string | null }).receptionist_number;
+    };
+    try {
+      assert.equal(await numberFor("sam@alpha.test"), "+442079460002");
+      assert.equal(await numberFor("bea@beta.test"), null);
+    } finally {
+      await close();
+    }
+  });
+});
+
+test("the Formula Jon number migration records it once, for that school only", { skip: databaseSkip }, async () => {
+  await withSchema(async (pool) => {
+    const jon = await seedSchool(pool, { school: "Formula Jon Driving School" });
+    await seedSchool(pool, { email: "bea@beta.test", school: "Beta Motors School" });
+    const sql = await readFile(new URL("../../migrations/021_formula_jon_number.sql", import.meta.url), "utf8");
+    await pool.query(sql);
+    await pool.query(sql);
+    const rows = await pool.query("select client_id, e164, status, pool_id from client_numbers");
+    assert.deepEqual(rows.rows, [{ client_id: jon, e164: "+441737301674", status: "active", pool_id: null }]);
   });
 });
 
