@@ -81,6 +81,20 @@ export type JoinOptions = {
 
 const activeCalls = new Set<string>();
 const summarisedCalls = new Set<string>();
+/** Calls that have hung up but are still saving their summary. */
+let savingCalls = 0;
+
+export function callsInProgress(): number {
+  return activeCalls.size + savingCalls;
+}
+
+/** For shutdown: wait until no call is running or saving, or the time is up. */
+export async function waitForCalls(timeoutMs: number, stepMs = 250): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (callsInProgress() > 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, stepMs));
+  }
+}
 
 function beginCall(callId: string): boolean {
   if (activeCalls.has(callId) || summarisedCalls.has(callId)) return false;
@@ -439,6 +453,7 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
     const endedAt = clock();
     const inFlight = Array.from(pending.values());
     // The call is already over. Summarise off the socket so email cannot delay it.
+    savingCalls += 1;
     setImmediate(() => {
       void (async () => {
         try {
@@ -477,6 +492,8 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
           );
         } catch (err) {
           console.error(`[call ${meta.callId}] call summary failed`, err);
+        } finally {
+          savingCalls -= 1;
         }
       })();
     });
