@@ -182,8 +182,16 @@ async function checkoutCompleted(
     postcode: stringOf(address?.postal_code),
     website: stringOf(metadata.website),
   });
-  const existing = await db.query<{ id: string; stripe_subscription_id: string | null; status: string }>(
-    `select id, stripe_subscription_id, status from clients where lower(contact_email) = $1 order by created_at for update`,
+  const existing = await db.query<{
+    id: string;
+    stripe_subscription_id: string | null;
+    status: string;
+    subscription_status: string | null;
+    trial_ends_at: Date | null;
+    trial_converted_at: Date | null;
+  }>(
+    `select id, stripe_subscription_id, status, subscription_status, trial_ends_at, trial_converted_at
+     from clients where lower(contact_email) = $1 order by created_at for update`,
     [email],
   );
   // A closed account cannot be reopened, so a school that comes back gets a new one.
@@ -205,6 +213,34 @@ async function checkoutCompleted(
         subject: "AI Call Assist free trial",
         text: "This email address, or this school, has already had an AI Call Assist free trial. A trial is one per school and one per email. You can take a paid plan from the pricing page.",
       },
+    ];
+  }
+
+  // Anyone can type any email at checkout, so a running paid plan is never replaced by one.
+  const paying =
+    open &&
+    ["active", "payment_failed", "cancelling"].includes(open.status) &&
+    open.subscription_status !== "canceled" &&
+    (!open.trial_ends_at || open.trial_converted_at) &&
+    open.stripe_subscription_id !== subscriptionId;
+  if (!trial && open && paying) {
+    if (!deps.gateway) throw new Error("Second subscription cannot be cancelled");
+    await deps.gateway.cancelSubscription(subscriptionId);
+    await audit(db, open.id, "second_checkout_cancelled", {});
+    const portal = await billingLink(db, open.id, now);
+    return [
+      {
+        to: email,
+        subject: "You already have an AI Call Assist plan",
+        text: [
+          "A new payment was started with this email address. Your existing plan has not been changed, and the new subscription has been cancelled.",
+          portal ? `To change your plan or card:\n\n${portal}` : "Reply to this email if you want to change your plan or card.",
+          "If you were charged, reply to this email and we will refund you.",
+        ].join("\n\n"),
+      },
+      ...(grantAddress()
+        ? [{ to: grantAddress(), subject: "Second checkout cancelled", text: `Check Stripe for a charge to refund.\n\nClient: ${open.id}` }]
+        : []),
     ];
   }
 

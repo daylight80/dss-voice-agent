@@ -43,11 +43,13 @@ test("onboarding uses a one-time link, escapes input, and submits to the thank-y
       const port = typeof address === "object" && address ? address.port : 0;
       const base = `http://127.0.0.1:${port}`;
       try {
-        const first = await fetch(`${base}/amber/magic?t=${encodeURIComponent(token)}`, { redirect: "manual" });
+        const viewed = await fetch(`${base}/amber/magic?t=${encodeURIComponent(token)}`, { redirect: "manual" });
+        assert.equal(viewed.status, 200);
+        const first = await fetch(`${base}/amber/magic?t=${encodeURIComponent(token)}`, { method: "POST", redirect: "manual" });
         assert.equal(first.status, 302);
         const cookie = (first.headers.get("set-cookie") ?? "").split(";")[0];
         assert.match(cookie, /amber_session=/);
-        const again = await fetch(`${base}/amber/magic?t=${encodeURIComponent(token)}`);
+        const again = await fetch(`${base}/amber/magic?t=${encodeURIComponent(token)}`, { method: "POST" });
         assert.equal(again.status, 400);
 
         const website = await fetch(`${base}/amber/onboarding/website`, { headers: { cookie } });

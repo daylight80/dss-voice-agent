@@ -224,6 +224,35 @@ test("a school whose account is closed can pay again and is sent a set-up link",
   }
 });
 
+test("a second checkout with a paying school's email does not replace its plan", { skip: databaseSkip }, async () => {
+  const saved = saveEnv(["PUBLIC_BASE_URL", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRICE_ENTRY"]);
+  process.env.PUBLIC_BASE_URL = "https://amber.example.test";
+  process.env.STRIPE_WEBHOOK_SECRET = SECRET;
+  process.env.STRIPE_PRICE_ENTRY = "price_entry";
+  try {
+    await withSchema(async (pool) => {
+      const mails: ReceptionistMail[] = [];
+      const stripe = fakeStripe();
+      const { base, close } = await listen(pool, stripe, mails, () => new Date("2026-11-01T09:00:00.000Z"));
+      try {
+        await postEvent(base, paidEvent("evt_owner", "cus_owner", "sub_owner", "sam@paid.test"), SECRET);
+        await activate(pool, (await pool.query<{ id: string }>("select id from clients")).rows[0].id);
+        mails.length = 0;
+        const other = await postEvent(base, paidEvent("evt_other", "cus_other", "sub_other", "sam@paid.test"), SECRET);
+        assert.equal(other.status, 200);
+        const row = await pool.query("select stripe_subscription_id, stripe_customer_id from clients");
+        assert.deepEqual(row.rows, [{ stripe_subscription_id: "sub_owner", stripe_customer_id: "cus_owner" }]);
+        assert.deepEqual(stripe.calls.filter((call) => call.startsWith("cancel:")), ["cancel:sub_other"]);
+        assert.ok(mails.some((mail) => mail.to === "sam@paid.test" && mail.text.includes("/amber/billing/portal?t=")));
+      } finally {
+        await close();
+      }
+    });
+  } finally {
+    restoreEnv(saved);
+  }
+});
+
 async function activate(pool: import("pg").Pool, id: string): Promise<void> {
   for (const status of ["details_submitted", "provisioning", "testing", "awaiting_approval", "active"] as const) {
     await transitionClient(pool, { clientId: id, to: status, actor: "system" });

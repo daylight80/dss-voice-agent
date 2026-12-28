@@ -71,7 +71,7 @@ test("only an admin link opens the admin pages, and secrets are not shown", { sk
         assert.equal(deniedHtml.includes("Schools"), false);
         assert.equal(deniedHtml.includes("webhook-secret-value"), false);
 
-        const opened = await fetch(`${base}/amber/admin/magic?t=${encodeURIComponent(token!)}`, { redirect: "manual" });
+        const opened = await fetch(`${base}/amber/admin/magic?t=${encodeURIComponent(token!)}`, { method: "POST", redirect: "manual" });
         assert.equal(opened.status, 302);
         const cookie = (opened.headers.get("set-cookie") ?? "").split(";")[0];
         const page = await fetch(`${base}/amber/admin`, { headers: { cookie } });
@@ -147,7 +147,7 @@ test("admin can add a pre-wired pool number and the secret is not shown again", 
       const port = typeof address === "object" && address ? address.port : 0;
       const base = `http://127.0.0.1:${port}`;
       try {
-        const opened = await fetch(`${base}/amber/admin/magic?t=${encodeURIComponent(token!)}`, { redirect: "manual" });
+        const opened = await fetch(`${base}/amber/admin/magic?t=${encodeURIComponent(token!)}`, { method: "POST", redirect: "manual" });
         const cookie = (opened.headers.get("set-cookie") ?? "").split(";")[0];
         const page = await fetch(`${base}/amber/admin`, { headers: { cookie } });
         const html = await page.text();
@@ -299,4 +299,45 @@ test("the retention job purges at start without an admin action", { skip: databa
       stop();
     }
   });
+});
+
+test("cancelling a paused school is refused before Stripe is told", { skip: databaseSkip }, async () => {
+  const savedAdmin = process.env.ADMIN_EMAIL;
+  process.env.ADMIN_EMAIL = "grant@dss.test";
+  try {
+    await withSchema(async (pool) => {
+      const inserted = await pool.query<{ id: string }>(
+        "insert into clients (plan, contact_email, status, stripe_subscription_id) values ('entry', 'sam@paused.test', 'paused', 'sub_paused') returning id",
+      );
+      const id = inserted.rows[0].id;
+      let told = 0;
+      const stripe = { cancelAtPeriodEnd: async () => void (told += 1) };
+      const token = await issueAdminLink(pool, "grant@dss.test", new Date());
+      const app = createApp({
+        receptionist: { enabled: true, pool, encryptionKey: testEncryptionKey(), stripe: stripe as never },
+      });
+      const server = app.listen(0, "127.0.0.1");
+      await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+      const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+      try {
+        const opened = await fetch(`${base}/amber/admin/magic?t=${encodeURIComponent(token!)}`, { method: "POST", redirect: "manual" });
+        const cookie = (opened.headers.get("set-cookie") ?? "").split(";")[0];
+        const html = await (await fetch(`${base}/amber/admin/clients/${id}`, { headers: { cookie } })).text();
+        const csrf = html.match(/name="csrf" value="([^"]+)"/)?.[1] ?? "";
+        const refused = await fetch(`${base}/amber/admin/clients/${id}`, {
+          method: "POST",
+          headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ csrf, action: "cancel" }),
+          redirect: "manual",
+        });
+        assert.equal(refused.status, 400);
+        assert.equal(told, 0);
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    });
+  } finally {
+    if (savedAdmin === undefined) delete process.env.ADMIN_EMAIL;
+    else process.env.ADMIN_EMAIL = savedAdmin;
+  }
 });

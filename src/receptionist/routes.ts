@@ -31,6 +31,7 @@ export function createReceptionistRouter(runtime?: ReceptionistRuntime): express
   };
 
   router.get("/amber/magic", (req, res) => guard(res, () => handleMagicLink(req, res, runtime!)));
+  router.post("/amber/magic", (req, res) => guard(res, () => handleMagicLink(req, res, runtime!)));
   router.get("/amber/onboarding/website", (req, res) => guard(res, () => handleOnboarding(req, res, runtime!)));
   router.post("/amber/onboarding/website", (req, res) => guard(res, () => handleOnboarding(req, res, runtime!)));
   router.get("/amber/onboarding/scan", (req, res) => guard(res, () => handleOnboarding(req, res, runtime!)));
@@ -41,6 +42,7 @@ export function createReceptionistRouter(runtime?: ReceptionistRuntime): express
   router.get("/amber/approval", (req, res) => guard(res, () => handleApproval(req, res, runtime!)));
   router.post("/amber/approval", (req, res) => guard(res, () => handleApproval(req, res, runtime!)));
   router.get("/amber/admin/magic", (req, res) => guard(res, () => handleAdmin(req, res, runtime!)));
+  router.post("/amber/admin/magic", (req, res) => guard(res, () => handleAdmin(req, res, runtime!)));
   router.get("/amber/admin/login", (req, res) => guard(res, () => handleAdmin(req, res, runtime!)));
   router.post("/amber/admin/login", (req, res) => guard(res, () => handleAdmin(req, res, runtime!)));
   router.get("/amber/admin", (req, res) => guard(res, () => handleAdmin(req, res, runtime!)));

@@ -50,7 +50,7 @@ test("the scan page says the website could not be read when a done crawl saved n
     const port = typeof address === "object" && address ? address.port : 0;
     const base = `http://127.0.0.1:${port}`;
     try {
-      const opened = await fetch(`${base}/amber/magic?t=${encodeURIComponent(token)}`, { redirect: "manual" });
+      const opened = await fetch(`${base}/amber/magic?t=${encodeURIComponent(token)}`, { method: "POST", redirect: "manual" });
       assert.equal(opened.status, 302);
       const cookie = (opened.headers.get("set-cookie") ?? "").split(";")[0];
       const page = await fetch(`${base}/amber/onboarding/scan?id=${encodeURIComponent(scan.rows[0].id)}`, { headers: { cookie } });

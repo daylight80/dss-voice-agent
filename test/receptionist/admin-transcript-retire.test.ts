@@ -30,7 +30,7 @@ async function listen(pool: pg.Pool, extra: Record<string, unknown> = {}) {
 async function signIn(pool: pg.Pool, base: string): Promise<string> {
   const token = await issueAdminLink(pool, "grant@dss.test", new Date());
   assert.ok(token);
-  const opened = await fetch(`${base}/amber/admin/magic?t=${encodeURIComponent(token!)}`, { redirect: "manual" });
+  const opened = await fetch(`${base}/amber/admin/magic?t=${encodeURIComponent(token!)}`, { method: "POST", redirect: "manual" });
   assert.equal(opened.status, 302);
   return (opened.headers.get("set-cookie") ?? "").split(";")[0];
 }

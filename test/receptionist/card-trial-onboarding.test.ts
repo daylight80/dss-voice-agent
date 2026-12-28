@@ -147,7 +147,7 @@ test("admin shows the trial type, status, dates and outcome with no card details
       const base = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
       try {
         const token = await issueAdminLink(pool, "grant@dss.test", new Date());
-        const opened = await fetch(`${base}/amber/admin/magic?t=${encodeURIComponent(token!)}`, { redirect: "manual" });
+        const opened = await fetch(`${base}/amber/admin/magic?t=${encodeURIComponent(token!)}`, { method: "POST", redirect: "manual" });
         const cookie = (opened.headers.get("set-cookie") ?? "").split(";")[0];
         const list = await (await fetch(`${base}/amber/admin`, { headers: { cookie } })).text();
         assert.match(list, /Card-backed trial, status trialing, ends 22 June 2026, cancelled during the trial 18 June 2026, blocked: website/);
@@ -228,7 +228,7 @@ async function submitOnboarding(
     "insert into magic_links (client_id, purpose, token_hash, expires_at) values ($1, 'onboarding', $2, now() + interval '1 day')",
     [clientId, hash],
   );
-  const opened = await fetch(`${base}/amber/magic?t=${encodeURIComponent(token)}`, { redirect: "manual" });
+  const opened = await fetch(`${base}/amber/magic?t=${encodeURIComponent(token)}`, { method: "POST", redirect: "manual" });
   const cookie = (opened.headers.get("set-cookie") ?? "").split(";")[0];
   const websitePage = await (await fetch(`${base}/amber/onboarding/website`, { headers: { cookie } })).text();
   const csrf = websitePage.match(/name="csrf" value="([^"]+)"/)?.[1] ?? "";
