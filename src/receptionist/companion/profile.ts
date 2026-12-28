@@ -109,6 +109,14 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
     if (item.outcome in breakdown) breakdown[item.outcome as keyof typeof breakdown] += item.n;
   }
 
+  const number = await pool.query<{ e164: string }>(
+    `select e164 from client_numbers
+     where client_id = $1 and status = 'active'
+     order by created_at desc
+     limit 1`,
+    [clientId],
+  );
+
   const limitPence = row.spending_limit_pence;
   return {
     school: {
@@ -128,6 +136,7 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
       out_of_area_policy: facts.out_of_area_policy ?? "take_details",
     },
     has_password: row.has_password,
+    receptionist_number: number.rows[0]?.e164 ?? null,
     app_scans_left: await appScansLeft(pool, clientId, now),
     receptionist_name: row.assistant_name ?? facts.assistant_name ?? "Amber",
     voice_id: clientVoiceId(row),

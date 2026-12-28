@@ -213,6 +213,33 @@ test("sign-out and sign-in elsewhere stop this phone's notifications, and only t
   });
 });
 
+test("the profile gives each school its own active receptionist number", { skip: databaseSkip }, async () => {
+  resetCompanionLimitsForTests();
+  await withSchema(async (pool) => {
+    const alpha = await seedSchool(pool);
+    await seedSchool(pool, { email: "bea@beta.test", school: "Beta Motors School" });
+    const add = (e164: string, status: string) =>
+      pool.query(
+        `insert into client_numbers (client_id, e164, twilio_number_sid, twilio_bundle_sid, status)
+         values ($1, $2, 'PN-test', 'BU-test', $3)`,
+        [alpha, e164, status],
+      );
+    await add("+442079460001", "released");
+    await add("+442079460002", "active");
+    const { base, close } = await listen(pool);
+    const numberFor = async (email: string) => {
+      const response = await get(base, "/api/amber/me", await signIn(pool, base, email));
+      return ((await response.json()) as { receptionist_number: string | null }).receptionist_number;
+    };
+    try {
+      assert.equal(await numberFor("sam@alpha.test"), "+442079460002");
+      assert.equal(await numberFor("bea@beta.test"), null);
+    } finally {
+      await close();
+    }
+  });
+});
+
 test("companion transcripts expire after 30 days and the purge removes them", { skip: databaseSkip }, async () => {
   await withSchema(async (pool) => {
     const id = await seedSchool(pool);
