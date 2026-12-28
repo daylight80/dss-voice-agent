@@ -170,6 +170,49 @@ test("companion calls, settings, push tokens, top-up and billing stay scoped to 
   });
 });
 
+test("sign-out and sign-in elsewhere stop this phone's notifications, and only this phone's", { skip: databaseSkip }, async () => {
+  resetCompanionLimitsForTests();
+  await withSchema(async (pool) => {
+    const alpha = await seedSchool(pool);
+    const beta = await seedSchool(pool, { email: "bea@beta.test", school: "Beta Motors School" });
+    const { base, close } = await listen(pool);
+    const phone = "ExponentPushToken[phone]";
+    const other = "ExponentPushToken[other]";
+    const rows = async () =>
+      (
+        await pool.query<{ client_id: string; expo_push_token: string }>(
+          "select client_id, expo_push_token from client_push_tokens",
+        )
+      ).rows
+        .map((row) => `${row.client_id} ${row.expo_push_token}`)
+        .sort();
+    const register = async (token: string, push: string) => {
+      const response = await post(base, "/api/amber/push-token", { expo_push_token: push, platform: "android" }, token);
+      assert.equal(response.status, 200);
+    };
+    try {
+      const alphaToken = await signIn(pool, base, "sam@alpha.test");
+      await register(alphaToken, phone);
+      await register(alphaToken, other);
+
+      const betaToken = await signIn(pool, base, "bea@beta.test");
+      await register(betaToken, phone);
+      assert.deepEqual(await rows(), [`${alpha} ${other}`, `${beta} ${phone}`].sort());
+
+      const out = await post(base, "/api/amber/auth/logout", { expo_push_token: phone }, betaToken);
+      assert.equal(out.status, 200);
+      assert.deepEqual(await rows(), [`${alpha} ${other}`]);
+
+      // Older app builds sign out with no token.
+      const old = await post(base, "/api/amber/auth/logout", {}, alphaToken);
+      assert.equal(old.status, 200);
+      assert.deepEqual(await rows(), [`${alpha} ${other}`]);
+    } finally {
+      await close();
+    }
+  });
+});
+
 test("companion transcripts expire after 30 days and the purge removes them", { skip: databaseSkip }, async () => {
   await withSchema(async (pool) => {
     const id = await seedSchool(pool);

@@ -230,6 +230,13 @@ async function scanResult(req: express.Request, res: express.Response, runtime: 
 async function logout(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
   const session = await requireSession(req, res, runtime);
   if (!session) return;
+  const pushToken = typeof req.body?.expo_push_token === "string" ? req.body.expo_push_token.trim() : "";
+  if (pushToken) {
+    await runtime.pool.query("delete from client_push_tokens where client_id = $1 and expo_push_token = $2", [
+      session.clientId,
+      pushToken,
+    ]);
+  }
   await revokeAppSession(runtime.pool, session.id, runtime.now?.() ?? new Date());
   res.status(200).json({ ok: true });
 }
@@ -391,6 +398,11 @@ async function pushToken(req: express.Request, res: express.Response, runtime: R
     res.status(400).json({ error: "Choose android or ios." });
     return;
   }
+  // A phone is signed in to one school at a time.
+  await runtime.pool.query("delete from client_push_tokens where expo_push_token = $1 and client_id <> $2", [
+    token,
+    session.clientId,
+  ]);
   await runtime.pool.query(
     `insert into client_push_tokens (client_id, expo_push_token, platform)
      values ($1, $2, $3)
