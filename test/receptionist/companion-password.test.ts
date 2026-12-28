@@ -100,3 +100,25 @@ test("changing the password signs out other devices and drops their push tokens"
     assert.equal(left.rows[0].n, 0);
   });
 });
+
+test("sign-in code guesses are limited per email, whatever address they come from", { skip: databaseSkip }, async () => {
+  await withApp(async ({ call }) => {
+    // Each request arrives with a different forwarded address, as a spread-out attacker would.
+    let address = 0;
+    const real = globalThis.fetch;
+    globalThis.fetch = (input, init) =>
+      real(input, {
+        ...init,
+        headers: { ...(init?.headers as Record<string, string>), "x-forwarded-for": `203.0.113.${(address += 1)}` },
+      });
+    try {
+      for (let i = 0; i < 10; i += 1) {
+        assert.equal((await call("/auth/verify", { email: EMAIL, code: "000000" })).status, 401);
+      }
+      assert.equal((await call("/auth/verify", { email: EMAIL.toUpperCase(), code: "000000" })).status, 429);
+      assert.equal((await call("/auth/verify", { email: "other@alpha.test", code: "000000" })).status, 401);
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+});
