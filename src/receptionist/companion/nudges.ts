@@ -48,6 +48,10 @@ export async function sendDueNudges(
          and c.callback_nudges_enabled_at is not null
          and ct.started_at >= c.callback_nudges_enabled_at
          and c.push_notifications_enabled = true
+         -- A test call never buzzes the school.
+         and not exists (
+           select 1 from calls k where k.xai_call_id = ct.call_sid and k.client_id = ct.client_id and k.is_test
+         )
          -- No reminder for a caller the school told it could not take on.
          and not (
            coalesce(c.facts->>'out_of_area_policy', '') = 'polite_decline'

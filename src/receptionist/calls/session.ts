@@ -51,6 +51,8 @@ export type ClientSessionDeps = {
   isTest: boolean;
   /** Trial minutes or the spending limit are already used. Message only, not billed. */
   limited?: boolean;
+  /** A test call on a draft script: no transfer, live view or takeover. */
+  preApproval?: boolean;
   connect?: JoinOptions["connect"];
   now?: () => Date;
   fetchImpl?: typeof fetch;
@@ -88,7 +90,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
   const assistantName = deps.facts.assistant_name;
 
   // Live view is off unless the school switched it on. Nothing here may affect the call.
-  const liveOn = deps.client.live_view_enabled === true;
+  const liveOn = deps.client.live_view_enabled === true && !deps.preApproval;
   const takeoverOn = liveOn && deps.client.takeover_enabled === true;
   let liveWrites: Promise<void> = Promise.resolve();
   let lastLive = "[]";
@@ -103,7 +105,11 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
     profile: {
       speakerLabel: assistantName,
       voice: clientVoiceId(deps.client),
-      tools: limited ? CLIENT_TOOLS.filter((tool) => tool.name === "leave_message") : CLIENT_TOOLS,
+      tools: limited
+        ? CLIENT_TOOLS.filter((tool) => tool.name === "leave_message")
+        : deps.preApproval
+          ? CLIENT_TOOLS.filter((tool) => tool.name !== "transfer_call")
+          : CLIENT_TOOLS,
       keyterms: deps.script.keyterms,
       replace: CLIENT_REPLACE,
       maxCallSeconds: limited ? LIMITED_CALL_SECONDS : receptionistConfig.maxCallSeconds,
@@ -179,6 +185,9 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
         limited ? limitedGreetingHint(schoolName, assistantName) : greetingForCall({ facts: deps.facts, now, memory }),
       handleTool: async ({ name, args, callerNumber, now }) => {
         if (name === "transfer_call") {
+          if (deps.preApproval) {
+            return { ok: false, error: "Transfers are off for this test call.", message_for_caller: "I cannot put you through, but I can take a message." };
+          }
           return transferToSchool(meta.callId, deps, args, now, fetchImpl);
         }
         if (name !== "save_lead" && name !== "book_callback" && name !== "leave_message") {
