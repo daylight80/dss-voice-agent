@@ -4,6 +4,7 @@ import { receptionistConfig } from "../config.js";
 import { encryptSecret } from "../db/crypto.js";
 import { withTransaction } from "../db/pool.js";
 import { LIVE_DSS_NUMBER, LIVE_FORMULA_JON_NUMBER } from "./live-number.js";
+import { heldBackFromLive, startedMode } from "./mode.js";
 import type { HttpDeps } from "./request.js";
 import { createTwilioProvider } from "./twilio.js";
 import { createXaiRegistrar } from "./xai.js";
@@ -114,6 +115,12 @@ export async function runProvisioning(pool: pg.Pool, clientId: string, deps: Pro
   await withLock(pool, `provision:${clientId}`, false, async () => {
     const client = await loadClient(pool, clientId);
     if (!client || (client.status !== "details_submitted" && client.status !== "provisioning")) return;
+    const config = deps.config ?? receptionistConfig;
+    if (await heldBackFromLive(pool, clientId, config)) return;
+    if ((await startedMode(pool, clientId)) === "fresh") {
+      const mode = config.provisioningDryRun ? "dry_run" : "live";
+      await pool.query("update clients set provisioning_mode = $2 where id = $1", [clientId, mode]);
+    }
     if (client.status === "details_submitted") {
       await transitionClient(pool, { clientId, to: "provisioning", actor: "system:provisioning" });
     }
@@ -145,16 +152,17 @@ async function provision(pool: pg.Pool, clientId: string, deps: ProvisioningDeps
     return;
   }
 
+  // Before any step is written: a real number is never changed by a dry run.
+  let current = await activeNumber(pool, clientId);
+  if (current && !current.dryRun) {
+    await block(pool, deps, clientId, "This client holds a real number, so the dry run stopped without changing it.");
+    return;
+  }
+
   const bundles = await approvedBundles(provider, config);
   await markStep(pool, clientId, "check_bundle", bundles.local || bundles.mobile ? "done" : "failed", "bundle check");
   if (!bundles.local && !bundles.mobile) {
     await block(pool, deps, clientId, "The regulatory bundle is not approved, so provisioning stopped.");
-    return;
-  }
-
-  let current = await activeNumber(pool, clientId);
-  if (current && !config.provisioningDryRun && current.bundle === DRY_BUNDLE) {
-    await block(pool, deps, clientId, "This client holds a made-up dry-run number. Release it, then retry.");
     return;
   }
 
@@ -207,8 +215,9 @@ async function provision(pool: pg.Pool, clientId: string, deps: ProvisioningDeps
  * re-register with xAI. Grant still approves the school before it answers.
  */
 async function provisionFromPool(pool: pg.Pool, clientId: string, deps: ProvisioningDeps): Promise<void> {
+  if ((await startedMode(pool, clientId)) !== "live") return;
   let current = await activeNumber(pool, clientId);
-  if (current && current.bundle === DRY_BUNDLE) {
+  if (current && current.dryRun) {
     await block(pool, deps, clientId, "This client holds a made-up dry-run number. Release it, then retry.");
     return;
   }
@@ -275,7 +284,7 @@ async function takeUsableNumber(
   live: boolean,
 ): Promise<{ e164: string } | undefined> {
   for (;;) {
-    const taken = await takePoolNumber(pool, clientId, { skipDryRun: live });
+    const taken = await takePoolNumber(pool, clientId, { skipDryRun: live, dryRunOnly: !live });
     if (!taken || !live || !provider.owns || (await provider.owns(taken.numberSid))) return taken;
     await pool.query(`update number_pool set state = 'retired' where e164 = $1`, [taken.e164]);
     await pool.query(
@@ -415,7 +424,7 @@ export async function withLock<T>(pool: pg.Pool, name: string, wait: boolean, fn
   return turn;
 }
 
-async function locked<T>(pool: pg.Pool, name: string, wait: boolean, fn: () => Promise<T>): Promise<T | undefined> {
+export async function locked<T>(pool: pg.Pool, name: string, wait: boolean, fn: () => Promise<T>): Promise<T | undefined> {
   const db = await pool.connect();
   try {
     const key = "hashtext(current_schema() || ':' || $1)";
@@ -437,7 +446,7 @@ async function locked<T>(pool: pg.Pool, name: string, wait: boolean, fn: () => P
 export async function takePoolNumber(
   pool: pg.Pool,
   clientId: string,
-  options: { skipDryRun?: boolean; preWiredOnly?: boolean; copySecrets?: boolean } = {},
+  options: { skipDryRun?: boolean; dryRunOnly?: boolean; preWiredOnly?: boolean; copySecrets?: boolean } = {},
 ): Promise<{ e164: string; numberSid: string; trunkSid: string | null } | undefined> {
   return withTransaction(pool, async (db) => {
     const row = await db.query<{
@@ -455,10 +464,14 @@ export async function takePoolNumber(
         where state = 'available' and e164 <> $1 and e164 <> $2
           and ($3::boolean is false or twilio_bundle_sid is distinct from 'dry-run-bundle')
           and ($4::boolean is false or xai_webhook_secret_enc is not null)
+          and ($5::boolean is false or twilio_bundle_sid = 'dry-run-bundle')
+          -- A made-up identifier on a row not marked as dry run fits neither mode.
+          and (twilio_bundle_sid is not distinct from 'dry-run-bundle'
+            or (coalesce(twilio_number_sid, '') not like 'PN-dry-%' and coalesce(xai_phone_id, '') not like 'phone-dry-%'))
         order by case when number_type = 'local' then 0 else 1 end, created_at
         limit 1
         for update skip locked`,
-      [LIVE_DSS_NUMBER, LIVE_FORMULA_JON_NUMBER, Boolean(options.skipDryRun), Boolean(options.preWiredOnly)],
+      [LIVE_DSS_NUMBER, LIVE_FORMULA_JON_NUMBER, Boolean(options.skipDryRun), Boolean(options.preWiredOnly), Boolean(options.dryRunOnly)],
     );
     const number = row.rows[0];
     if (!number) return undefined;
@@ -510,17 +523,20 @@ export async function returnNumberToPool(pool: pg.Pool, clientId: string, state:
 async function activeNumber(
   pool: pg.Pool,
   clientId: string,
-): Promise<{ e164: string; sid: string; trunk: string | null; bundle: string; registered: boolean } | undefined> {
+): Promise<{ e164: string; sid: string; trunk: string | null; dryRun: boolean; registered: boolean } | undefined> {
   const result = await pool.query<{
     e164: string;
     twilio_number_sid: string;
     twilio_trunk_sid: string | null;
-    twilio_bundle_sid: string;
+    dry_run: boolean;
     registered: boolean;
   }>(
-    `select e164, twilio_number_sid, twilio_trunk_sid, twilio_bundle_sid,
-            (xai_phone_id is not null and xai_webhook_secret_enc is not null) as registered
-     from client_numbers where client_id = $1 and status = 'active' limit 1`,
+    // A number copied from the pool says "pre-wired", so the pool row decides where there is one.
+    `select n.e164, n.twilio_number_sid, n.twilio_trunk_sid,
+            (case when p.id is null then n.twilio_bundle_sid else p.twilio_bundle_sid end) is not distinct from 'dry-run-bundle' as dry_run,
+            (n.xai_phone_id is not null and n.xai_webhook_secret_enc is not null) as registered
+     from client_numbers n left join number_pool p on p.id = n.pool_id
+     where n.client_id = $1 and n.status = 'active' limit 1`,
     [clientId],
   );
   const row = result.rows[0];
@@ -529,7 +545,7 @@ async function activeNumber(
     e164: row.e164,
     sid: row.twilio_number_sid,
     trunk: row.twilio_trunk_sid,
-    bundle: row.twilio_bundle_sid,
+    dryRun: row.dry_run,
     registered: row.registered,
   };
 }

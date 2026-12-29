@@ -1,4 +1,6 @@
 import type pg from "pg";
+import { receptionistConfig } from "../config.js";
+import { heldBackFromLive } from "./mode.js";
 import { block, runProvisioning, type ProvisioningDeps } from "./run.js";
 import { checkTestCall, startTestCall } from "./test-call.js";
 
@@ -25,6 +27,8 @@ export async function resumeProvisioning(pool: pg.Pool, deps: ProvisioningDeps):
   );
   for (const client of waiting.rows) {
     try {
+      // Skipped silently, before any other action, so the client is left exactly as it was.
+      if (await heldBackFromLive(pool, client.id, deps.config ?? receptionistConfig)) continue;
       if (client.status === "testing") {
         if (client.test === "running") await checkTestCall(pool, client.id, deps);
         else await startTestCall(pool, client.id, deps);
