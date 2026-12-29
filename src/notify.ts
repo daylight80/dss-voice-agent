@@ -6,6 +6,7 @@ import { resendConfigured, resendFromEmail, sendViaResend } from "./resend.js";
 import { withDataLock } from "./data-lock.js";
 import { DSS_LEADS_FILE, resolveDataRelative } from "./data-layout.js";
 import { brandedHtml } from "./receptionist/email-design.js";
+import { formulaJonLeadHtml } from "./formula-jon-email.js";
 
 const EMAIL_TIMEOUT_MS = 10_000;
 
@@ -207,7 +208,7 @@ type EmailMessage = {
   from?: string;
   /** Which sender and transport to use. Defaults from the record, otherwise DSS. */
   business?: MailBusiness;
-  /** Optional HTML body. Amber and Formula Jon leave this unset and stay plain text. */
+  /** Optional HTML body. Formula Jon phone leads set it; Amber stays plain text. */
   html?: string;
 };
 
@@ -306,6 +307,8 @@ export async function notifyGrant(
   return deliverEmail({
     subject: subjectFor(record),
     text: bodyFor(record),
+    // Formula Jon phone calls only; every other sender here stays plain text.
+    html: record.client === "formula_jon" && record.source !== "website_chat" ? formulaJonLeadHtml(record) : undefined,
     record,
     to: options?.to,
     bcc: options?.bcc,
