@@ -2,6 +2,7 @@ import type pg from "pg";
 import { automatedChecks, checksPass, requestApproval, runDryRunTestCall } from "../approval/flow.js";
 import type { ClientFacts } from "../clients/facts.js";
 import { receptionistConfig } from "../config.js";
+import { heldBackFromLive } from "./mode.js";
 import { block, liveServices, markStep, withLock, type ProvisioningDeps } from "./run.js";
 import type { TwilioProvider } from "./twilio.js";
 
@@ -35,6 +36,7 @@ export async function startTestCall(pool: pg.Pool, clientId: string, deps: Provi
     );
     const client = found.rows[0];
     if (!client || client.status !== "testing") return;
+    if (await heldBackFromLive(pool, clientId, config)) return;
     if (config.provisioningDryRun) {
       const tested = await runDryRunTestCall(pool, clientId, now);
       if (tested.ok) await requestApproval(pool, clientId, now, deps.sendMail);

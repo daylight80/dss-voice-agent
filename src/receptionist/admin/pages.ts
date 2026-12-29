@@ -18,7 +18,15 @@ import { liveServices, type ProvisioningDeps } from "../provisioning/run.js";
 import type { TwilioProvider } from "../provisioning/twilio.js";
 import { deleteSchool, deletionConfirmText } from "./delete-school.js";
 import { eraseCaller, purgeExpired } from "./retention.js";
-import { addPoolNumber, canRetirePoolNumber, listPoolNumbers, markPoolAvailable, retirePoolNumber, updatePoolSecret } from "./pool.js";
+import { addPoolNumber, canRetirePoolNumber, listPoolNumbers, markPoolAvailable, retirePoolNumber, updatePoolSecret, type PoolListRow } from "./pool.js";
+import {
+  addAndRegisterPoolNumber,
+  completePoolRegistration,
+  discardPendingNumber,
+  retryPoolRegistration,
+  type RegistrationDeps,
+} from "./pool-registration.js";
+import { heldBackFromLive } from "../provisioning/mode.js";
 import type pg from "pg";
 
 const END = (tag: string) => "<" + "/" + tag + ">";
@@ -151,7 +159,50 @@ export async function handleAdmin(req: express.Request, res: express.Response, r
 }
 
 function isPoolAction(action: string): boolean {
-  return action === "add_pool" || action === "update_pool_secret" || action === "mark_pool_available" || action === "retire_pool";
+  return action === "add_pool" || action === "update_pool_secret" || action === "mark_pool_available" || action === "retire_pool" || isRegistrationAction(action);
+}
+
+function isRegistrationAction(action: string): boolean {
+  return ["add_register_pool", "retry_pool_registration", "complete_pool_registration", "discard_pool_number"].includes(action);
+}
+
+async function actRegistration(runtime: ReceptionistRuntime, action: string, body: Record<string, unknown>) {
+  const field = (name: string) => String(body[name] ?? "");
+  const deps: RegistrationDeps = {
+    encryptionKey: runtime.encryptionKey,
+    fetchImpl: runtime.provisioning?.fetchImpl ?? runtime.fetchImpl,
+    sleep: runtime.provisioning?.sleep,
+    publicBaseUrl: receptionistConfig.publicBaseUrl,
+    apiKey: process.env.XAI_API_KEY?.trim() ?? "",
+  };
+  const outcome =
+    action === "add_register_pool"
+      ? await addAndRegisterPoolNumber(
+          runtime.pool,
+          {
+            e164: field("e164"),
+            numberType: field("number_type"),
+            twilioNumberSid: field("twilio_number_sid"),
+            confirmed: field("confirm_register") === "yes",
+          },
+          deps,
+        )
+      : action === "retry_pool_registration"
+        ? await retryPoolRegistration(runtime.pool, field("pool_id"), deps)
+        : action === "complete_pool_registration"
+          ? await completePoolRegistration(
+              runtime.pool,
+              {
+                poolId: field("pool_id"),
+                xaiPhoneId: field("xai_phone_id"),
+                webhookSecret: field("webhook_secret"),
+                confirmed: field("confirm_webhook") === "yes",
+              },
+              deps,
+            )
+          : await discardPendingNumber(runtime.pool, field("pool_id"));
+  if (!outcome.ok) return { error: outcome.error };
+  return { notice: action === "discard_pool_number" ? "pool-discarded" : "pool-ready" };
 }
 
 async function actPool(
@@ -160,6 +211,7 @@ async function actPool(
 ): Promise<{ error?: string; notice?: string } | undefined> {
   const action = String(body.action ?? "");
   if (!isPoolAction(action)) return undefined;
+  if (isRegistrationAction(action)) return actRegistration(runtime, action, body);
   if (action === "add_pool") {
     const added = await addPoolNumber(runtime.pool, {
       e164: String(body.e164 ?? ""),
@@ -244,6 +296,9 @@ async function act(runtime: ReceptionistRuntime, clientId: string, action: strin
     await transitionClient(runtime.pool, { clientId, to: "cancelling", actor: "grant" });
   }
   if (action === "retry") {
+    if (await heldBackFromLive(runtime.pool, clientId, runtime.provisioning?.config ?? receptionistConfig)) {
+      return "This school's provisioning started in dry-run mode. It will not be given a real number.";
+    }
     await transitionClient(runtime.pool, { clientId, to: "provisioning", actor: "grant" });
     await provisionAndTest(runtime.pool, clientId, { encryptionKey: runtime.encryptionKey, now: runtime.now, sendMail: runtime.sendMail });
   }
@@ -330,6 +385,7 @@ async function poolSection(runtime: ReceptionistRuntime, csrf: string): Promise<
   const items = numbers
     .map((row) => {
       const webhook = `${base}/webhooks/xai/pool/${row.id}`;
+      if (row.state === "pending_registration") return pendingRow(row, webhook, csrf);
       const school = row.state === "assigned" ? row.school_name || "Assigned school" : "";
       const held = row.state === "held" && row.held_until ? ` held until ${row.held_until.toISOString()}` : "";
       const wired = row.pre_wired ? "pre-wired" : "not pre-wired";
@@ -383,6 +439,72 @@ async function poolSection(runtime: ReceptionistRuntime, csrf: string): Promise<
     `<input id="webhook_secret" name="webhook_secret" type="password" autocomplete="off" required>`,
     `<button type="submit">Add pre-wired number</button>`,
     END("form"),
+    registerForm(csrf),
+  ].join("");
+}
+
+function poolForm(csrf: string, action: string, poolId: string, fields: string, label: string): string {
+  return [
+    `<form method="post" action="/amber/admin">`,
+    `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`,
+    `<input type="hidden" name="action" value="${action}">`,
+    poolId ? `<input type="hidden" name="pool_id" value="${escapeHtml(poolId)}">` : "",
+    fields,
+    `<button type="submit">${label}</button>`,
+    END("form"),
+  ].join("");
+}
+
+const tickBox = (name: string, words: string) =>
+  `<label><input type="checkbox" name="${name}" value="yes" required> ${words}</label>`;
+
+/** A number with no registration yet: it cannot be marked available, retired or re-keyed. */
+function pendingRow(row: PoolListRow, webhook: string, csrf: string): string {
+  return [
+    "<li>",
+    `${escapeHtml(row.e164)} ${escapeHtml(row.number_type)} <strong>Waiting for xAI registration</strong>`,
+    row.registration_error ? `<p>${escapeHtml(row.registration_error)}</p>` : "",
+    `<br>Webhook URL: <input readonly value="${escapeHtml(webhook)}" size="64">`,
+    poolForm(csrf, "retry_pool_registration", row.id, "", "Retry xAI registration"),
+    poolForm(
+      csrf,
+      "complete_pool_registration",
+      row.id,
+      [
+        `<label>xAI phone ID <input name="xai_phone_id" required></label>`,
+        `<label>xAI webhook secret <input name="webhook_secret" type="password" autocomplete="off" required></label>`,
+        tickBox("confirm_webhook", "The xAI registration for this number points to the webhook URL shown above"),
+      ].join(""),
+      "Complete manually",
+    ),
+    row.cleanup_outstanding ? "" : poolForm(csrf, "discard_pool_number", row.id, "", "Discard"),
+    "</li>",
+  ].join("");
+}
+
+function registerForm(csrf: string): string {
+  const dryRun = receptionistConfig.provisioningDryRun
+    ? "<p><strong>The dry-run banner above does not apply to this action.</strong></p>"
+    : "";
+  return [
+    "<h3>Add number and register with xAI</h3>",
+    "<p>This creates a real registration with xAI and makes the number available to live provisioning. It works even when dry-run is on.</p>",
+    dryRun,
+    poolForm(
+      csrf,
+      "add_register_pool",
+      "",
+      [
+        `<label for="register_e164">UK number (E.164)</label>`,
+        `<input id="register_e164" name="e164" required>`,
+        `<label for="register_type">Type</label>`,
+        `<select id="register_type" name="number_type"><option value="local">local</option><option value="mobile">mobile</option></select>`,
+        `<label for="register_sid">Twilio number SID (optional)</label>`,
+        `<input id="register_sid" name="twilio_number_sid">`,
+        tickBox("confirm_register", "Create a real xAI registration for this number"),
+      ].join(""),
+      "Add number and register with xAI",
+    ),
   ].join("");
 }
 
@@ -566,6 +688,8 @@ function retireNotice(notice: string): string {
   }
   if (notice === "retired") return "<p>The number was released to Twilio and marked retired.</p>";
   if (notice === "already-retired") return "<p>That number is already retired.</p>";
+  if (notice === "pool-ready") return "<p>The number is registered and available.</p>";
+  if (notice === "pool-discarded") return "<p>The pending number was discarded. Nothing was changed in Twilio or xAI.</p>";
   return "";
 }
 

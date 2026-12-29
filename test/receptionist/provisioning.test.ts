@@ -21,8 +21,8 @@ test("provisioning takes a local pool number and does not buy", { skip: database
   await withSchema(async (pool) => {
     await pool.query(
       `insert into number_pool (e164, number_type, twilio_number_sid, twilio_bundle_sid, state) values
-       ('+447700900111', 'mobile', 'PN-m', 'B', 'available'),
-       ('+441737555111', 'local', 'PN-l', 'B', 'available')`,
+       ('+447700900111', 'mobile', 'PN-m', 'dry-run-bundle', 'available'),
+       ('+441737555111', 'local', 'PN-l', 'dry-run-bundle', 'available')`,
     );
     const buys: string[] = [];
     const provider: NumberProvider = {

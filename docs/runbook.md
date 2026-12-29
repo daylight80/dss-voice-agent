@@ -96,6 +96,22 @@ A pre-wired pool number uses a stable URL that does not change when the number i
 
 Grant adds those numbers on `/amber/admin`. Live provisioning (`PROVISIONING_DRY_RUN=false`) takes a pre-wired pool number and never buys one. If the pool is empty, provisioning stops and Grant is emailed.
 
+Adding a new number:
+
+1. In Twilio, create a separate trunk for the number. Do not attach the number to it yet.
+2. In `/amber/admin`, under Number pool, use **Add number and register with xAI**. This creates a real xAI registration, even in dry run, and makes the number available to live provisioning. It needs `XAI_API_KEY` and an https `PUBLIC_BASE_URL`.
+3. When the row shows as available, attach the number to its trunk.
+
+A number already registered with xAI is refused and left alone. For one Grant registered by hand, use **Add pre-wired number**.
+
+If registration does not finish, the row says **Waiting for xAI registration** and cannot be used, marked available or retired:
+
+- **Retry xAI registration** checks xAI's list again before creating anything. If an earlier attempt did create a registration, it is refused, because its secret cannot be read back: delete only that registration in xAI, then retry.
+- **Complete manually** takes the xAI phone ID and webhook secret, once the registration in xAI points to the webhook URL shown on the row.
+- **Discard** removes the row from our database only, so the number can be added again. It is not offered while an xAI registration still has to be removed; Retry removes it first.
+
+Dry-run provisioning uses only dry-run numbers. A school whose provisioning started in dry run is skipped once the service is live: it gets no real number and no test call, and admin's "Retry provisioning" says so. A school from before this was recorded, with no sign of either mode, is treated the same way.
+
 The existing route `POST /webhooks/xai/incoming` stays as it is. A lapsed free trial holds the number for 24 hours (`TRIAL_NUMBER_HOLD_DAYS`, default 1).
 
 ## 6. What is already decided
@@ -178,10 +194,9 @@ Enquiry email uses `NOTIFY_FROM_EMAIL`, or `RESEND_FROM_EMAIL` when Resend is co
 
 Built and tested against fakes only. It has never called Twilio or xAI.
 
-With `PROVISIONING_DRY_RUN=false` the service buys numbers, makes trunks, registers them with xAI and rings each new number once. It needs `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET`, `TWILIO_LOCAL_BUNDLE_SID` (and the mobile one for the fallback), `TWILIO_ADDRESS_SID`, `TWILIO_TEST_CALLER_NUMBER`, `XAI_API_KEY` and `PUBLIC_BASE_URL`.
+With `PROVISIONING_DRY_RUN=false` the service takes a pre-wired pool number (section 5) and rings it once. It does not buy a number, make a trunk or register with xAI. It needs `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET`, `TWILIO_LOCAL_BUNDLE_SID` (and the mobile one for the fallback), `TWILIO_ADDRESS_SID`, `TWILIO_TEST_CALLER_NUMBER`, `XAI_API_KEY` and `PUBLIC_BASE_URL`.
 
 - The test caller number must be a Twilio number on the same account. Each test call costs money.
-- Making a trunk reads the live line's trunk to copy its Secure setting. It writes nothing to it.
 - A job runs every minute to finish interrupted runs and read test calls. After five failed runs the client is blocked and Grant is emailed.
 - A failed test call blocks the client. "Retry provisioning" in admin places a new call without buying another number.
 

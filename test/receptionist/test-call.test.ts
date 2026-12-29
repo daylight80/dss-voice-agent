@@ -34,6 +34,8 @@ async function placed(
       for (const to of ["details_submitted", "provisioning", "testing"] as const) {
         await transitionClient(pool, { clientId: id, to, actor: "test" });
       }
+      // These schools started on the live service, so they may be rung.
+      await pool.query("update clients set provisioning_mode = 'live' where id = $1", [id]);
       await insertScriptVersion(pool, { clientId: id, greeting: GREETING, instructions: "i", keyterms: [], facts: {} as never });
       await pool.query(
         `insert into client_numbers (client_id, e164, twilio_number_sid, twilio_bundle_sid, status)

@@ -17,13 +17,16 @@ export type PoolListRow = {
   pre_wired: boolean;
   twilio_number_sid: string | null;
   from_pool: boolean;
+  registration_error: string | null;
+  cleanup_outstanding: boolean;
 };
 
 export async function listPoolNumbers(pool: pg.Pool): Promise<PoolListRow[]> {
   const rows = await pool.query<PoolListRow>(
     `select p.id, p.e164, p.number_type, p.state, p.held_until, c.school_name,
             (p.xai_webhook_secret_enc is not null) as pre_wired,
-            p.twilio_number_sid,
+            p.twilio_number_sid, p.registration_error,
+            (p.registration_cleanup_xai_id is not null) as cleanup_outstanding,
             exists (
               select 1 from client_numbers n
               where n.from_pool = true and (n.pool_id = p.id or n.e164 = p.e164)
@@ -155,6 +158,18 @@ async function auditRetireFailure(pool: pg.Pool, row: PoolRetireRow, error: stri
   ]);
 }
 
+/** The checks every way of adding a number shares. */
+export function checkPoolNumber(
+  number: string,
+  type: string,
+): { ok: true; e164: string; numberType: "local" | "mobile" } | { ok: false; error: string } {
+  const e164 = toE164(number);
+  if (!e164 || !e164.startsWith("+44")) return { ok: false, error: "Enter a UK number in E.164 form, starting with +44." };
+  if (isReservedLiveNumber(e164)) return { ok: false, error: "That number is already used by a live receptionist." };
+  if (type !== "local" && type !== "mobile") return { ok: false, error: "Choose local or mobile." };
+  return { ok: true, e164, numberType: type };
+}
+
 export async function addPoolNumber(
   pool: pg.Pool,
   input: {
@@ -166,11 +181,9 @@ export async function addPoolNumber(
     encryptionKey: Buffer;
   },
 ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
-  const e164 = toE164(input.e164);
-  if (!e164 || !e164.startsWith("+44")) return { ok: false, error: "Enter a UK number in E.164 form, starting with +44." };
-  if (isReservedLiveNumber(e164)) return { ok: false, error: "That number is already used by a live receptionist." };
-  const numberType = input.numberType === "mobile" ? "mobile" : input.numberType === "local" ? "local" : "";
-  if (!numberType) return { ok: false, error: "Choose local or mobile." };
+  const checked = checkPoolNumber(input.e164, input.numberType);
+  if (!checked.ok) return checked;
+  const { e164, numberType } = checked;
   const secret = input.webhookSecret.trim();
   if (!secret) return { ok: false, error: "Enter the xAI webhook secret." };
   const existing = await pool.query("select 1 from number_pool where e164 = $1", [e164]);
@@ -178,6 +191,7 @@ export async function addPoolNumber(
   const inserted = await pool.query<{ id: string }>(
     `insert into number_pool (e164, number_type, twilio_number_sid, twilio_bundle_sid, xai_phone_id, xai_webhook_secret_enc, state, pooled_at)
      values ($1, $2, $3, $4, $5, $6, 'available', now())
+     on conflict (e164) do nothing
      returning id`,
     [
       e164,
@@ -188,6 +202,7 @@ export async function addPoolNumber(
       encryptSecret(secret, input.encryptionKey),
     ],
   );
+  if (!inserted.rows[0]) return { ok: false, error: "That number is already in the pool." };
   return { ok: true, id: inserted.rows[0].id };
 }
 
@@ -201,7 +216,7 @@ export async function updatePoolSecret(
   if (!secret) return { ok: false, error: "Enter the xAI webhook secret." };
   const encrypted = encryptSecret(secret, encryptionKey);
   const updated = await pool.query(
-    `update number_pool set xai_webhook_secret_enc = $2 where id = $1`,
+    `update number_pool set xai_webhook_secret_enc = $2 where id = $1 and state <> 'pending_registration'`,
     [poolId, encrypted],
   );
   if ((updated.rowCount ?? 0) === 0) return { ok: false, error: "That pool number was not found." };
@@ -220,6 +235,7 @@ export async function markPoolAvailable(
   const row = found.rows[0];
   if (!row) return { ok: false, error: "That pool number was not found." };
   if (row.state === "assigned") return { ok: false, error: "That number is assigned to a school." };
+  if (row.state === "pending_registration") return { ok: false, error: "That number is waiting for xAI registration." };
   await pool.query(
     `update number_pool set state = 'available', held_until = null, pooled_at = now() where id = $1`,
     [poolId],
