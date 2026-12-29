@@ -6,7 +6,7 @@ import { insertClient } from "../../src/receptionist/clients/repo.js";
 import { issueCompanionLink } from "../../src/receptionist/companion/auth.js";
 import { resetCompanionLimitsForTests } from "../../src/receptionist/companion/routes.js";
 import { upsertCallTranscript } from "../../src/receptionist/companion/transcripts.js";
-import { sendDueWeeklySummaries, summaryWindow } from "../../src/receptionist/companion/weekly-summary.js";
+import { sendDueWeeklySummaries, summaryWindow, unsubscribeUrlFor } from "../../src/receptionist/companion/weekly-summary.js";
 import type { ReceptionistMail, ReceptionistRuntime } from "../../src/receptionist/runtime.js";
 import { sampleFacts } from "../helpers/facts.js";
 import { databaseSkip, testEncryptionKey, withSchema } from "../helpers/receptionist.js";
@@ -210,6 +210,22 @@ test("figures match the Calls list, the app switch works and the link switches i
       } finally {
         server.close();
       }
+    });
+  } finally {
+    restore();
+  }
+});
+
+test("the footer unsubscribe link is only made when one school has the address", { skip: databaseSkip }, async () => {
+  const restore = setEnv();
+  try {
+    await withSchema(async (pool) => {
+      const id = await seedSchool(pool, "one@example.test");
+      assert.match((await unsubscribeUrlFor(pool, "ONE@example.test")) ?? "", new RegExp(`/amber/weekly-summary/off\\?t=${id}\\.`));
+      assert.equal(await unsubscribeUrlFor(pool, "nobody@example.test"), undefined);
+      await seedSchool(pool, "two@example.test");
+      await pool.query("update clients set notify_emails = '{one@example.test}' where contact_email = 'two@example.test'");
+      assert.equal(await unsubscribeUrlFor(pool, "one@example.test"), undefined);
     });
   } finally {
     restore();

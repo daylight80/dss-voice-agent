@@ -25,7 +25,8 @@ import { canChargeOverage, chargeOverage } from "./receptionist/stripe/overage.j
 import { startRetentionJob } from "./receptionist/admin/retention.js";
 import { copyFormulaJonCall } from "./receptionist/companion/formula-jon-copy.js";
 import { startNudgeJob } from "./receptionist/companion/nudges.js";
-import { startWeeklySummaryJob } from "./receptionist/companion/weekly-summary.js";
+import { startWeeklySummaryJob, unsubscribeUrlFor } from "./receptionist/companion/weekly-summary.js";
+import { setUnsubscribeLookup } from "./receptionist/email-design.js";
 import type { ReceptionistRuntime } from "./receptionist/runtime.js";
 
 export type AppOptions = {
@@ -213,6 +214,7 @@ async function start(): Promise<void> {
     outbox.unref?.();
     startRetentionJob(pool);
     startNudgeJob(pool);
+    setUnsubscribeLookup((to) => unsubscribeUrlFor(pool, to));
     startWeeklySummaryJob(pool, defaultStripeMail);
     if (!receptionistConfig.provisioningDryRun) {
       const { encryptionKey } = receptionist;

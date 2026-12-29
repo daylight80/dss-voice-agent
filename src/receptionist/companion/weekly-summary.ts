@@ -70,6 +70,24 @@ export function switchOffToken(clientId: string): string {
   return `${clientId}.${signature(clientId)}`;
 }
 
+function switchOffUrl(base: string, clientId: string): string {
+  return `${base}${OFF_PATH}?t=${encodeURIComponent(switchOffToken(clientId))}`;
+}
+
+/** The footer link for a school's address. None if the address could belong to more than one school. */
+export async function unsubscribeUrlFor(pool: pg.Pool, email: string): Promise<string | undefined> {
+  const base = receptionistConfig.publicBaseUrl;
+  if (!base || !receptionistConfig.sessionSecret) return undefined;
+  const found = await pool.query<{ id: string }>(
+    `select id from clients
+     where status <> 'closed'
+       and (lower(contact_email) = lower($1) or lower($1) = any (select lower(item) from unnest(notify_emails) item))
+     limit 2`,
+    [email],
+  );
+  return found.rows.length === 1 ? switchOffUrl(base, found.rows[0]!.id) : undefined;
+}
+
 function clientFromToken(token: unknown): string | null {
   if (typeof token !== "string" || !receptionistConfig.sessionSecret) return null;
   const [clientId, given] = token.split(".");
@@ -143,7 +161,7 @@ export async function sendDueWeeklySummaries(pool: pg.Pool, now: Date, send: Sen
         counts: await weeklyCounts(pool, client.id, window, now),
         minutesUsed: profile.plan.minutes_used,
         minutesLeft: profile.plan.minutes_remaining,
-        switchOffUrl: `${base}${OFF_PATH}?t=${encodeURIComponent(switchOffToken(client.id))}`,
+        switchOffUrl: switchOffUrl(base, client.id),
       });
       const to = (client.notify_emails?.length ? client.notify_emails : [client.contact_email]).join(", ");
       await send({ to, subject: email.subject, text: email.text });

@@ -5,6 +5,7 @@ import { config, hasEmailConfigured, mailProfile, type MailBusiness } from "./co
 import { resendConfigured, resendFromEmail, sendViaResend } from "./resend.js";
 import { withDataLock } from "./data-lock.js";
 import { DSS_LEADS_FILE, resolveDataRelative } from "./data-layout.js";
+import { brandedHtml } from "./receptionist/email-design.js";
 
 const EMAIL_TIMEOUT_MS = 10_000;
 
@@ -218,7 +219,13 @@ export async function deliverEmail(
   const bcc = bccBesides(recipient, message.bcc);
   const cc = addressBesides(recipient, message.cc);
   const replyTo = addressValue(message.replyTo);
-  const profile = mailProfile(message.business ?? businessOf(record));
+  const business = message.business ?? businessOf(record);
+  const profile = mailProfile(business);
+  // Every AI Call Assist email to a school gets the shared design. The plain text is still sent.
+  const html =
+    business === "receptionist" && recipient
+      ? ((await brandedHtml({ to: String(recipient), subject, text: body, html: message.html })) ?? message.html)
+      : message.html;
 
   if (resendConfigured() && recipient) {
     const from = resendFromEmail(profile.from, message.from);
@@ -227,7 +234,7 @@ export async function deliverEmail(
       to: recipient,
       subject,
       text: body,
-      ...(message.html ? { html: message.html } : {}),
+      ...(html ? { html } : {}),
       ...(replyTo ? { replyTo } : {}),
       ...(cc ? { cc } : {}),
       ...(bcc ? { bcc } : {}),
@@ -247,7 +254,7 @@ export async function deliverEmail(
         from: profile.from,
         subject,
         text: body,
-        ...(message.html ? { html: message.html } : {}),
+        ...(html ? { html } : {}),
         record,
       }),
     });
@@ -277,7 +284,7 @@ export async function deliverEmail(
       bcc,
       subject,
       text: body,
-      ...(message.html ? { html: message.html } : {}),
+      ...(html ? { html } : {}),
     });
     return { emailed: true, detail: bcc ? `SMTP to ${formatAddress(recipient)} bcc ${formatAddress(bcc)}` : `SMTP to ${formatAddress(recipient)}` };
   }
