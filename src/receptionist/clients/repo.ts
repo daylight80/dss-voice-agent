@@ -29,6 +29,7 @@ export type ClientRow = {
   trial_ends_at: Date | null;
   trial_lapsed_at: Date | null;
   trial_card_required?: boolean;
+  approved_at?: Date | null;
 };
 
 export type ActiveNumber = {
@@ -85,7 +86,7 @@ export async function getClient(pool: pg.Pool, clientId: string): Promise<Client
             ${EFFECTIVE_AVAILABILITY_SQL} as availability_override, push_notifications_enabled, email_notifications_enabled,
             live_view_enabled, takeover_enabled,
             transfer_number, notify_emails, facts, dualcontrol_linked, retention_days,
-            spending_limit_pence, trial_ends_at, trial_lapsed_at, trial_card_required
+            spending_limit_pence, trial_ends_at, trial_lapsed_at, trial_card_required, approved_at
      from clients where id = $1`,
     [clientId],
   );
@@ -193,6 +194,21 @@ export type ApprovedScript = {
   keyterms: string[];
   facts: ClientFacts;
 };
+
+/** The newest script, approved or not. Only for a test call to a school Grant has not approved yet. */
+export async function latestDraftScript(pool: pg.Pool, clientId: string): Promise<ApprovedScript | undefined> {
+  const result = await pool.query<{ version: number; greeting: string; instructions: string; keyterms: string[]; facts_snapshot: ClientFacts }>(
+    `select version, greeting, instructions, keyterms, facts_snapshot
+     from script_versions
+     where client_id = $1
+     order by version desc
+     limit 1`,
+    [clientId],
+  );
+  const row = result.rows[0];
+  if (!row) return undefined;
+  return { version: row.version, greeting: row.greeting, instructions: row.instructions, keyterms: row.keyterms, facts: row.facts_snapshot };
+}
 
 export async function latestApprovedScript(pool: pg.Pool, clientId: string): Promise<ApprovedScript | undefined> {
   const result = await pool.query<{

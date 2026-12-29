@@ -193,6 +193,8 @@ The 15-minute poll for a number whose regulatory review is pending remains out o
 
 On the first real run, check the number search returns Reigate (01737) numbers and that the test call passes. These rest on the published API descriptions, not on a live reply.
 
+To try a school before approving it, ring its number from a number in `TEST_ALLOWED_NUMBERS`, with caller ID shown, while it is awaiting approval. You hear its draft script; the call is free, is not emailed and cannot transfer.
+
 ## 14. Charging extra minutes
 
 Off until `OVERAGE_CHARGING_FROM` is set to a date, for example `2027-01-01`. Periods ending before that date are never charged. It has run only against a fake Stripe.

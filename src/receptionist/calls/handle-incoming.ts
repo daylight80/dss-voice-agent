@@ -5,7 +5,7 @@ import { createRateLimiter } from "../../mirra-guard.js";
 import { receptionistConfig } from "../config.js";
 import { decryptSecret } from "../db/crypto.js";
 import { parseFacts } from "../clients/facts.js";
-import { activeNumberForClient, getClient, latestApprovedScript } from "../clients/repo.js";
+import { activeNumberForClient, getClient, latestApprovedScript, latestDraftScript } from "../clients/repo.js";
 import type { ReceptionistRuntime } from "../runtime.js";
 import { acquireClientSlot, releaseClientSlot } from "./concurrency.js";
 import { answerModeForClient } from "./usage.js";
@@ -210,7 +210,9 @@ async function dispatchIncoming(
     return;
   }
 
-  const script = await latestApprovedScript(runtime.pool, clientId);
+  // Grant rings a school before approving it, so that one caller hears the draft.
+  const preApproval = testCaller && client.status === "awaiting_approval" && !client.approved_at;
+  const script = await (preApproval ? latestDraftScript : latestApprovedScript)(runtime.pool, clientId);
   if (!script) {
     console.error("[receptionist] no approved script", clientId);
     acknowledge(res, callId);
@@ -242,6 +244,7 @@ async function dispatchIncoming(
           toE164: expectedE164,
           isTest: !live,
           limited,
+          preApproval,
           connect: runtime.connect,
           now: runtime.now,
           fetchImpl: runtime.fetchImpl,
