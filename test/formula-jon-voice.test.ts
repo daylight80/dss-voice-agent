@@ -493,7 +493,8 @@ test("Formula Jon caller memory and retention stay off the DSS files", async () 
 });
 
 test("end_call hangs up and does not ask for another spoken turn", async () => {
-  const restore = useEnv({ FORMULA_JON_TWILIO_NUMBER: FJ_NUMBER, XAI_API_KEY: "xai-test" });
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "fj-end-"));
+  const restore = useEnv({ FORMULA_JON_TWILIO_NUMBER: FJ_NUMBER, XAI_API_KEY: "xai-test", DATA_DIR: dir });
   const original = globalThis.fetch;
   const urls: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -501,6 +502,7 @@ test("end_call hangs up and does not ask for another spoken turn", async () => {
     urls.push(url);
     return new Response("", { status: 200 });
   }) as typeof fetch;
+  const summaries: string[][] = [];
   try {
     const ws = fakeSocket();
     joinCall(
@@ -509,28 +511,32 @@ test("end_call hangs up and does not ask for another spoken turn", async () => {
         connect: () => ws as unknown as WebSocket,
         now: () => new Date("2026-12-06T12:00:00.000Z"),
         lookupMemory: async () => undefined,
+        afterFormulaJonCall: async ({ tools }) => void summaries.push(tools.map((tool) => tool.name)),
       },
     );
     ws.emit("open");
     const before = sentJson(ws).length;
-    ws.emit(
-      "message",
-      Buffer.from(
-        JSON.stringify({
-          type: "response.function_call_arguments.done",
-          call_id: "tool-end",
-          name: "end_call",
-          arguments: "{}",
-        }),
-      ),
+    const endCall = Buffer.from(
+      JSON.stringify({ type: "response.function_call_arguments.done", call_id: "tool-end", name: "end_call", arguments: "{}" }),
     );
+    ws.emit("message", endCall);
+    ws.emit("message", endCall);
     await waitFor(() => urls.some((url) => url.endsWith("/hangup")));
     const after = sentJson(ws).slice(before);
     assert.equal(after.filter((message) => message.type === "response.create").length, 0);
     assert.equal(after.some((message) => (message.item as { type?: string } | undefined)?.type === "function_call_output"), true);
+    ws.emit("close", 1000, Buffer.from("call ended"));
+    ws.emit("close", 1000, Buffer.from("call ended"));
+    // Well inside the 8 second wait for unfinished tools.
+    await waitFor(() => summaries.length > 0);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(summaries.length, 1);
+    assert.ok(summaries[0]!.includes("end_call"));
+    assert.deepEqual(urls.filter((url) => url.endsWith("/hangup")), ["https://api.x.ai/v1/realtime/calls/fj-hangup/hangup"]);
   } finally {
     globalThis.fetch = original;
     restore();
+    await fs.rm(dir, { recursive: true, force: true });
   }
 });
 

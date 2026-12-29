@@ -1,3 +1,4 @@
+import type { Hangup } from "../hangup.js";
 import type pg from "pg";
 import type { JoinOptions } from "../call-session.js";
 import type { StripeGateway } from "./stripe/gateway.js";
@@ -22,7 +23,7 @@ export type ReceptionistRuntime = {
   fetchImpl?: typeof fetch;
   /** Pause between telling the caller they are being connected and the transfer. Tests set 0. */
   liveAnnounceDelayMs?: number;
-  hangup?: (callId: string) => Promise<void>;
+  hangup?: Hangup;
   summarise?: (input: {
     transcript: string;
     details: string;

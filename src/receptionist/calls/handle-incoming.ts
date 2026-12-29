@@ -10,7 +10,7 @@ import type { ReceptionistRuntime } from "../runtime.js";
 import { acquireClientSlot, releaseClientSlot } from "./concurrency.js";
 import { answerModeForClient } from "./usage.js";
 import { shouldAnswerCaller } from "./answer.js";
-import { hangupXaiCall } from "./hangup.js";
+import { hangupWithoutSession, hangupXaiCall, resetHangupsForTests, type Hangup } from "../../hangup.js";
 import { joinClientCall } from "./session.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -19,6 +19,7 @@ let limiter: ReturnType<typeof createRateLimiter> | undefined;
 
 export function resetReceptionistLimitsForTests(): void {
   limiter = undefined;
+  resetHangupsForTests();
 }
 
 type IncomingEvent = {
@@ -261,12 +262,9 @@ function acknowledge(res: express.Response, callId: string): void {
 }
 
 function scheduleHangup(callId: string, runtime: ReceptionistRuntime): void {
-  const hangup = runtime.hangup ?? ((id: string) => hangupXaiCall(id, runtime.fetchImpl));
-  setImmediate(() => {
-    void hangup(callId).catch((err: unknown) => {
-      console.error("[receptionist] hangup failed", err instanceof Error ? err.message : "error");
-    });
-  });
+  const hangup: Hangup = runtime.hangup ?? ((id, info) => hangupXaiCall(id, runtime.fetchImpl, info));
+  // After the response, so retries never delay the webhook.
+  setImmediate(() => void hangupWithoutSession(callId, hangup));
 }
 
 function isTestCaller(caller: string | undefined): boolean {
