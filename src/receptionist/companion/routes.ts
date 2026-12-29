@@ -1,4 +1,5 @@
 import type express from "express";
+import { deleteAccountPage } from "./delete-account.js";
 import { weeklySummaryOff } from "./weekly-summary.js";
 import { qualificationFromDetails } from "../calls/qualification.js";
 import { createRateLimiter } from "../../mirra-guard.js";
@@ -84,6 +85,7 @@ export function mountCompanionApi(router: express.Router, runtime?: Receptionist
   router.get("/api/amber/calls/:id", (req, res) => guard(res, () => callDetail(req, res, runtime!)));
   router.patch("/api/amber/calls/:id/label", (req, res) => guard(res, () => setCallLabel(req, res, runtime!)));
   router.patch("/api/amber/settings", (req, res) => guard(res, () => patchSettings(req, res, runtime!)));
+  router.get("/amber/delete-account", (_req, res) => deleteAccountPage(res));
   router.get("/amber/weekly-summary/off", (req, res) => guard(res, () => weeklySummaryOff(req, res, runtime!)));
   router.post("/amber/weekly-summary/off", (req, res) => guard(res, () => weeklySummaryOff(req, res, runtime!)));
   router.post("/api/amber/scan", (req, res) => guard(res, () => startScan(req, res, runtime!)));
