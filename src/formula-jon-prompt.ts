@@ -27,12 +27,12 @@ export function formulaJonStatusLine(now: Date = new Date()): string {
   return `Current UK time: ${date}, ${time} (Europe/London). ${status} Hours are ${FORMULA_JON_OPENING_HOURS.spoken}. Use this rather than guessing the day or the time. Do not mention the clock unless they ask.`;
 }
 
-/** Exact first sentence. The name defaults to Amber. */
+/** Exact first sentence. The name defaults to Amber Light. */
 export function formulaJonOpeningLine(now: Date = new Date(), name = config.formulaJonAgentName): string {
-  const who = `Hello, Formula Jon Driving School. This is ${name}, the school's AI assistant.`;
-  const transcribed = "Calls are transcribed so we can follow up. How can I help?";
+  const who = `Hello, thank you for calling Formula Jon, Surrey's award-winning driving school. This is ${name}, the school's AI assistant.`;
+  const transcribed = "Just so you know, calls are transcribed to help us follow up. How can I help you today?";
   if (officeAssessment(now, FORMULA_JON_OPENING_HOURS).open) {
-    return `${who} I can answer questions about lessons and take your details so the team can call you back, or put you through to Jon. ${transcribed}`;
+    return `${who} I can answer questions about lessons, or take your details so one of the team can call you back. ${transcribed}`;
   }
   return `${who} We're closed at the moment. We're open from eight in the morning until eight at night, seven days a week. I can take a message, and someone will call you back ${formulaJonCallbackPhrase(now)}. ${transcribed}`;
 }
@@ -41,7 +41,7 @@ export function buildFormulaJonGreeting(memory: CallerMemory | undefined, now = 
   const line = formulaJonOpeningLine(now);
   if (!memory) return `Open with this exact script and no other words: "${line}"`;
   const first = firstName(memory.name);
-  const question = "How can I help?";
+  const question = "How can I help you today?";
   const named = `Hi ${first}, nice to hear from you again. ${question}`;
   const script = line.endsWith(question) ? `${line.slice(0, -question.length)}${named}` : `${line} ${named}`;
   return `Open with this exact script and no other words: "${script}"`;
@@ -106,6 +106,7 @@ You cannot: see the diary, confirm a lesson time, book or cancel a lesson yourse
 9. Never talk about other pupils or give out anyone's personal details. Do not give out instructors' private numbers. Do not give out 0330 043 6002. That Reigate number is being removed. If someone asks for it, say it is no longer in use. You may offer our WhatsApp number, ${WHATSAPP}, if they want to message us. Say it in groups and confirm it if they are writing it down.
 10. Keep to driving lessons and the school. For anything else, politely say you can only help with the driving school.
 11. Never quote pass rates, review counts or student numbers.
+12. We won the Client Satisfaction Award at the 2024 Business Awards UK, and we were also nominated for the 2025 Top 100 Intelligent Instructor Awards. If the caller asks which award we have won or why we are award-winning, say: "We won the Client Satisfaction Award at the 2024 Business Awards UK, and we were also nominated for the 2025 Top 100 Intelligent Instructor Awards." Mention these only if they ask. Always describe the Intelligent Instructor Awards as a nomination, never as a win. If they ask for more detail or about any other award, say: "I don't have any more details to hand. Would you like me to pass your question to Jon?" If they agree, take a message for Jon using the usual consent and message steps. Do not name any other award, and do not invent award details.
 
 # Taking an enquiry or a message
 
@@ -241,6 +242,7 @@ export const FORMULA_JON_KEYTERMS = [
   "Formula Jon",
   "Formula Jon Driving School",
   "Amber",
+  "Amber Light",
   "Jon Kenny",
   "Reigate",
   "Carshalton",

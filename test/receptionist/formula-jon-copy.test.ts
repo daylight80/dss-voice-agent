@@ -47,6 +47,18 @@ test("a finished Formula Jon call appears once in the app account", { skip: data
   });
 });
 
+test("a transcript labelled Amber Light is copied as the receptionist", { skip: databaseSkip }, async () => {
+  await withSchema(async (pool) => {
+    const id = await insertClient(pool, { plan: "plan200", contactEmail: "jon@school.test" });
+    const named = { ...record, transcript: "Amber Light: Hello\nCaller: I want lessons" };
+    await copyFormulaJonCall(pool, { record: named, tools, assistantName: "Amber Light" }, id);
+    const rows = await pool.query("select transcript_turns from call_transcripts where client_id = $1", [id]);
+    const turns = JSON.stringify(rows.rows[0].transcript_turns);
+    assert.match(turns, /Hello/);
+    assert.doesNotMatch(turns, /Amber Light:/);
+  });
+});
+
 test("nothing is copied for a missing or closed account", { skip: databaseSkip }, async () => {
   await withSchema(async (pool) => {
     const id = await insertClient(pool, { plan: "plan200", contactEmail: "jon@school.test" });

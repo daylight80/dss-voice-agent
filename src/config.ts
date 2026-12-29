@@ -180,14 +180,14 @@ export const config = {
     return callerNumberFrom(raw) ?? "";
   },
   /**
-   * Name she uses on Formula Jon calls. Default Amber, so she introduces
-   * herself as Amber from Formula Jon Driving School. The DSS receptionist
+   * Name she uses on Formula Jon calls. Default Amber Light, so she introduces
+   * herself as Amber Light at Formula Jon. The DSS receptionist
    * does not read this.
    */
   get formulaJonAgentName(): string {
     const raw = process.env.FORMULA_JON_AGENT_NAME;
-    const cleaned = (raw === undefined ? "Amber" : raw).replace(/[\r\n"]+/g, " ").trim().slice(0, 40);
-    return cleaned || "Amber";
+    const cleaned = (raw === undefined ? "Amber Light" : raw).replace(/[\r\n"]+/g, " ").trim().slice(0, 40);
+    return cleaned || "Amber Light";
   },
   /** Jon's mobile. The published default is +44 7790 779687. */
   get formulaJonTransferNumber(): string {

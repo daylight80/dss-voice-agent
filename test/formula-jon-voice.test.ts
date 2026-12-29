@@ -118,7 +118,7 @@ test("Formula Jon is open seven days, 08:00 to 20:00, including bank holidays", 
   assert.match(formulaJonStatusLine(new Date("2026-11-05T07:30:00.000Z")), /after eight this morning/);
 });
 
-test("the default persona is Amber from Formula Jon, and DSS Amber is untouched", () => {
+test("the default persona is Amber Light from Formula Jon, and DSS Amber is untouched", () => {
   const restore = useEnv({ FORMULA_JON_AGENT_NAME: undefined });
   try {
     const openAt = new Date("2026-11-05T13:03:00.000Z");
@@ -126,17 +126,17 @@ test("the default persona is Amber from Formula Jon, and DSS Amber is untouched"
     const early = new Date("2026-11-05T07:30:00.000Z");
     assert.equal(
       formulaJonOpeningLine(openAt),
-      "Hello, Formula Jon Driving School. This is Amber, the school's AI assistant. I can answer questions about lessons and take your details so the team can call you back, or put you through to Jon. Calls are transcribed so we can follow up. How can I help?",
+      "Hello, thank you for calling Formula Jon, Surrey's award-winning driving school. This is Amber Light, the school's AI assistant. I can answer questions about lessons, or take your details so one of the team can call you back. Just so you know, calls are transcribed to help us follow up. How can I help you today?",
     );
     assert.equal(
       formulaJonOpeningLine(closedAt),
-      "Hello, Formula Jon Driving School. This is Amber, the school's AI assistant. We're closed at the moment. We're open from eight in the morning until eight at night, seven days a week. I can take a message, and someone will call you back after eight tomorrow morning. Calls are transcribed so we can follow up. How can I help?",
+      "Hello, thank you for calling Formula Jon, Surrey's award-winning driving school. This is Amber Light, the school's AI assistant. We're closed at the moment. We're open from eight in the morning until eight at night, seven days a week. I can take a message, and someone will call you back after eight tomorrow morning. Just so you know, calls are transcribed to help us follow up. How can I help you today?",
     );
     assert.match(formulaJonOpeningLine(early), /after eight this morning/);
     assert.equal(buildFormulaJonGreeting(undefined, openAt), `Open with this exact script and no other words: "${formulaJonOpeningLine(openAt)}"`);
 
     const instructions = buildFormulaJonInstructions({ now: openAt });
-    assert.match(instructions, /You are Amber, the telephone receptionist for Formula Jon Driving School/);
+    assert.match(instructions, /You are Amber Light, the telephone receptionist for Formula Jon Driving School/);
     assert.match(instructions, /thirty-nine pounds an hour/);
     assert.match(instructions, /Kingston/);
     assert.match(instructions, /Epsom/);
@@ -427,7 +427,7 @@ test("an enquiry is stored apart from DSS leads and emailed to the school, with 
     assert.match(text, /Lesson type \(automatic or manual\): automatic/);
     assert.match(text, /Lesson availability: after four on weekdays/);
     assert.match(text, /Theory test passed: no/);
-    assert.match(text, /— Amber, Formula Jon Driving School/);
+    assert.match(text, /— Amber Light, Formula Jon Driving School/);
 
     const saved = JSON.parse((await fs.readFile(path.join(dir, FORMULA_JON_LEADS_FILE), "utf8")).trim()) as {
       client?: string;
@@ -540,3 +540,75 @@ test("end_call hangs up and does not ask for another spoken turn", async () => {
   }
 });
 
+test("remembered callers hear the closing question once, after their name, in and out of hours", () => {
+  const restore = useEnv({ FORMULA_JON_AGENT_NAME: undefined });
+  try {
+    for (const at of ["2026-11-05T13:03:00.000Z", "2026-11-05T21:10:00.000Z"]) {
+      const script = buildFormulaJonGreeting({ name: "Jane Smith" } as Parameters<typeof buildFormulaJonGreeting>[0], new Date(at));
+      assert.ok(script.endsWith('Hi Jane, nice to hear from you again. How can I help you today?"'), script);
+      assert.equal(script.split("How can I help you today?").length, 2);
+    }
+  } finally {
+    restore();
+  }
+});
+
+test("the name defaults to Amber Light, and a two-word override is kept", () => {
+  for (const [value, name] of [[undefined, "Amber Light"], ["", "Amber Light"], ["   ", "Amber Light"], ["Mary Jane", "Mary Jane"]] as const) {
+    const restore = useEnv({ FORMULA_JON_AGENT_NAME: value });
+    try {
+      assert.ok(formulaJonOpeningLine(new Date("2026-11-05T13:03:00.000Z")).includes(`This is ${name}, the school's AI assistant.`));
+    } finally {
+      restore();
+    }
+  }
+});
+
+test("award facts are in the Formula Jon prompt only", () => {
+  const prompt = buildFormulaJonInstructions({ now: new Date("2026-11-05T13:03:00.000Z") });
+  for (const fact of [/Client Satisfaction Award at the 2024 Business Awards UK/, /nominated for the 2025 Top 100 Intelligent Instructor Awards/]) {
+    assert.match(prompt, fact);
+    assert.doesNotMatch(AMBER_INSTRUCTIONS, fact);
+  }
+});
+
+test("a new Formula Jon call is labelled and signed Amber Light", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "fj-name-"));
+  const restore = useEnv({
+    FORMULA_JON_TWILIO_NUMBER: FJ_NUMBER,
+    FORMULA_JON_AGENT_NAME: undefined,
+    DATA_DIR: dir,
+    EMAIL_WEBHOOK_URL: "https://example.test/email",
+    NOTIFY_TO_EMAIL: "grant@example.com",
+    XAI_API_KEY: "xai-test",
+    SMTP_HOST: undefined,
+  });
+  const original = globalThis.fetch;
+  const posts: Array<Record<string, unknown>> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("example.test")) posts.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+    return new Response("no", { status: String(input).includes("example.test") ? 200 : 500 });
+  }) as typeof fetch;
+  let transcript = "";
+  try {
+    const ws = fakeSocket();
+    joinCall(
+      { callId: "fj-name", to: FJ_TO },
+      {
+        connect: () => ws as unknown as WebSocket,
+        lookupMemory: async () => undefined,
+        afterFormulaJonCall: async ({ record }) => void (transcript = record.transcript),
+      },
+    );
+    ws.emit("open");
+    ws.emit("message", Buffer.from(JSON.stringify({ type: "response.output_audio_transcript.done", item_id: "a1", transcript: "Hello there" })));
+    ws.emit("close", 1000, Buffer.from(""));
+    await waitFor(() => transcript !== "" && posts.length > 0);
+    assert.match(transcript, /^Amber Light: Hello there/);
+    assert.match(String(posts[0]!.text), /— Amber Light, Formula Jon Driving School/);
+  } finally {
+    globalThis.fetch = original;
+    restore();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
