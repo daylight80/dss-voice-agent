@@ -102,7 +102,7 @@ Locally, the same calls work against `http://127.0.0.1:10000` with `Origin: http
 
 The same deployment answers Formula Jon Driving School when the inbound number is `FORMULA_JON_TWILIO_NUMBER`. Amber on `+442081941993` is unchanged: same greeting, same hours, same tools, same lead file. A call with no To number, or a number that matches neither client, is Amber.
 
-She is also called Amber unless `FORMULA_JON_AGENT_NAME` is set. She introduces herself as Amber, the school's AI assistant, and says calls are transcribed. British English. She says "we".
+She is called Amber Light unless `FORMULA_JON_AGENT_NAME` is set. She introduces herself as Amber Light, the school's AI assistant, and says calls are transcribed. British English. She says "we".
 
 Hours are seven days a week, 08:00 to 20:00 Europe/London, including bank holidays. In those hours she answers from the Formula Jon facts, takes an enquiry, and can transfer to Jon's mobile (`FORMULA_JON_TRANSFER_NUMBER`, default `+447790779687`) when the caller asks for Jon or it is urgent. The transfer is the same xAI refer Amber uses. There is no call-whisper and no voicemail screen: HTTP 200 means Jon answered, and a timeout or rejection comes back as `no_answer`, after which she takes a message and does not try again. If Jon's voicemail answers the handset, xAI treats that as answered and the caller is connected to the voicemail. Outside 08:00–20:00 she does not transfer. She takes a message for a callback after 08:00 (this morning, if the call is before 08:00, otherwise the next morning).
 
@@ -134,7 +134,7 @@ curl -X POST "https://api.x.ai/v2/phone-numbers" \
   -H "Content-Type: application/json" \
   -d '{
     "origin": "byo_trunk",
-    "name": "Formula Jon Driving School — Amber",
+    "name": "Formula Jon Driving School — Amber Light",
     "phone_number": "+441737XXXXXXX",
     "webhook": {
       "name": "Formula Jon incoming",
@@ -230,7 +230,7 @@ Do **not** point a live Twilio trunk at localhost. Deploy to Render (or use a tu
    - `LEADS_READ_TOKEN` if a follow-up assistant should call `GET /mirra/leads` and `GET /adi/leads`. Optional `DSS_LEADS_READ_TOKEN` and `FORMULA_JON_LEADS_READ_TOKEN` split those endpoints. Optional `DSS_XAI_WEBHOOK_SECRET` overrides `XAI_WEBHOOK_SECRET` for DSS calls. Optional `DSS_*`, `FORMULA_JON_*` and `RECEPTIONIST_*` copies of `NOTIFY_FROM_EMAIL`, `EMAIL_WEBHOOK_URL` and `SMTP_*`. Optional `RECEPTIONIST_ADMIN_COPY_EMAIL`. See `.env.example`.
    - Optional: `XAI_CHAT_MODEL`, `MIRRA_REASONING_EFFORT`, `MIRRA_ALLOWED_ORIGINS`
    - Optional, for ADI: `ADI_NOTIFY_TO_EMAIL` (default `info@formulajondrivingschool.co.uk`), `ADI_NOTIFY_BCC_EMAIL` (default `NOTIFY_TO_EMAIL`), `ADI_ALLOWED_ORIGINS`, `ADI_ALLOW_LOCALHOST`, `ADI_DUALCONTROL_FORM_KEY` (secret; unset skips the DualControl copy), `ADI_DUALCONTROL_API_BASE` (default `https://adiapp-backend.onrender.com/api`)
-   - Formula Jon voice, when the 01737 number exists: `FORMULA_JON_TWILIO_NUMBER`. Optional: `FORMULA_JON_AGENT_NAME` (default Amber), `FORMULA_JON_TRANSFER_NUMBER` (default `+447790779687`), `FORMULA_JON_NOTIFY_TO_EMAIL`, `FORMULA_JON_NOTIFY_BCC_EMAIL`, `FORMULA_JON_WEBHOOK_SECRET` (only if registration returns a second signing secret), `FORMULA_JON_DUALCONTROL_FORM_KEY` (unset reuses `ADI_DUALCONTROL_FORM_KEY`; empty turns the voice copy off)
+   - Formula Jon voice, when the 01737 number exists: `FORMULA_JON_TWILIO_NUMBER`. Optional: `FORMULA_JON_AGENT_NAME` (default Amber Light), `FORMULA_JON_TRANSFER_NUMBER` (default `+447790779687`), `FORMULA_JON_NOTIFY_TO_EMAIL`, `FORMULA_JON_NOTIFY_BCC_EMAIL`, `FORMULA_JON_WEBHOOK_SECRET` (only if registration returns a second signing secret), `FORMULA_JON_DUALCONTROL_FORM_KEY` (unset reuses `ADI_DUALCONTROL_FORM_KEY`; empty turns the voice copy off)
    - Optional, for Mirra only: `MIRRA_NOTIFY_TO_EMAIL`, `MIRRA_NOTIFY_BCC_EMAIL`
 4. Confirm `GET https://<service>.onrender.com/health` returns `ok: true`.
 
