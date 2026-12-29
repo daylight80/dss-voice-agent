@@ -136,3 +136,12 @@ test("the admin page deletes only when the name is typed", { skip: databaseSkip 
   if (saved === undefined) delete process.env.ADMIN_EMAIL;
   else process.env.ADMIN_EMAIL = saved;
 });
+
+test("a school on a protected live number cannot be deleted", { skip: databaseSkip }, async () => {
+  await withSchema(async (pool) => {
+    const id = await school(pool, "Alpha", "+441737301674");
+    await pool.query("update clients set stripe_subscription_id = 'sub_1', subscription_status = 'canceled' where id = $1", [id]);
+    const result = await deleteSchool(pool, { clientId: id, confirm: "Alpha", actor: "grant" });
+    assert.deepEqual(result, { ok: false, error: "This school uses a protected live number and cannot be deleted here." });
+  });
+});
