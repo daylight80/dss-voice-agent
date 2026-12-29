@@ -19,6 +19,7 @@ import { FORMULA_JON_TOOLS } from "./formula-jon-tools.js";
 import { CallTiming } from "./call-timing.js";
 import { voiceReasoning } from "./voice-reasoning.js";
 import { hangupFormulaJonCall, handleFormulaJonTool } from "./formula-jon-call.js";
+import { CLOSE_WAIT_MS, hangupSession, type Hangup } from "./hangup.js";
 import { FORMULA_JON_CALLS_FILE, FORMULA_JON_LEADS_FILE, FORMULA_JON_NAMES_FILE } from "./formula-jon-store.js";
 
 export type IncomingCallMeta = {
@@ -65,7 +66,14 @@ export type ClientCallProfile = {
   /** Hands the profile a way to speak to the caller. say throws if the socket is not open. */
   onLive?: (controls: { say: (instructions: string) => void }) => void;
   maxCallSeconds?: number;
-  hangup?: (callId: string) => Promise<void>;
+  hangup?: Hangup;
+};
+
+/** The hang-up side of one session. */
+type Ending = {
+  started: () => boolean;
+  /** Starts the sequence once; later requests reuse it. It runs in the background. */
+  start: (reason: string, send: Hangup | undefined, onFallback?: () => void) => void;
 };
 
 export type JoinOptions = {
@@ -287,6 +295,7 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
     try {
       profile.onLive({
         say: (instructions: string) => {
+          if (ending.started()) throw new Error("call is ending");
           if (socket.readyState !== WebSocket.OPEN) throw new Error("socket not open");
           socket.send(JSON.stringify({ type: "response.create", response: { instructions } }));
         },
@@ -300,14 +309,7 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
   if (mode === "client" && profile?.maxCallSeconds && profile.maxCallSeconds > 0 && profile.hangup) {
     callTimer = setTimeout(() => {
       log("maximum call length reached");
-      void profile.hangup?.(meta.callId).catch((hangupError: unknown) => {
-        console.error(`[call ${meta.callId}] hangup failed`, hangupError);
-      });
-      try {
-        ws.close();
-      } catch {
-        // The socket is already closing.
-      }
+      ending.start("max_length", profile.hangup);
     }, profile.maxCallSeconds * 1000);
     callTimer.unref?.();
   }
@@ -318,6 +320,12 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
   const pending = new Map<string, Promise<unknown>>();
   let closed = false;
   let sessionSent = false;
+  let hangingUp = false;
+  let closeTimer: ReturnType<typeof setTimeout> | undefined;
+  let markClosed = () => {};
+  const socketClosed = new Promise<void>((resolve) => {
+    markClosed = resolve;
+  });
 
   const sendInstructions = () => {
     if (ws.readyState !== WebSocket.OPEN) return;
@@ -338,6 +346,44 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
     }
     // Name memory arrived after the greeting. Update instructions only.
     ws.send(JSON.stringify({ type: "session.update", session: { instructions } }));
+  };
+
+  const dropSocket = () => {
+    try {
+      ws.terminate();
+    } catch {
+      // Nothing left to drop.
+    }
+    finalise();
+  };
+  const closeLocally = () => {
+    if (finalised) return;
+    if (ws.readyState === WebSocket.CLOSED) return dropSocket();
+    try {
+      ws.close();
+    } catch (err) {
+      console.error(`[call ${meta.callId}] local close failed`, err instanceof Error ? err.name : "error");
+      return dropSocket();
+    }
+    if (!finalised) closeTimer = setTimeout(dropSocket, CLOSE_WAIT_MS);
+  };
+  const ending: Ending = {
+    started: () => hangingUp,
+    start: (reason, send, onFallback) => {
+      if (hangingUp) return;
+      hangingUp = true;
+      void hangupSession({
+        callId: meta.callId,
+        reason,
+        send,
+        closed: socketClosed,
+        isClosed: () => finalised,
+        closeLocally: () => {
+          onFallback?.();
+          closeLocally();
+        },
+      });
+    },
   };
 
   ws.on("open", () => {
@@ -425,6 +471,7 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
               callerNumber,
               clock(),
               mode,
+              ending,
               profile,
             );
             tools.push({ name, args, result: asResult(result), at: new Date().toISOString() });
@@ -460,10 +507,15 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
     }
   });
 
-  ws.on("close", (code: number, reason: Buffer) => {
+  /** Remote close, local fallback and late closes all end here. Only the first one counts. */
+  let finalised = false;
+  const finalise = () => {
+    if (finalised) return;
+    finalised = true;
     closed = true;
+    markClosed();
     if (callTimer) clearTimeout(callTimer);
-    log(`WebSocket closed ${code} ${reason?.toString?.() ?? ""}`);
+    if (closeTimer) clearTimeout(closeTimer);
     timing.end();
     if (!claimCallSummary(meta.callId)) return;
     profile?.onEnded?.();
@@ -514,6 +566,11 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
         }
       })();
     });
+  };
+
+  ws.on("close", (code: number, reason: Buffer) => {
+    log(`WebSocket closed ${code} ${reason?.toString?.() ?? ""}`);
+    finalise();
   });
 
   ws.on("error", (err) => {
@@ -562,6 +619,7 @@ async function handleToolCall(
   callerNumber: string | undefined,
   now: Date,
   mode: VoiceClientId | "client",
+  ending: Ending,
   profile?: ClientCallProfile,
 ): Promise<unknown> {
   if (mode === "client" && profile) {
@@ -588,8 +646,13 @@ async function handleToolCall(
         }),
       );
     }
-    if (hangup) return output;
-    if (ws.readyState === WebSocket.OPEN) {
+    if (hangup) {
+      ending.start("client_tool", profile.hangup, () => {
+        output.call_closed = "local_fallback";
+      });
+      return output;
+    }
+    if (ws.readyState === WebSocket.OPEN && !ending.started()) {
       ws.send(JSON.stringify({ type: "response.create" }));
     }
     return output;
@@ -627,14 +690,14 @@ async function handleToolCall(
       );
     }
     if (hangup) {
-      try {
-        await hangupFormulaJonCall(meta.callId);
-      } catch (err) {
-        console.error(`[call ${meta.callId}] hangup failed`, err);
-      }
+      // Not awaited: the tool result must be on record before the call is summarised.
+      console.log(`[call ${meta.callId}] end_call accepted; the hang-up result is logged separately`);
+      ending.start("end_call", hangupFormulaJonCall, () => {
+        result.call_closed = "local_fallback";
+      });
       return result;
     }
-    if (ws.readyState === WebSocket.OPEN) {
+    if (ws.readyState === WebSocket.OPEN && !ending.started()) {
       ws.send(JSON.stringify({ type: "response.create" }));
     }
     return result;
@@ -680,7 +743,7 @@ async function handleToolCall(
     );
     // For a successful transfer the SIP leg moves away; still ask for a brief
     // confirmation turn in case the refer failed and we stay on the call.
-    ws.send(JSON.stringify({ type: "response.create" }));
+    if (!ending.started()) ws.send(JSON.stringify({ type: "response.create" }));
   }
 
   return result;

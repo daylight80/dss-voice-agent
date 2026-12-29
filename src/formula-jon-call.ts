@@ -7,6 +7,7 @@
 
 import { sendAdiEnquiryToDualControl, type AdiEnquirySource, type DualControlSendResult } from "./adi-dualcontrol.js";
 import { config } from "./config.js";
+import { hangupXaiCall, type HangupInfo } from "./hangup.js";
 import { formulaJonCallbackPhrase } from "./formula-jon-prompt.js";
 import { FORMULA_JON_CLIENT_ID, FORMULA_JON_LEADS_FILE } from "./formula-jon-store.js";
 import { FORMULA_JON_OPENING_HOURS, officeAssessment } from "./opening-hours.js";
@@ -48,15 +49,8 @@ export function sentToDualControl(callId: string): boolean {
   return copiedToDualControl.delete(callId);
 }
 
-export async function hangupFormulaJonCall(callId: string): Promise<void> {
-  const res = await fetch(`https://api.x.ai/v1/realtime/calls/${encodeURIComponent(callId)}/hangup`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${config.xaiApiKey()}` },
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`hangup failed: ${res.status} ${text.slice(0, 200)}`);
-  }
+export async function hangupFormulaJonCall(callId: string, info?: HangupInfo): Promise<void> {
+  await hangupXaiCall(callId, fetch, info);
 }
 
 async function saveEnquiry(input: FormulaJonToolInput): Promise<Record<string, unknown>> {

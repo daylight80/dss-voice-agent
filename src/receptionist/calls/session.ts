@@ -34,7 +34,7 @@ import { redactUnknownPrices } from "../script/guard.js";
 import { billableMinutes } from "./billing.js";
 import { releaseClientSlot } from "./concurrency.js";
 import { applyCallUsage, dispatchUsageAlerts, isOnTrial } from "./usage.js";
-import { hangupXaiCall } from "./hangup.js";
+import { hangupXaiCall } from "../../hangup.js";
 import { CLIENT_TOOLS } from "./tools.js";
 import { isOutOfArea } from "./coverage.js";
 import { isShortNoticeTest } from "./short-notice.js";
@@ -107,7 +107,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
       keyterms: deps.script.keyterms,
       replace: CLIENT_REPLACE,
       maxCallSeconds: limited ? LIMITED_CALL_SECONDS : receptionistConfig.maxCallSeconds,
-      hangup: (callId) => hangupXaiCall(callId, fetchImpl),
+      hangup: (callId, info) => hangupXaiCall(callId, fetchImpl, info),
       start: (callerNumber) => {
         void ensureCall().catch((err: unknown) => {
           console.error(`[call ${meta.callId}] could not store the call`, err);
