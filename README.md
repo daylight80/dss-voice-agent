@@ -298,6 +298,12 @@ Docs: [SIP Phone Calls](https://docs.x.ai/developers/model-capabilities/audio/sp
 
 Default voice: `eve` (`XAI_VOICE`). Other built-ins include `ara`, `luna`, `iris`, `celeste` (`GET /v1/tts/voices`).
 
+## Reply timing and reasoning
+
+Every call logs `reply timing` lines per caller turn and one `reply timing summary`: counts and durations only. A turn starts when the server receives xAI's detection that the caller stopped speaking, so it excludes the time xAI takes to detect silence and the telephone network's delay to the caller's handset. It ends when audio starts playing to the caller (`signal=sip_playback`). Where that event is missing, a signal ending `_proxy` is used and reported separately.
+
+Three optional variables set `reasoning.effort` for one line each: `DSS_VOICE_REASONING_EFFORT`, `FORMULA_JON_VOICE_REASONING_EFFORT` and `MULTI_SCHOOL_VOICE_REASONING_EFFORT`. Use `high` or `none`; unset keeps xAI's default. The logs show what this server asked for, which is not confirmation that xAI applied it.
+
 ## Email / lead storage
 
 Amber and Mirra append JSON lines to `$DATA_DIR/dss/leads.jsonl`. Mirra lines use `source: "website_chat"`. Call summaries, including a hangup with no speech, go to `$DATA_DIR/dss/calls.jsonl` and a summary email (`Amber call summary: <number> at <time>`, London time). The summary carries the caller number, start time, duration, outcome, tool details, a short plain-English summary, and the full transcript. If a tool captured the caller's name, that name is stored on the call record so the next call from that number can greet them. Amber's greeting reads only DSS rows. On Render, `DATA_DIR=/data` is the `amber-leads` disk (see `render.yaml`), so these files survive restarts. `bank-holidays.json` stays at the root of that disk. The receptionist product does not write there.

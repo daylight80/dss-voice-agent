@@ -1,3 +1,4 @@
+import { logVoiceReasoning } from "./voice-reasoning.js";
 import express from "express";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -252,6 +253,7 @@ async function start(): Promise<void> {
         ? `Formula Jon voice receptionist is on ${formulaJonNumber} (${config.formulaJonAgentName})`
         : "Formula Jon voice receptionist is waiting for FORMULA_JON_TWILIO_NUMBER.",
     );
+    logVoiceReasoning();
     console.log("Mirra website chat is available at /mirra/widget.js and POST /mirra/chat");
     console.log("ADI website chat is available at /adi/widget.js, POST /adi/chat, and GET /adi/preview");
     console.log(`[notify] Email transport: ${emailTransportLabel()}`);
