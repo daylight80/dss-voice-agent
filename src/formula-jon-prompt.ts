@@ -32,7 +32,7 @@ export function formulaJonOpeningLine(now: Date = new Date(), name = config.form
   const who = `Hello, Formula Jon Driving School. This is ${name}, the school's AI assistant.`;
   const transcribed = "Calls are transcribed so we can follow up. How can I help?";
   if (officeAssessment(now, FORMULA_JON_OPENING_HOURS).open) {
-    return `${who} I can answer questions about lessons and take your details so the team can call you back, or put you through to Jon. ${transcribed}`;
+    return `${who} We offer both manual and automatic driving lessons. I can answer questions about lessons and take your details so the team can call you back. ${transcribed}`;
   }
   return `${who} We're closed at the moment. We're open from eight in the morning until eight at night, seven days a week. I can take a message, and someone will call you back ${formulaJonCallbackPhrase(now)}. ${transcribed}`;
 }

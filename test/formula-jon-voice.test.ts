@@ -126,7 +126,7 @@ test("the default persona is Amber from Formula Jon, and DSS Amber is untouched"
     const early = new Date("2026-11-05T07:30:00.000Z");
     assert.equal(
       formulaJonOpeningLine(openAt),
-      "Hello, Formula Jon Driving School. This is Amber, the school's AI assistant. I can answer questions about lessons and take your details so the team can call you back, or put you through to Jon. Calls are transcribed so we can follow up. How can I help?",
+      "Hello, Formula Jon Driving School. This is Amber, the school's AI assistant. We offer both manual and automatic driving lessons. I can answer questions about lessons and take your details so the team can call you back. Calls are transcribed so we can follow up. How can I help?",
     );
     assert.equal(
       formulaJonOpeningLine(closedAt),
