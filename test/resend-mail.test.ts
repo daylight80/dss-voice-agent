@@ -84,7 +84,7 @@ test("Resend is selected when RESEND_API_KEY is set, and the request carries the
     assert.equal(calls[0]?.body.from, "amber@example.test");
     assert.equal(calls[0]?.body.to, "school@example.test");
     assert.equal(calls[0]?.body.subject, "Your Amber sign-in link");
-    assert.equal(calls[0]?.body.html, "<p>Open the link</p>");
+    assert.match(String(calls[0]?.body.html), /Website-Logo[\s\S]*<p>Open the link<\/p>[\s\S]*Company number/);
     assert.equal(calls[0]?.body.text, "Open the link");
     assert.equal(calls[0]?.body.reply_to, "help@example.test");
     assert.equal(calls[0]?.body.cc, "office@example.test");
@@ -113,7 +113,7 @@ test("Resend is selected when RESEND_API_KEY is set, and the request carries the
     assert.deepEqual(calls[1]?.body.to, ["one@example.test", "two@example.test"]);
     assert.equal(calls[1]?.body.from, "Amber <reception@example.test>");
     assert.equal(calls[1]?.body.subject, "Admin alert");
-    assert.equal(calls[1]?.body.html, "<p>Provisioning stopped</p>");
+    assert.match(String(calls[1]?.body.html), /<p>Provisioning stopped<\/p>[\s\S]*Company number/);
     assert.equal(calls[1]?.body.text, "Provisioning stopped");
     assert.equal(calls[2]?.body.to, "admin@example.test");
     assert.equal(calls[2]?.body.from, "Amber <reception@example.test>");
@@ -215,7 +215,7 @@ test("SMTP is used when RESEND_API_KEY is unset", async () => {
     assert.equal(sent[0]?.to, "school@example.test");
     assert.equal(sent[0]?.subject, "Your Amber sign-in link");
     assert.equal(sent[0]?.text, "Open the link");
-    assert.equal(sent[0]?.html, "<p>Open the link</p>");
+    assert.match(String(sent[0]?.html), /Website-Logo[\s\S]*<p>Open the link<\/p>[\s\S]*Company number/);
     assert.equal(sent[0]?.bcc, "grant@example.test");
     assert.equal(emailTransportLabel(), "SMTP");
   } finally {
