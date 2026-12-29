@@ -18,7 +18,7 @@ test("Amber pages cache-bust the stylesheet with a content hash", () => {
 });
 
 test("compiled dist Amber HTML resolves a hashed stylesheet URL", () => {
-  const build = spawnSync("npm", ["run", "build"], { cwd: root, encoding: "utf8" });
+  const build = spawnSync("npm", ["run", "build"], { cwd: root, encoding: "utf8", shell: process.platform === "win32" });
   assert.equal(build.status, 0, build.stderr || build.stdout);
   assert.equal(fs.existsSync(compiledHtml), true);
 
@@ -30,7 +30,7 @@ test("compiled dist Amber HTML resolves a hashed stylesheet URL", () => {
 
 test("Amber stylesheet lookup falls back when amber.css cannot be read", () => {
   if (!fs.existsSync(compiledHtml)) {
-    const build = spawnSync("npm", ["run", "build"], { cwd: root, encoding: "utf8" });
+    const build = spawnSync("npm", ["run", "build"], { cwd: root, encoding: "utf8", shell: process.platform === "win32" });
     assert.equal(build.status, 0, build.stderr || build.stdout);
   }
 

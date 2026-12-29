@@ -44,7 +44,7 @@ test("admin login emails a magic link only for the authorised address", { skip: 
         assert.match(mails[0].text, /https:\/\/amber.example.test\/amber\/admin\/magic\?t=/);
         const token = mails[0].text.match(/\/amber\/admin\/magic\?t=([A-Za-z0-9_-]+)/)?.[1] ?? "";
         assert.ok(token);
-        const opened = await fetch(`${base}/amber/admin/magic?t=${encodeURIComponent(token)}`, { redirect: "manual" });
+        const opened = await fetch(`${base}/amber/admin/magic?t=${encodeURIComponent(token)}`, { method: "POST", redirect: "manual" });
         assert.equal(opened.status, 302);
         const links = await pool.query("select 1 from magic_links where purpose = 'admin'");
         assert.equal(links.rowCount, 1);

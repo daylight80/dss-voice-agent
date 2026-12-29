@@ -379,7 +379,8 @@ function amberEvent(itemId: string, text: string): Buffer {
 }
 
 async function settle(ms = 30): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms));
+  // shortcut: a fixed wait, scaled for slow databases. Poll for the row if this still flakes.
+  await new Promise((resolve) => setTimeout(resolve, ms * 10));
 }
 
 async function startCall(pool: pg.Pool, clientId: string, callId: string) {

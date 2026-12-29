@@ -95,6 +95,11 @@ export function sendAmberPage(
  * A short status page. Uses the same self-hosted Urbanist stylesheet as the
  * rest of Amber.
  */
+/** Mail scanners open links, so a one-time link is only used up when this button is pressed. */
+export function sendContinuePage(res: express.Response, action: string, label: string): void {
+  sendAmberPage(res, 200, label, `<form method="post" action="${escapeHtml(action)}"><button type="submit">${escapeHtml(label)}</button></form>`);
+}
+
 export function sendPage(res: express.Response, status: number, title: string, bodyHtml: string): void {
   sendAmberPage(res, status, title, bodyHtml);
 }

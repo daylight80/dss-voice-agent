@@ -16,7 +16,6 @@ import {
   applyCallUsage,
   dispatchUsageAlerts,
   openUsagePeriod,
-  prepareOverageCharge,
   recordTopup,
   sendTopupExpiryReminders,
 } from "../../src/receptionist/calls/usage.js";
@@ -185,13 +184,6 @@ test("overage is priced by plan, and a spending limit stops the next full script
     const still = await getClient(pool, open);
     assert.ok(still);
     assert.equal(await answerModeForClient(pool, still, new Date("2026-03-03T00:00:00.000Z")), "full");
-
-    const charge = await prepareOverageCharge(
-      pool,
-      (await pool.query<{ id: string }>("select id from usage_periods where client_id = $1", [open])).rows[0].id,
-    );
-    assert.equal(charge.method, "unbilled_next_invoice");
-    assert.equal(charge.overagePence, 4 * 30);
   });
 });
 

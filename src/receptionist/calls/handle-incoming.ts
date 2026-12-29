@@ -41,13 +41,6 @@ export async function handleClientIncoming(
     return;
   }
 
-  const decision = rateLimiter().allow(clientId);
-  if (!decision.ok) {
-    res.setHeader("Retry-After", String(decision.retryAfterSeconds));
-    res.status(429).json({ error: "too many requests" });
-    return;
-  }
-
   const client = await getClient(runtime.pool, clientId);
   if (!client) {
     res.status(404).json({ error: "not found" });
@@ -68,7 +61,7 @@ export async function handleClientIncoming(
   }
 
   const event = verifyIncoming(req, res, number.webhookSecret);
-  if (!event) return;
+  if (!event || !withinRate(res, clientId)) return;
   await dispatchIncoming(req, res, runtime, clientId, number.e164, event);
 }
 
@@ -84,13 +77,6 @@ export async function handlePoolIncoming(
   const poolId = String(req.params.poolId ?? "");
   if (!UUID.test(poolId)) {
     res.status(404).json({ error: "not found" });
-    return;
-  }
-
-  const decision = rateLimiter().allow(`pool:${poolId}`);
-  if (!decision.ok) {
-    res.setHeader("Retry-After", String(decision.retryAfterSeconds));
-    res.status(429).json({ error: "too many requests" });
     return;
   }
 
@@ -116,7 +102,7 @@ export async function handlePoolIncoming(
   }
 
   const event = verifyIncoming(req, res, secret);
-  if (!event) return;
+  if (!event || !withinRate(res, `pool:${poolId}`)) return;
 
   const assigned = await runtime.pool.query<{ client_id: string; e164: string }>(
     `select client_id, e164 from client_numbers
@@ -132,6 +118,15 @@ export async function handlePoolIncoming(
   }
 
   await dispatchIncoming(req, res, runtime, current.client_id, current.e164, event);
+}
+
+/** Counted only after the signature is checked, so forged notices cannot use up a school's allowance. */
+function withinRate(res: express.Response, key: string): boolean {
+  const decision = rateLimiter().allow(key);
+  if (decision.ok) return true;
+  res.setHeader("Retry-After", String(decision.retryAfterSeconds));
+  res.status(429).json({ error: "too many requests" });
+  return false;
 }
 
 function verifyIncoming(req: express.Request, res: express.Response, secret: string): IncomingEvent | undefined {

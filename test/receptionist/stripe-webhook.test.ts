@@ -126,10 +126,6 @@ test("webhooks reject a bad signature, create one client, and open the usage per
           [entryId],
         );
         assert.equal(entryPeriod.rows[0].allowance_minutes, 100);
-        const unbilled = await pool.query<{ method: string }>(
-          "select meta->>'method' as method from audit_log where action = 'overage_unbilled'",
-        );
-        assert.equal(unbilled.rows[0].method, "unbilled_next_invoice");
         assert.equal(stripe.calls.length, 0);
 
         const replayInvoice = await postEvent(

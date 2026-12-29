@@ -3,7 +3,7 @@ import { qualificationLines } from "../calls/qualification.js";
 import { formatPence } from "../plans.js";
 import type express from "express";
 import { createRateLimiter } from "../../mirra-guard.js";
-import { transitionClient } from "../clients/state.js";
+import { canTransition, type ClientStatus, transitionClient } from "../clients/state.js";
 import { insertScriptVersion } from "../clients/repo.js";
 import { receptionistConfig } from "../config.js";
 import { renderClientScript } from "../script/render.js";
@@ -11,7 +11,7 @@ import type { ClientFacts } from "../clients/facts.js";
 import { csrfMatches, csrfToken } from "../onboarding/session.js";
 import { hashToken, newToken } from "../tokens.js";
 import type { ReceptionistRuntime } from "../runtime.js";
-import { escapeHtml, sendAmberPage } from "../web/html.js";
+import { sendContinuePage, escapeHtml, sendAmberPage } from "../web/html.js";
 import { requestCancelAtPeriodEnd } from "../stripe/billing.js";
 import { provisionAndTest } from "../provisioning/resume.js";
 import { liveServices, type ProvisioningDeps } from "../provisioning/run.js";
@@ -81,6 +81,11 @@ async function readAdmin(pool: pg.Pool, req: express.Request, now: Date): Promis
 export async function handleAdmin(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
   const now = runtime.now?.() ?? new Date();
   if (req.path === "/amber/admin/magic") {
+    if (req.method !== "POST") {
+      const token = typeof req.query.t === "string" ? req.query.t : "";
+      sendContinuePage(res, `/amber/admin/magic?t=${encodeURIComponent(token)}`, "Sign in to admin");
+      return;
+    }
     const sessionId = await openAdminLink(runtime.pool, typeof req.query.t === "string" ? req.query.t : "", now);
     if (!sessionId) {
       send(res, 400, "This link cannot be used", "<p>Ask for a new admin link.</p>");
@@ -128,7 +133,11 @@ export async function handleAdmin(req: express.Request, res: express.Response, r
       return;
     }
     if (!isPoolAction(String(req.body?.action ?? ""))) {
-      await act(runtime, clientId, String(req.body?.action ?? ""), String(req.body?.value ?? ""), now);
+      const refused = await act(runtime, clientId, String(req.body?.action ?? ""), String(req.body?.value ?? ""), now);
+      if (refused) {
+        send(res, 400, "Not done", `<p>${escapeHtml(refused)}</p><p><a href="/amber/admin/clients/${encodeURIComponent(clientId)}">Back to the school</a></p>`);
+        return;
+      }
     }
     const notice = poolResult?.notice ? `?notice=${encodeURIComponent(poolResult.notice)}` : "";
     res.redirect(303, clientId ? `/amber/admin/clients/${clientId}` : `/amber/admin${notice}`);
@@ -214,7 +223,7 @@ function provisioningDeps(runtime: ReceptionistRuntime): ProvisioningDeps {
   };
 }
 
-async function act(runtime: ReceptionistRuntime, clientId: string, action: string, value: string, now: Date): Promise<void> {
+async function act(runtime: ReceptionistRuntime, clientId: string, action: string, value: string, now: Date): Promise<string | undefined> {
   if (action === "purge") {
     await purgeExpired(runtime.pool, now);
     return;
@@ -223,10 +232,13 @@ async function act(runtime: ReceptionistRuntime, clientId: string, action: strin
   if (action === "pause") await transitionClient(runtime.pool, { clientId, to: "paused", actor: "grant" });
   if (action === "resume") await transitionClient(runtime.pool, { clientId, to: "active", actor: "grant" });
   if (action === "cancel") {
-    const found = await runtime.pool.query<{ stripe_subscription_id: string | null }>(
-      "select stripe_subscription_id from clients where id = $1",
+    const found = await runtime.pool.query<{ stripe_subscription_id: string | null; status: ClientStatus }>(
+      "select stripe_subscription_id, status from clients where id = $1",
       [clientId],
     );
+    // Check before Stripe is told, so a refused change leaves both sides as they were.
+    const status = found.rows[0]?.status;
+    if (!status || !canTransition(status, "cancelling")) return `A ${status ?? "missing"} school cannot be cancelled here.`;
     const subscription = found.rows[0]?.stripe_subscription_id;
     if (runtime.stripe && subscription) await requestCancelAtPeriodEnd(runtime.stripe, subscription);
     await transitionClient(runtime.pool, { clientId, to: "cancelling", actor: "grant" });

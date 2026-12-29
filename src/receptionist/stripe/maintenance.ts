@@ -4,6 +4,7 @@ import type { ReceptionistMail } from "../runtime.js";
 import { expireFailedPayments } from "./billing.js";
 import type { StripeGateway } from "./gateway.js";
 import { extendUnapprovedTrials } from "./golive.js";
+import { flushOutbox, queueMail } from "./outbox.js";
 import { defaultStripeMail, replayDeferredStripeEvents } from "./handle.js";
 import { expireTrials, remindTrials } from "./trial.js";
 
@@ -18,11 +19,12 @@ export async function runBillingMaintenance(
   gateway?: StripeGateway,
 ): Promise<void> {
   await replayDeferredStripeEvents(pool, { sendMail: send, now: () => now, gateway });
-  await extendUnapprovedTrials(pool, now, gateway, send);
-  const reminders = await remindTrials(pool, now);
-  for (const notice of reminders) await send(notice);
-  const notices = await withTransaction(pool, (db) => expireTrials(db, now));
-  for (const notice of notices) await send(notice);
-  const payments = await withTransaction(pool, (db) => expireFailedPayments(db, now));
-  for (const notice of payments) await send(notice);
+  await extendUnapprovedTrials(pool, now, gateway, (message) => queueMail(pool, message));
+  // Each step's emails are saved in the same transaction that marks it done.
+  for (const step of [remindTrials, expireTrials, expireFailedPayments]) {
+    await withTransaction(pool, async (db) => {
+      for (const notice of await step(db, now)) await queueMail(db, notice);
+    });
+  }
+  await flushOutbox(pool, send);
 }

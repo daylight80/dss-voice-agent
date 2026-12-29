@@ -1,3 +1,4 @@
+import { holdNumber, releaseNumber } from "./billing.js";
 import pg from "pg";
 import { AGENCY } from "../../agency-facts.js";
 import { receptionistConfig } from "../config.js";
@@ -258,28 +259,6 @@ export async function expireTrials(db: pg.PoolClient, now: Date): Promise<Recept
     });
   }
   return notices;
-}
-
-async function holdNumber(db: pg.PoolClient, clientId: string, until: Date): Promise<void> {
-  await db.query(
-    `update number_pool set state = 'held', held_until = $2, last_client_id = $1
-     where id in (select pool_id from client_numbers where client_id = $1 and pool_id is not null)
-        or (last_client_id = $1 and state = 'assigned')`,
-    [clientId, until],
-  );
-  await db.query(
-    `update client_numbers set release_after = $2 where client_id = $1 and released_at is null`,
-    [clientId, until],
-  );
-}
-
-async function releaseNumber(db: pg.PoolClient, clientId: string, now: Date): Promise<void> {
-  await db.query(
-    `update number_pool
-     set state = 'available', held_until = null, pooled_at = $2, last_client_id = $1
-     where last_client_id = $1 and state = 'held'`,
-    [clientId, now],
-  );
 }
 
 function schoolKey(name: string | null | undefined, postcode: string | null | undefined): string | null {

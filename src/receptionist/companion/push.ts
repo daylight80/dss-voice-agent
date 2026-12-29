@@ -54,7 +54,16 @@ export async function sendClientPush(
       console.error("[push] Expo push was not accepted", response.status);
       return { sent: 0 };
     }
-    return { sent: messages.length };
+    // Expo answers per phone, in order. A phone that has gone is removed so it is not mistaken for a delivery.
+    const reply = (await response.json().catch(() => undefined)) as
+      | { data?: Array<{ status?: string; details?: { error?: string } }> }
+      | undefined;
+    const tickets = Array.isArray(reply?.data) ? reply.data : [];
+    const gone = messages.filter((_, i) => tickets[i]?.details?.error === "DeviceNotRegistered").map((message) => message.to);
+    if (gone.length) await pool.query("delete from client_push_tokens where expo_push_token = any($1)", [gone]);
+    const failed = tickets.filter((ticket) => ticket.status === "error").length;
+    if (failed) console.error("[push] Expo refused messages", failed);
+    return { sent: messages.length - failed };
   } catch (err) {
     console.error("[push] Expo push failed", err instanceof Error ? err.name : "error");
     return { sent: 0 };

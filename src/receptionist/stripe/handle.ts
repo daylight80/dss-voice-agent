@@ -1,13 +1,14 @@
 import pg from "pg";
 import type Stripe from "stripe";
 import { deliverEmail } from "../../notify.js";
-import { openUsagePeriod, prepareOverageCharge, recordTopup } from "../calls/usage.js";
+import { openUsagePeriod, recordTopup } from "../calls/usage.js";
 import { receptionistConfig } from "../config.js";
 import { formatMonthlyPrice, isPlanKey, planByKey, type PlanKey, type TopupMinutes } from "../plans.js";
 import type { ReceptionistMail } from "../runtime.js";
 import { newToken } from "../tokens.js";
 import { planForPriceId } from "./checkout.js";
 import type { StripeGateway } from "./gateway.js";
+import { flushOutbox, queueMail } from "./outbox.js";
 import { billingLink, closeSubscription, noteCancellation, recordPaymentFailed, resumePaidClient } from "./billing.js";
 import { cardLink, clearTrialHold, findTrialBlock, lapseTrial, preferLocalNumberText, recordTrial, trialHoldLabel, trialIdentity } from "./trial.js";
 
@@ -55,7 +56,7 @@ export async function receiveStripeEvent(pool: pg.Pool, event: Stripe.Event, dep
     }
     try {
       const notices = await dispatchEvent(client, event, deps);
-      for (const notice of notices) await deps.sendMail(notice);
+      for (const notice of notices) await queueMail(client, notice);
       await client.query("update stripe_events set processed_at = now() where event_id = $1", [event.id]);
       await client.query("commit");
     } catch (err) {
@@ -77,6 +78,10 @@ export async function receiveStripeEvent(pool: pg.Pool, event: Stripe.Event, dep
   } finally {
     client.release();
   }
+  // After the commit: a failed send stays queued and does not undo the payment or make Stripe resend.
+  await flushOutbox(pool, deps.sendMail).catch((err: unknown) => {
+    console.error("[outbox] flush failed", err instanceof Error ? err.message : "error");
+  });
 }
 
 /**
@@ -182,8 +187,16 @@ async function checkoutCompleted(
     postcode: stringOf(address?.postal_code),
     website: stringOf(metadata.website),
   });
-  const existing = await db.query<{ id: string; stripe_subscription_id: string | null; status: string }>(
-    `select id, stripe_subscription_id, status from clients where lower(contact_email) = $1 order by created_at for update`,
+  const existing = await db.query<{
+    id: string;
+    stripe_subscription_id: string | null;
+    status: string;
+    subscription_status: string | null;
+    trial_ends_at: Date | null;
+    trial_converted_at: Date | null;
+  }>(
+    `select id, stripe_subscription_id, status, subscription_status, trial_ends_at, trial_converted_at
+     from clients where lower(contact_email) = $1 order by created_at for update`,
     [email],
   );
   // A closed account cannot be reopened, so a school that comes back gets a new one.
@@ -205,6 +218,34 @@ async function checkoutCompleted(
         subject: "AI Call Assist free trial",
         text: "This email address, or this school, has already had an AI Call Assist free trial. A trial is one per school and one per email. You can take a paid plan from the pricing page.",
       },
+    ];
+  }
+
+  // Anyone can type any email at checkout, so a running paid plan is never replaced by one.
+  const paying =
+    open &&
+    ["active", "payment_failed", "cancelling"].includes(open.status) &&
+    open.subscription_status !== "canceled" &&
+    (!open.trial_ends_at || open.trial_converted_at) &&
+    open.stripe_subscription_id !== subscriptionId;
+  if (!trial && open && paying) {
+    if (!deps.gateway) throw new Error("Second subscription cannot be cancelled");
+    await deps.gateway.cancelSubscription(subscriptionId);
+    await audit(db, open.id, "second_checkout_cancelled", {});
+    const portal = await billingLink(db, open.id, now);
+    return [
+      {
+        to: email,
+        subject: "You already have an AI Call Assist plan",
+        text: [
+          "A new payment was started with this email address. Your existing plan has not been changed, and the new subscription has been cancelled.",
+          portal ? `To change your plan or card:\n\n${portal}` : "Reply to this email if you want to change your plan or card.",
+          "If you were charged, reply to this email and we will refund you.",
+        ].join("\n\n"),
+      },
+      ...(grantAddress()
+        ? [{ to: grantAddress(), subject: "Second checkout cancelled", text: `Check Stripe for a charge to refund.\n\nClient: ${open.id}` }]
+        : []),
     ];
   }
 
@@ -784,14 +825,6 @@ async function invoicePaid(db: pg.PoolClient, invoice: Record<string, unknown>, 
     allowanceMinutes: allowance,
   });
   if (!opened) return [];
-  const previous = await db.query<{ id: string }>(
-    `select id from usage_periods
-     where client_id = $1 and period_end <= $2 and period_start <> $2
-     order by period_end desc
-     limit 1`,
-    [row.id, line.start],
-  );
-  if (previous.rows[0]) await prepareOverageCharge(db, previous.rows[0].id);
   await resumePaidClient(db, row.id);
   if (!cardTrial) return [];
   return planStarted(db, row, plan, now);

@@ -114,7 +114,7 @@ test("the admin page deletes only when the name is typed", { skip: databaseSkip 
       await new Promise((resolve) => server.once("listening", resolve));
       const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
       const link = await issueAdminLink(pool, "grant@dss.test", new Date());
-      const opened = await fetch(`${base}/amber/admin/magic?t=${encodeURIComponent(link!)}`, { redirect: "manual" });
+      const opened = await fetch(`${base}/amber/admin/magic?t=${encodeURIComponent(link!)}`, { method: "POST", redirect: "manual" });
       const cookie = (opened.headers.get("set-cookie") ?? "").split(";")[0] as string;
       const page = await (await fetch(`${base}/amber/admin/clients/${id}`, { headers: { cookie } })).text();
       assert.match(page, /Type Alpha to confirm/);

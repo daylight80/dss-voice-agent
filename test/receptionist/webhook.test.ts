@@ -121,6 +121,30 @@ test("a signed webhook uses that school's script and rejects the wrong secret, i
   });
 });
 
+test("forged notices do not use up a school's rate limit", { skip: databaseSkip }, async () => {
+  const previous = process.env.CLIENT_WEBHOOK_RATE_PER_MINUTE;
+  process.env.CLIENT_WEBHOOK_RATE_PER_MINUTE = "2";
+  resetReceptionistLimitsForTests();
+  try {
+    await withSchema(async (pool) => {
+      const key = testEncryptionKey();
+      const id = await seed(pool, key, { facts: sampleFacts(), e164: ALPHA, secret: "right-secret", status: "active" });
+      const { base, close } = await listen({ enabled: true, pool, encryptionKey: key });
+      try {
+        const body = JSON.stringify({ type: "realtime.call.ended", data: {} });
+        for (let i = 0; i < 3; i += 1) assert.equal((await post(base, id, body, "wrong-secret")).status, 401);
+        assert.equal((await post(base, id, body, "right-secret")).status, 200);
+      } finally {
+        await close();
+      }
+    });
+  } finally {
+    if (previous === undefined) delete process.env.CLIENT_WEBHOOK_RATE_PER_MINUTE;
+    else process.env.CLIENT_WEBHOOK_RATE_PER_MINUTE = previous;
+    resetReceptionistLimitsForTests();
+  }
+});
+
 test("a test caller is answered before go-live, and everyone else is hung up", { skip: databaseSkip }, async () => {
   const previousCaller = process.env.TWILIO_TEST_CALLER_NUMBER;
   const previousMax = process.env.MAX_CONCURRENT_CALLS_PER_CLIENT;

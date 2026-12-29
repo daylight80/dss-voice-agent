@@ -277,7 +277,7 @@ test("Amber caller memory never returns an ADI or Formula Jon name", async () =>
     const formulaJon = await lookupCallerMemory(PHONE, {
       dataDir: dir,
       timeoutMs: 2000,
-      leadsFile: "formula-jon/leads.jsonl",
+      leadsFile: path.join("formula-jon", "leads.jsonl"),
       callsFile: "formula-jon/calls.jsonl",
       namesFile: "formula-jon/caller-names.json",
     });
@@ -285,7 +285,7 @@ test("Amber caller memory never returns an ADI or Formula Jon name", async () =>
     const legacyVoice = await lookupCallerMemory("+447700900444", {
       dataDir: dir,
       timeoutMs: 2000,
-      leadsFile: "formula-jon/leads.jsonl",
+      leadsFile: path.join("formula-jon", "leads.jsonl"),
       callsFile: "formula-jon/calls.jsonl",
       namesFile: "formula-jon/caller-names.json",
     });

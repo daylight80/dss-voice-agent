@@ -215,7 +215,7 @@ test("overage: the admin client page shows minutes not yet charged", { skip: dat
       await new Promise<void>((resolve) => server.once("listening", () => resolve()));
       const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
       try {
-        const opened = await fetch(`${base}/amber/admin/magic?t=${encodeURIComponent(token!)}`, { redirect: "manual" });
+        const opened = await fetch(`${base}/amber/admin/magic?t=${encodeURIComponent(token!)}`, { method: "POST", redirect: "manual" });
         const cookie = (opened.headers.get("set-cookie") ?? "").split(";")[0];
         const page = await (await fetch(`${base}/amber/admin/clients/${id}`, { headers: { cookie } })).text();
         assert.match(page, /Extra minutes not yet charged: 7, £2\.10/);

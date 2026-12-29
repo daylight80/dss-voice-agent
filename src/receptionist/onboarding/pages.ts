@@ -14,7 +14,7 @@ import type { KeptFact } from "../scan/rules.js";
 import { checkScanUrl } from "../scan/url-safety.js";
 import { provisionAndTest } from "../provisioning/resume.js";
 import { cardLink, checkOnboardingTrial, normaliseFullPostcode, trialHoldLabel } from "../stripe/trial.js";
-import { escapeHtml, sendAmberPage, type AmberOnboardingStep, type AmberPageOptions } from "../web/html.js";
+import { sendContinuePage, escapeHtml, sendAmberPage, type AmberOnboardingStep, type AmberPageOptions } from "../web/html.js";
 import { consumeMagicLink, csrfMatches, csrfToken, readClientSession, writeSessionCookie, type ClientSession } from "./session.js";
 
 const END = (tag: string) => "<" + "/" + tag + ">";
@@ -41,6 +41,10 @@ type Draft = OnboardingDraft & {
 
 export async function handleMagicLink(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
   const token = typeof req.query.t === "string" ? req.query.t : "";
+  if (req.method !== "POST") {
+    sendContinuePage(res, `/amber/magic?t=${encodeURIComponent(token)}`, "Continue to set-up");
+    return;
+  }
   const opened = await consumeMagicLink(runtime.pool, token, runtime.now?.() ?? new Date());
   if (!opened.ok) {
     send(res, 400, "This link has expired", "<p>This set-up link has already been used or has expired. Use the latest link in your email.</p>");
