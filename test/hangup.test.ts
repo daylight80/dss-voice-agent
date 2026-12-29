@@ -137,6 +137,8 @@ test("a socket that stays open gets one retry, then our own close, and one summa
   assert.equal(calls.length, 2);
   assert.equal(call.ws.responses(), before);
   assert.ok(logs.some((line) => line.includes("local fallback")));
+  // Fallback then a late remote close: still one reply timing summary.
+  assert.equal(logs.filter((line) => line.includes("reply timing summary")).length, 1);
   assert.equal(callsInProgress(), 0);
 });
 
