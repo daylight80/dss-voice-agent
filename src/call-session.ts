@@ -16,6 +16,8 @@ import { officeAssessment } from "./opening-hours.js";
 import { selectVoiceClient, type VoiceClientId } from "./voice-client.js";
 import { buildFormulaJonGreeting, buildFormulaJonInstructions, FORMULA_JON_KEYTERMS, FORMULA_JON_SUMMARY_SYSTEM } from "./formula-jon-prompt.js";
 import { FORMULA_JON_TOOLS } from "./formula-jon-tools.js";
+import { CallTiming } from "./call-timing.js";
+import { voiceReasoning } from "./voice-reasoning.js";
 import { hangupFormulaJonCall, handleFormulaJonTool } from "./formula-jon-call.js";
 import { FORMULA_JON_CALLS_FILE, FORMULA_JON_LEADS_FILE, FORMULA_JON_NAMES_FILE } from "./formula-jon-store.js";
 
@@ -77,6 +79,8 @@ export type JoinOptions = {
   afterFormulaJonCall?: (input: { record: CallSummaryRecord; tools: CapturedTool[]; assistantName: string }) => Promise<void>;
   /** Per-school call. Omitted for Driving School Solutions and Formula Jon. */
   profile?: ClientCallProfile;
+  /** Test hook. Milliseconds for reply timing; defaults to performance.now(). */
+  monotonic?: () => number;
 };
 
 const activeCalls = new Set<string>();
@@ -227,6 +231,10 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
     else console.log(`[call ${meta.callId}] ${msg}`);
   };
 
+  // Read once, so one call stays consistent.
+  const line = mode === "client" ? "multi_school" : mode === "formula_jon" ? "formula_jon" : "dss";
+  const reasoning = voiceReasoning(line);
+
   if (callerNumber) log("caller number present");
   else log("caller number unknown");
 
@@ -304,6 +312,7 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
     callTimer.unref?.();
   }
 
+  const timing = new CallTiming(meta.callId, line, reasoning, options?.monotonic);
   const transcript = new TranscriptLog(speakerLabel);
   const tools: CapturedTool[] = [];
   const pending = new Map<string, Promise<unknown>>();
@@ -319,7 +328,11 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
           ? buildFormulaJonInstructions({ callerNumber, memory, now: clock() })
           : buildCallInstructions({ callerNumber, memory, now: clock() });
     if (!sessionSent) {
-      ws.send(JSON.stringify(sessionUpdate(instructions, mode, profile)));
+      const update = sessionUpdate(instructions, mode, profile);
+      const session = reasoning.effort
+        ? { ...update.session, reasoning: { effort: reasoning.effort } }
+        : update.session;
+      ws.send(JSON.stringify({ ...update, session }));
       sessionSent = true;
       return;
     }
@@ -362,6 +375,9 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
       log("Non-JSON message ignored");
       return;
     }
+
+    // Before any early return, so audio and input events are seen.
+    timing.event(event);
 
     const type = String(event.type ?? "");
     if (type === "response.output_audio.delta" || type === "response.function_call_arguments.delta") {
@@ -448,6 +464,7 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
     closed = true;
     if (callTimer) clearTimeout(callTimer);
     log(`WebSocket closed ${code} ${reason?.toString?.() ?? ""}`);
+    timing.end();
     if (!claimCallSummary(meta.callId)) return;
     profile?.onEnded?.();
     const endedAt = clock();
