@@ -12,6 +12,7 @@ import { csrfMatches, csrfToken } from "../onboarding/session.js";
 import { hashToken, newToken } from "../tokens.js";
 import type { ReceptionistRuntime } from "../runtime.js";
 import { escapeHtml } from "../web/html.js";
+import { loadConnection } from "../calendar/connections.js";
 import { sendAdminPage as send, type AdminChrome } from "./layout.js";
 import {
   ADMIN_SESSION_MS,
@@ -620,6 +621,13 @@ function registerForm(csrf: string): string {
   ].join("");
 }
 
+async function calendarLine(pool: pg.Pool, clientId: string): Promise<string> {
+  const found = await loadConnection(pool, clientId);
+  if (!found) return "Calendar: not connected";
+  if (found.status === "reconnect_needed") return "Calendar: Google needs reconnecting";
+  return `Calendar: Google connected (${found.account_label || "account not shown"})`;
+}
+
 async function detail(res: express.Response, pool: pg.Pool, clientId: string, csrf: string): Promise<void> {
   const client = await pool.query<
     { school_name: string | null; contact_email: string; status: string; plan: string; assistant_name: string | null; dualcontrol_linked: boolean } & TrialView
@@ -689,6 +697,7 @@ async function detail(res: express.Response, pool: pg.Pool, clientId: string, cs
         `<p>Status: ${escapeHtml(row.status)}. Plan: ${escapeHtml(row.plan)}. Assistant: ${escapeHtml(row.assistant_name || "")}.</p>`,
         trialSummary(row) ? `<p>Trial: ${escapeHtml(trialSummary(row))}.</p>` : "",
         `<p>${escapeHtml(dual)}</p>`,
+        `<p>${escapeHtml(await calendarLine(pool, clientId))}</p>`,
         `<p>Extra minutes not yet charged: ${extraMinutes}, ${escapeHtml(formatPence(extraPence))}.</p>`,
         '<div class="actions">',
         form(clientId, csrf, "pause", "Pause"),

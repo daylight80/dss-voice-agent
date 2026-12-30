@@ -21,6 +21,7 @@ import {
 } from "./auth.js";
 import { checkPasswordLogin, passwordProblem, setPassword } from "./password.js";
 import { readAppScan, startAppScan } from "./scan.js";
+import { mountCalendarRoutes } from "../calendar/routes.js";
 import { companionCallUrl } from "./email.js";
 import { getLiveCall, listLiveCalls, takeLiveCall } from "./live.js";
 import { loadCompanionProfile } from "./profile.js";
@@ -85,6 +86,7 @@ export function mountCompanionApi(router: express.Router, runtime?: Receptionist
   router.get("/api/amber/calls/:id", (req, res) => guard(res, () => callDetail(req, res, runtime!)));
   router.patch("/api/amber/calls/:id/label", (req, res) => guard(res, () => setCallLabel(req, res, runtime!)));
   router.patch("/api/amber/settings", (req, res) => guard(res, () => patchSettings(req, res, runtime!)));
+  mountCalendarRoutes(router, guard, requireSession, runtime);
   router.get("/amber/delete-account", (_req, res) => deleteAccountPage(res));
   router.get("/amber/weekly-summary/off", (req, res) => guard(res, () => weeklySummaryOff(req, res, runtime!)));
   router.post("/amber/weekly-summary/off", (req, res) => guard(res, () => weeklySummaryOff(req, res, runtime!)));
