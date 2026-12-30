@@ -112,7 +112,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
     console.error(`[call ${meta.callId}] live view ${what} failed`, err instanceof Error ? err.message : "error");
   };
 
-  // Saved on this call. The school gets one email for all of them, when it ends.
+  // Saved on this call. The email and DualControl wait for the end, so a correction is not sent twice.
   const enquiries: Enquiry[] = [];
 
   return joinCall(meta, {
@@ -262,6 +262,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
             name: callerName,
             phone,
             details,
+            refused: args.consent_to_contact === false,
             callerNumber,
             when: now,
             urgent,
@@ -271,23 +272,6 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
           const plain = needsYouCopy({ outcome, callerName, summary: summaryBits });
           const needs = urgent ? { ...plain, headline: urgentHeadline(callerName) } : plain;
           try {
-            await handoffLead(deps.pool, {
-              leadId,
-              clientId: deps.client.id,
-              school: deps.facts.school_name,
-              // No email here: see onClose.
-              recipients: [],
-              subject: "",
-              text: "",
-              name: callerName,
-              phone,
-              consent: details.consent_to_contact === true,
-              linked: deps.client.dualcontrol_linked,
-              enquiry: dualControlEnquiry(details, urgent),
-              keyCipher: await formKeyCipher(deps.pool, deps.client.id),
-              encryptionKey: deps.encryptionKey,
-              fetchImpl,
-            });
             // Sent whatever the availability setting: an instructor on a lesson still needs this one.
             // A declined out of area call is emailed and listed, but does not buzz the phone.
             if (urgent || (!declined && (outcome === "enquiry" || outcome === "out_of_hours_message"))) {
@@ -309,7 +293,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
               });
             }
           } catch (err) {
-            console.error(`[call ${meta.callId}] enquiry hand-off failed after the record was saved`, err);
+            console.error(`[call ${meta.callId}] push failed after the record was saved`, err);
           }
         }
         return {
@@ -381,6 +365,30 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
           return { ...mail, text: `${mail.text}${bodies.join("")}` };
         };
         let built: ReturnType<typeof callEmail> | undefined;
+        // Before the summary is stored, which records whether DualControl has the enquiry.
+        for (const e of people) {
+          try {
+            await handoffLead(deps.pool, {
+              leadId: e.leadId,
+              clientId: deps.client.id,
+              school: schoolName,
+              // DualControl only: the one email is sent below.
+              recipients: [],
+              subject: "",
+              text: "",
+              name: e.name,
+              phone: e.phone,
+              consent: e.details.consent_to_contact === true,
+              linked: deps.client.dualcontrol_linked,
+              enquiry: dualControlEnquiry(e.details, e.urgent),
+              keyCipher: await formKeyCipher(deps.pool, deps.client.id),
+              encryptionKey: deps.encryptionKey,
+              fetchImpl,
+            });
+          } catch (err) {
+            console.error(`[call ${meta.callId}] enquiry hand-off failed after the record was saved`, err);
+          }
+        }
         const redactedLines = lines.map((line) => redactUnknownPrices(line, allowedPence));
         await publishCallSummary(
           {
@@ -505,6 +513,8 @@ type Enquiry = {
   name?: string;
   phone?: string;
   details: Record<string, unknown>;
+  /** They said no to being contacted, as opposed to not being asked on this save. */
+  refused: boolean;
   callerNumber?: string;
   when: Date;
   urgent: boolean;
@@ -530,7 +540,8 @@ function mergeEnquiries(saved: Enquiry[]): Enquiry[] {
       details: {
         ...earlier.details,
         ...next.details,
-        consent_to_contact: earlier.details.consent_to_contact === true || next.details.consent_to_contact === true,
+        consent_to_contact:
+          !next.refused && (earlier.details.consent_to_contact === true || next.details.consent_to_contact === true),
       },
       urgent: earlier.urgent || next.urgent,
       outOfArea: earlier.outOfArea || next.outOfArea,
