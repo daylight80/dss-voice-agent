@@ -11,7 +11,8 @@ import type { ClientFacts } from "../clients/facts.js";
 import { csrfMatches, csrfToken } from "../onboarding/session.js";
 import { hashToken, newToken } from "../tokens.js";
 import type { ReceptionistRuntime } from "../runtime.js";
-import { sendContinuePage, escapeHtml, sendAmberPage } from "../web/html.js";
+import { escapeHtml } from "../web/html.js";
+import { sendAdminPage as send, type AdminChrome } from "./layout.js";
 import { requestCancelAtPeriodEnd } from "../stripe/billing.js";
 import { provisionAndTest } from "../provisioning/resume.js";
 import { liveServices, type ProvisioningDeps } from "../provisioning/run.js";
@@ -30,6 +31,7 @@ import { heldBackFromLive } from "../provisioning/mode.js";
 import type pg from "pg";
 
 const END = (tag: string) => "<" + "/" + tag + ">";
+const SIGNED_OUT: AdminChrome = { narrow: true };
 const LOGIN_COOKIE = "amber_admin_login";
 const LOGIN_CONFIRMATION = "If that email address is authorised, we've sent a sign-in link.";
 const LOGIN_RULES = [{ windowMs: 15 * 60_000, max: 5 }];
@@ -91,12 +93,13 @@ export async function handleAdmin(req: express.Request, res: express.Response, r
   if (req.path === "/amber/admin/magic") {
     if (req.method !== "POST") {
       const token = typeof req.query.t === "string" ? req.query.t : "";
-      sendContinuePage(res, `/amber/admin/magic?t=${encodeURIComponent(token)}`, "Sign in to admin");
+      const action = escapeHtml(`/amber/admin/magic?t=${encodeURIComponent(token)}`);
+      send(res, 200, "Sign in to admin", `<div class="primary"><form method="post" action="${action}"><button type="submit">Sign in to admin</button>${END("form")}</div>`, SIGNED_OUT);
       return;
     }
     const sessionId = await openAdminLink(runtime.pool, typeof req.query.t === "string" ? req.query.t : "", now);
     if (!sessionId) {
-      send(res, 400, "This link cannot be used", "<p>Ask for a new admin link.</p>");
+      send(res, 400, "This link cannot be used", "<p>Ask for a new admin link.</p>", SIGNED_OUT);
       return;
     }
     res.cookie("amber_session", sessionId, { httpOnly: true, secure: true, sameSite: "lax", path: "/amber", maxAge: 12 * 60 * 60 * 1000 });
@@ -365,19 +368,79 @@ async function list(res: express.Response, runtime: ReceptionistRuntime, csrf: s
      left join client_numbers n on n.client_id = c.id and n.status = 'active'
      order by c.created_at desc`,
   );
-  const items = rows.rows
-    .map(
-      (row) =>
-        `<li><a href="/amber/admin/clients/${row.id}">${escapeHtml(row.school_name || "Unnamed school")}</a> ${escapeHtml(row.plan)} ${escapeHtml(row.status)} ${escapeHtml(row.e164 || "no number")} ${escapeHtml(row.used)} minutes${trialSummary(row) ? ` (${escapeHtml(trialSummary(row))})` : ""}</li>`,
+  const cell = (label: string, html: string) => `<td data-label="${label}">${html}</td>`;
+  const schools = rows.rows
+    .map((row) =>
+      [
+        "<tr>",
+        cell("School", `<a href="/amber/admin/clients/${row.id}">${escapeHtml(row.school_name || "Unnamed school")}</a>`),
+        cell("Plan", escapeHtml(row.plan)),
+        cell("Status", badge(row.status)),
+        cell("Number", escapeHtml(row.e164 || "no number")),
+        cell("Minutes used", escapeHtml(row.used)),
+        cell("Trial", escapeHtml(trialSummary(row))),
+        "</tr>",
+      ].join(""),
     )
     .join("");
+  const headings = ["School", "Plan", "Status", "Number", "Minutes used", "Trial"].map((name) => `<th scope="col">${name}</th>`).join("");
+  const table = schools
+    ? `<table class="stack"><thead><tr>${headings}</tr></thead><tbody>${schools}</tbody></table>`
+    : "<p>No schools yet.</p>";
   send(
     res,
     200,
     "Schools",
-    `${banner()}${retireNotice(notice)}${settings()}<ul>${items || "<li>No schools yet.</li>"}</ul>${await poolSection(runtime, csrf)}${purgeForm(csrf)}`,
+    [
+      banner(),
+      retireNotice(notice),
+      await summaryCards(runtime.pool, runtime.now?.() ?? new Date()),
+      `<section class="panel" id="schools"><h2>All schools</h2>${settings()}${table}</section>`,
+      `<section class="panel" id="pool">${await poolSection(runtime, csrf)}</section>`,
+      `<section class="panel" id="maintenance"><h2>Maintenance</h2><p>Deletes records that have passed their retention date.</p>${purgeForm(csrf)}</section>`,
+    ].join(""),
+    { nav: "main" },
   );
 }
+
+/** A state in words on a coloured badge, so colour is never the only signal. */
+function badge(state: string): string {
+  const words = state.replace(/_/g, " ");
+  return `<span class="badge is-${escapeHtml(state)}">${escapeHtml(words.charAt(0).toUpperCase() + words.slice(1))}</span>`;
+}
+
+/** Read-only counts. A trial is running until it ends, converts, is cancelled, lapses or the school closes. */
+async function summaryCards(pool: pg.Pool, now: Date): Promise<string> {
+  const { rows } = await pool.query<Record<string, number>>(
+    `select
+       (select count(*)::int from clients where status = 'active') as active,
+       (select count(*)::int from clients
+         where trial_ends_at > $1 and trial_converted_at is null and trial_cancelled_at is null
+           and trial_lapsed_at is null and status <> 'closed') as trial,
+       (select count(*)::int from clients where status = 'awaiting_approval') as awaiting,
+       (select count(*)::int from number_pool where state = 'available') as available,
+       (select count(*)::int from number_pool where state = 'held') as held,
+       (select count(*)::int from clients where status = 'payment_failed') as failed`,
+    [now],
+  );
+  const cards = [
+    ["Active schools", rows[0].active],
+    ["On trial", rows[0].trial],
+    ["Awaiting approval", rows[0].awaiting],
+    ["Available numbers", rows[0].available],
+    ["Held numbers", rows[0].held],
+    ["Failed payments", rows[0].failed],
+  ];
+  return `<ul class="cards">${cards.map(([label, count]) => `<li><strong>${count}</strong> <span>${label}</span></li>`).join("")}</ul>`;
+}
+
+/** Keeps a less-used form out of the way until it is wanted. */
+function disclosure(summary: string, html: string): string {
+  return `<details><summary>${summary}</summary>${html}</details>`;
+}
+
+const webhookField = (id: string, webhook: string) =>
+  `<div><label for="hook-${id}">Webhook URL:</label> <input readonly value="${escapeHtml(webhook)}" size="64" id="hook-${id}"></div>`;
 
 async function poolSection(runtime: ReceptionistRuntime, csrf: string): Promise<string> {
   const numbers = await listPoolNumbers(runtime.pool);
@@ -387,59 +450,59 @@ async function poolSection(runtime: ReceptionistRuntime, csrf: string): Promise<
       const webhook = `${base}/webhooks/xai/pool/${row.id}`;
       if (row.state === "pending_registration") return pendingRow(row, webhook, csrf);
       const school = row.state === "assigned" ? row.school_name || "Assigned school" : "";
-      const held = row.state === "held" && row.held_until ? ` held until ${row.held_until.toISOString()}` : "";
+      const held = row.state === "held" && row.held_until ? `held until ${ukDate(row.held_until)}` : "";
       const wired = row.pre_wired ? "pre-wired" : "not pre-wired";
+      const id = escapeHtml(row.id);
+      const secret = poolForm(
+        csrf,
+        "update_pool_secret",
+        row.id,
+        `<label for="secret-${id}">New webhook secret</label><input name="webhook_secret" type="password" autocomplete="off" id="secret-${id}">`,
+        "Update webhook secret",
+      );
+      const retire = poolForm(
+        csrf,
+        "retire_pool",
+        row.id,
+        `<label for="retire-${id}">Type ${escapeHtml(row.e164)} to confirm</label><input name="confirm" autocomplete="off" id="retire-${id}">`,
+        "Retire (release to Twilio)",
+      );
       return [
         "<li>",
-        `${escapeHtml(row.e164)} ${escapeHtml(row.number_type)} ${escapeHtml(row.state)}`,
-        school ? ` ${escapeHtml(school)}` : "",
-        escapeHtml(held),
-        ` ${escapeHtml(wired)}`,
-        `<br>Webhook URL: <input readonly value="${escapeHtml(webhook)}" size="64">`,
-        `<form method="post" action="/amber/admin">`,
-        `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`,
-        `<input type="hidden" name="action" value="update_pool_secret">`,
-        `<input type="hidden" name="pool_id" value="${escapeHtml(row.id)}">`,
-        `<label>New webhook secret <input name="webhook_secret" type="password" autocomplete="off"></label>`,
-        `<button type="submit">Update webhook secret</button>`,
-        END("form"),
-        row.state === "assigned"
-          ? ""
-          : `<form method="post" action="/amber/admin"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><input type="hidden" name="action" value="mark_pool_available"><input type="hidden" name="pool_id" value="${escapeHtml(row.id)}"><button type="submit">Mark available</button>${END("form")}`,
-        canRetirePoolNumber(row)
-          ? [
-              `<form method="post" action="/amber/admin">`,
-              `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`,
-              `<input type="hidden" name="action" value="retire_pool">`,
-              `<input type="hidden" name="pool_id" value="${escapeHtml(row.id)}">`,
-              `<label>Type ${escapeHtml(row.e164)} to confirm <input name="confirm" autocomplete="off"></label>`,
-              `<button type="submit">Retire (release to Twilio)</button>`,
-              END("form"),
-            ].join("")
-          : "",
+        `<div class="pool-head"><strong>${escapeHtml(row.e164)}</strong> <span>${escapeHtml(row.number_type)}</span> ${badge(row.state)}`,
+        school ? ` <span>${escapeHtml(school)}</span>` : "",
+        held ? ` <span>${escapeHtml(held)}</span>` : "",
+        ` <span>${escapeHtml(wired)}</span></div>`,
+        webhookField(id, webhook),
+        row.state === "assigned" ? "" : poolForm(csrf, "mark_pool_available", row.id, "", "Mark available"),
+        disclosure("Update webhook secret", secret),
+        canRetirePoolNumber(row) ? disclosure("Retire this number", `<div class="danger">${retire}</div>`) : "",
         "</li>",
       ].join("");
     })
     .join("");
+  const preWired = poolForm(
+    csrf,
+    "add_pool",
+    "",
+    [
+      `<label for="e164">UK number (E.164)</label>`,
+      `<input id="e164" name="e164" required>`,
+      `<label for="number_type">Type</label>`,
+      `<select id="number_type" name="number_type"><option value="local">local</option><option value="mobile">mobile</option></select>`,
+      `<label for="twilio_number_sid">Twilio number SID (optional)</label>`,
+      `<input id="twilio_number_sid" name="twilio_number_sid">`,
+      `<label for="xai_phone_id">xAI phone ID (optional)</label>`,
+      `<input id="xai_phone_id" name="xai_phone_id">`,
+      `<label for="webhook_secret">xAI webhook secret</label>`,
+      `<input id="webhook_secret" name="webhook_secret" type="password" autocomplete="off" required>`,
+    ].join(""),
+    "Add pre-wired number",
+  );
   return [
     "<h2>Number pool</h2>",
-    `<ul>${items || "<li>No pool numbers yet.</li>"}</ul>`,
-    `<form method="post" action="/amber/admin">`,
-    `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`,
-    `<input type="hidden" name="action" value="add_pool">`,
-    `<label for="e164">UK number (E.164)</label>`,
-    `<input id="e164" name="e164" required>`,
-    `<label for="number_type">Type</label>`,
-    `<select id="number_type" name="number_type"><option value="local">local</option><option value="mobile">mobile</option></select>`,
-    `<label for="twilio_number_sid">Twilio number SID (optional)</label>`,
-    `<input id="twilio_number_sid" name="twilio_number_sid">`,
-    `<label for="xai_phone_id">xAI phone ID (optional)</label>`,
-    `<input id="xai_phone_id" name="xai_phone_id">`,
-    `<label for="webhook_secret">xAI webhook secret</label>`,
-    `<input id="webhook_secret" name="webhook_secret" type="password" autocomplete="off" required>`,
-    `<button type="submit">Add pre-wired number</button>`,
-    END("form"),
-    registerForm(csrf),
+    `<ul class="pool">${items || "<li>No pool numbers yet.</li>"}</ul>`,
+    `<div class="add-forms"><div><h3>Add pre-wired number</h3>${preWired}</div><div>${registerForm(csrf)}</div></div>`,
   ].join("");
 }
 
@@ -460,24 +523,28 @@ const tickBox = (name: string, words: string) =>
 
 /** A number with no registration yet: it cannot be marked available, retired or re-keyed. */
 function pendingRow(row: PoolListRow, webhook: string, csrf: string): string {
+  const id = escapeHtml(row.id);
+  const complete = poolForm(
+    csrf,
+    "complete_pool_registration",
+    row.id,
+    [
+      `<label for="pid-${id}">xAI phone ID</label><input name="xai_phone_id" required id="pid-${id}">`,
+      `<label for="psecret-${id}">xAI webhook secret</label><input name="webhook_secret" type="password" autocomplete="off" required id="psecret-${id}">`,
+      tickBox("confirm_webhook", "The xAI registration for this number points to the webhook URL shown above"),
+    ].join(""),
+    "Complete manually",
+  );
   return [
     "<li>",
-    `${escapeHtml(row.e164)} ${escapeHtml(row.number_type)} <strong>Waiting for xAI registration</strong>`,
-    row.registration_error ? `<p>${escapeHtml(row.registration_error)}</p>` : "",
-    `<br>Webhook URL: <input readonly value="${escapeHtml(webhook)}" size="64">`,
-    poolForm(csrf, "retry_pool_registration", row.id, "", "Retry xAI registration"),
-    poolForm(
-      csrf,
-      "complete_pool_registration",
-      row.id,
-      [
-        `<label>xAI phone ID <input name="xai_phone_id" required></label>`,
-        `<label>xAI webhook secret <input name="webhook_secret" type="password" autocomplete="off" required></label>`,
-        tickBox("confirm_webhook", "The xAI registration for this number points to the webhook URL shown above"),
-      ].join(""),
-      "Complete manually",
-    ),
-    row.cleanup_outstanding ? "" : poolForm(csrf, "discard_pool_number", row.id, "", "Discard"),
+    `<div class="pool-head"><strong>${escapeHtml(row.e164)}</strong> <span>${escapeHtml(row.number_type)}</span> <span class="badge is-pending_registration">Waiting for xAI registration</span></div>`,
+    row.registration_error ? `<p class="notice error">${escapeHtml(row.registration_error)}</p>` : "",
+    webhookField(id, webhook),
+    '<div class="actions">',
+    `<div class="primary">${poolForm(csrf, "retry_pool_registration", row.id, "", "Retry xAI registration")}</div>`,
+    row.cleanup_outstanding ? "" : `<div class="danger">${poolForm(csrf, "discard_pool_number", row.id, "", "Discard")}</div>`,
+    "</div>",
+    disclosure("Complete manually", complete),
     "</li>",
   ].join("");
 }
@@ -490,6 +557,7 @@ function registerForm(csrf: string): string {
     "<h3>Add number and register with xAI</h3>",
     "<p>This creates a real registration with xAI and makes the number available to live provisioning. It works even when dry-run is on.</p>",
     dryRun,
+    '<div class="primary">',
     poolForm(
       csrf,
       "add_register_pool",
@@ -505,6 +573,7 @@ function registerForm(csrf: string): string {
       ].join(""),
       "Add number and register with xAI",
     ),
+    "</div>",
   ].join("");
 }
 
@@ -520,7 +589,7 @@ async function detail(res: express.Response, pool: pg.Pool, clientId: string, cs
   );
   const row = client.rows[0];
   if (!row) {
-    send(res, 404, "Not available", "<p>Not available.</p>");
+    send(res, 404, "Not available", "<p>Not available.</p>", { nav: "school" });
     return;
   }
   const steps = await pool.query<{ step: string; status: string; error: string | null }>(
@@ -563,49 +632,67 @@ async function detail(res: express.Response, pool: pg.Pool, clientId: string, cs
   const dual = row.dualcontrol_linked
     ? "DualControl is linked. A wrong key or a Starter plan cannot be detected from the reply."
     : "DualControl is not linked. Enquiries go by email.";
+  const open = `<form method="post" action="/amber/admin/clients/${clientId}"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`;
+  const panel = (html: string[], wide = false) => `<section class="panel${wide ? " wide" : ""}">${html.join("")}</section>`;
   send(
     res,
     200,
     row.school_name || "School",
     [
       banner(),
-      `<p>Status: ${escapeHtml(row.status)}. Plan: ${escapeHtml(row.plan)}. Assistant: ${escapeHtml(row.assistant_name || "")}.</p>`,
-      trialSummary(row) ? `<p>Trial: ${escapeHtml(trialSummary(row))}.</p>` : "",
-      `<p>${escapeHtml(dual)}</p>`,
-      `<p>Extra minutes not yet charged: ${extraMinutes}, ${escapeHtml(formatPence(extraPence))}.</p>`,
-      `<h2>Provisioning</h2><ul>${stepList || "<li>No steps.</li>"}</ul>`,
-      testCallSection(testCall, testStep),
-      `<h2>Scan results</h2><ul>${factList || "<li>No scan facts.</li>"}</ul>`,
-      `<h2>Script</h2><ul>${versions || "<li>No script.</li>"}</ul>`,
-      `<h2>Enquiries</h2><ul>${leadList || "<li>No enquiries.</li>"}</ul>`,
-      form(clientId, csrf, "pause", "Pause"),
-      form(clientId, csrf, "resume", "Resume"),
-      form(clientId, csrf, "cancel", "Cancel at period end"),
-      form(clientId, csrf, "retry", "Retry provisioning"),
-      `<form method="post" action="/amber/admin/clients/${clientId}">`,
-      `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`,
-      `<input type="hidden" name="action" value="erase">`,
-      `<label for="caller">Erase a caller number</label>`,
-      `<input id="caller" name="value">`,
-      `<button type="submit">Erase</button>`,
-      END("form"),
-      `<form method="post" action="/amber/admin/clients/${clientId}">`,
-      `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`,
-      `<input type="hidden" name="action" value="rerender">`,
-      `<label for="assistant">Receptionist name</label>`,
-      `<input id="assistant" name="value" value="${escapeHtml(row.assistant_name || "Amber")}">`,
-      `<button type="submit">Save and re-render</button>`,
-      END("form"),
-      `<h2>Delete school</h2>`,
-      `<p>This cannot be undone. Cancel the plan in Stripe first. Billing records and the free trial email are kept.</p>`,
-      `<form method="post" action="/amber/admin/clients/${clientId}">`,
-      `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`,
-      `<input type="hidden" name="action" value="delete_school">`,
-      `<label for="confirm-delete">Type ${escapeHtml(deletionConfirmText(row))} to confirm</label>`,
-      `<input id="confirm-delete" name="confirm" autocomplete="off">`,
-      `<button type="submit">Delete school</button>`,
-      END("form"),
+      '<div class="panels">',
+      panel([
+        "<h2>Overview</h2>",
+        `<p>Status: ${escapeHtml(row.status)}. Plan: ${escapeHtml(row.plan)}. Assistant: ${escapeHtml(row.assistant_name || "")}.</p>`,
+        trialSummary(row) ? `<p>Trial: ${escapeHtml(trialSummary(row))}.</p>` : "",
+        `<p>${escapeHtml(dual)}</p>`,
+        `<p>Extra minutes not yet charged: ${extraMinutes}, ${escapeHtml(formatPence(extraPence))}.</p>`,
+        '<div class="actions">',
+        form(clientId, csrf, "pause", "Pause"),
+        form(clientId, csrf, "resume", "Resume"),
+        form(clientId, csrf, "retry", "Retry provisioning"),
+        `<div class="danger">${form(clientId, csrf, "cancel", "Cancel at period end")}</div>`,
+        "</div>",
+      ]),
+      panel([`<h2>Provisioning</h2><ul>${stepList || "<li>No steps.</li>"}</ul>`, testCallSection(testCall, testStep)]),
+      panel([
+        `<h2>Scan results</h2><ul>${factList || "<li>No scan facts.</li>"}</ul>`,
+        `<h2>Script</h2><ul>${versions || "<li>No script.</li>"}</ul>`,
+        '<div class="primary">',
+        open,
+        `<input type="hidden" name="action" value="rerender">`,
+        `<label for="assistant">Receptionist name</label>`,
+        `<input id="assistant" name="value" value="${escapeHtml(row.assistant_name || "Amber")}">`,
+        `<button type="submit">Save and re-render</button>`,
+        END("form"),
+        "</div>",
+      ]),
+      panel([`<h2>Enquiries</h2><ul>${leadList || "<li>No enquiries.</li>"}</ul>`]),
+      panel(
+        [
+          "<h2>Data and deletion</h2>",
+          '<div class="danger">',
+          open,
+          `<input type="hidden" name="action" value="erase">`,
+          `<label for="caller">Erase a caller number</label>`,
+          `<input id="caller" name="value">`,
+          `<button type="submit">Erase</button>`,
+          END("form"),
+          `<h2>Delete school</h2>`,
+          `<p>This cannot be undone. Cancel the plan in Stripe first. Billing records and the free trial email are kept.</p>`,
+          open,
+          `<input type="hidden" name="action" value="delete_school">`,
+          `<label for="confirm-delete">Type ${escapeHtml(deletionConfirmText(row))} to confirm</label>`,
+          `<input id="confirm-delete" name="confirm" autocomplete="off">`,
+          `<button type="submit">Delete school</button>`,
+          END("form"),
+          "</div>",
+        ],
+        true,
+      ),
+      "</div>",
     ].join(""),
+    { nav: "school" },
   );
 }
 
@@ -683,13 +770,12 @@ function testCallSection(
 }
 
 function retireNotice(notice: string): string {
-  if (notice === "retired-dry-run") {
-    return "<p>The number was retired in dry-run mode. No Twilio or xAI call was made.</p>";
-  }
-  if (notice === "retired") return "<p>The number was released to Twilio and marked retired.</p>";
-  if (notice === "already-retired") return "<p>That number is already retired.</p>";
-  if (notice === "pool-ready") return "<p>The number is registered and available.</p>";
-  if (notice === "pool-discarded") return "<p>The pending number was discarded. Nothing was changed in Twilio or xAI.</p>";
+  const done = (words: string) => `<p class="notice" role="status">${words}</p>`;
+  if (notice === "retired-dry-run") return done("The number was retired in dry-run mode. No Twilio or xAI call was made.");
+  if (notice === "retired") return done("The number was released to Twilio and marked retired.");
+  if (notice === "already-retired") return done("That number is already retired.");
+  if (notice === "pool-ready") return done("The number is registered and available.");
+  if (notice === "pool-discarded") return done("The pending number was discarded. Nothing was changed in Twilio or xAI.");
   return "";
 }
 
@@ -699,7 +785,7 @@ function purgeForm(csrf: string): string {
 
 function banner(): string {
   if (!receptionistConfig.provisioningDryRun) return "";
-  return "<p>Dry-run is on. No number is bought.</p>";
+  return '<p class="warning">Dry-run is on. No number is bought.</p>';
 }
 
 function settings(): string {
@@ -722,13 +808,16 @@ function showLogin(res: express.Response, runtime: ReceptionistRuntime): void {
     "Admin sign-in",
     [
       "<p>Enter the admin email address. If it is authorised, we will send a sign-in link.</p>",
+      '<div class="primary">',
       `<form method="post" action="/amber/admin/login">`,
       `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`,
       `<label for="email">Email address</label>`,
       `<input id="email" name="email" type="email" autocomplete="username">`,
       `<button type="submit">Send sign-in link</button>`,
       END("form"),
+      "</div>",
     ].join(""),
+    SIGNED_OUT,
   );
 }
 
@@ -740,7 +829,7 @@ async function requestAdminLink(
 ): Promise<void> {
   const nonce = readCookie(req, LOGIN_COOKIE);
   if (!nonce || !loginCsrfMatches(nonce, runtime.encryptionKey, String(req.body?.csrf ?? ""))) {
-    send(res, 400, "Please try again", "<p>The form expired. Open the sign-in page again.</p>");
+    send(res, 400, "Please try again", "<p>The form expired. Open the sign-in page again.</p>", SIGNED_OUT);
     return;
   }
   const email = String(req.body?.email ?? "").trim().toLowerCase();
@@ -750,12 +839,12 @@ async function requestAdminLink(
   if (!ipDecision.ok || !emailDecision.ok) {
     const retry = Math.max(ipDecision.ok ? 0 : ipDecision.retryAfterSeconds, emailDecision.ok ? 0 : emailDecision.retryAfterSeconds);
     res.setHeader("Retry-After", String(retry || 1));
-    send(res, 429, "Please wait a moment", "<p>Too many sign-in attempts. Try again shortly.</p>");
+    send(res, 429, "Please wait a moment", "<p>Too many sign-in attempts. Try again shortly.</p>", SIGNED_OUT);
     return;
   }
   const token = await issueAdminLink(runtime.pool, email, now);
   if (token) await emailAdminLink(runtime, token);
-  send(res, 200, "Check your email", `<p>${escapeHtml(LOGIN_CONFIRMATION)}</p>`);
+  send(res, 200, "Check your email", `<p>${escapeHtml(LOGIN_CONFIRMATION)}</p>`, SIGNED_OUT);
 }
 
 async function emailAdminLink(runtime: ReceptionistRuntime, token: string): Promise<void> {
@@ -797,6 +886,3 @@ function readCookie(req: express.Request, name: string): string {
   return "";
 }
 
-function send(res: express.Response, status: number, title: string, body: string): void {
-  sendAmberPage(res, status, title, body);
-}
