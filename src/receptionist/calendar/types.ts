@@ -19,7 +19,8 @@ export interface CalendarProvider {
   revoke(token: string, signal: AbortSignal): Promise<void>;
   /** Busy time on the school's main calendar and on the dedicated one. */
   busyPeriods(accessToken: string, calendarId: string, from: Date, to: Date, signal: AbortSignal): Promise<Busy[]>;
-  ensureDedicatedCalendar(accessToken: string, existingId: string | undefined, signal: AbortSignal): Promise<DedicatedCalendar>;
+  /** The first of these the account can still use, or a new one if every one is gone. */
+  ensureDedicatedCalendar(accessToken: string, candidateIds: string[], signal: AbortSignal): Promise<DedicatedCalendar>;
   createProvisionalEntry(accessToken: string, calendarId: string, event: ProvisionalEvent, signal: AbortSignal): Promise<string>;
   deleteEntry(accessToken: string, calendarId: string, eventId: string, signal: AbortSignal): Promise<void>;
 }

@@ -52,6 +52,7 @@ export async function purgeExpired(pool: pg.Pool, now: Date): Promise<PurgeCount
   });
   await pool.query("delete from calendar_entries where purge_after <= $1", [now]);
   await pool.query("delete from calendar_connect_requests where used_at is not null or expires_at <= $1", [now]);
+  await pool.query("delete from calendar_pending_connections where expires_at <= $1", [now]);
   const scans = await pool.query(`delete from scan_runs where purge_after <= $1`, [now]);
   const memory = await pool.query(
     `delete from caller_memory m

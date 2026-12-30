@@ -187,7 +187,7 @@ test("the migration backfills closure dates and rewrites stored greetings", { sk
         [id, `Hello. ${OLD} How may I assist you today?`],
       );
     }
-    assert.deepEqual(await migrate(pool), ["025_privacy_retention.sql", "026_calendar_connections.sql"]);
+    assert.deepEqual(await migrate(pool), ["025_privacy_retention.sql", "026_calendar_connections.sql", "027_calendar_connection_fixes.sql"]);
     assert.equal((await closedAt(pool, audited))?.toISOString(), "2025-03-01T00:00:00.000Z");
     assert.equal((await closedAt(pool, deleted))?.toISOString(), "2025-04-01T00:00:00.000Z");
     assert.ok(await closedAt(pool, unknown));

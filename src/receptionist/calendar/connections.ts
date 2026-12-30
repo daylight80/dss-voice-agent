@@ -1,8 +1,9 @@
 /** A school's calendar connection: who may have one, its tokens, and taking it away. Shared by all providers. */
 
-import type pg from "pg";
+import pg from "pg";
 import { receptionistConfig } from "../config.js";
 import { decryptSecret, encryptSecret } from "../db/crypto.js";
+import { withTransaction } from "../db/pool.js";
 import { isReservedLiveNumber } from "../provisioning/live-number.js";
 import { FORMULA_JON_APP_CLIENT_ID } from "../companion/formula-jon-copy.js";
 import { googleProvider } from "./google.js";
@@ -111,27 +112,62 @@ export async function revokeToken(connection: Connection, encryptionKey?: Buffer
 }
 
 /**
- * Disconnect a school: revoke, delete the tokens and our records. Events already in the school's
- * calendar belong to the school and stay. With `wait: false` the revoke runs behind, so a
- * transaction is not held open while the provider answers.
+ * Changes to one school's connection take turns, on its own row. Closing and deletion update that
+ * row first, so they queue here too.
  */
-export async function removeConnection(
-  db: Db,
-  clientId: string,
-  input: { actor: string; encryptionKey?: Buffer; fetchImpl?: typeof fetch; wait?: boolean },
-): Promise<void> {
+export async function lockSchool(db: pg.PoolClient, clientId: string): Promise<void> {
+  await db.query("select 1 from clients where id = $1 for update", [clientId]);
+}
+
+/** A signed-in app session of this school that still works. */
+export async function appSessionValid(db: Db, sessionId: string | null, clientId: string, now: Date): Promise<boolean> {
+  if (!sessionId) return false;
+  const found = await db.query(
+    "select 1 from client_app_sessions where id = $1 and client_id = $2 and revoked_at is null and expires_at > $3",
+    [sessionId, clientId, now],
+  );
+  return found.rowCount === 1;
+}
+
+type Removal = {
+  actor: string;
+  encryptionKey?: Buffer;
+  fetchImpl?: typeof fetch;
+  wait?: boolean;
+  /** For a school that is closing or being deleted: forget which calendars it had, too. */
+  forgetCalendars?: boolean;
+};
+
+/** Deletes our copy of everything and returns the connection that was there, if any. */
+async function deleteRecords(db: pg.PoolClient, clientId: string, input: Removal): Promise<Connection | undefined> {
+  await lockSchool(db, clientId);
   const connection = await loadConnection(db, clientId);
   await db.query("delete from calendar_connect_requests where client_id = $1", [clientId]);
+  // Not revoked: that cancels the whole grant for an account, which another connection may rely on.
+  await db.query("delete from calendar_pending_connections where client_id = $1", [clientId]);
   await db.query("delete from calendar_entries where client_id = $1", [clientId]);
-  if (!connection) return;
-  const revoked = revokeToken(connection, input.encryptionKey, input.fetchImpl);
-  if (input.wait !== false) await revoked;
+  if (input.forgetCalendars) await db.query("delete from calendar_remembered_calendars where client_id = $1", [clientId]);
+  if (!connection) return undefined;
   await db.query("delete from calendar_connections where client_id = $1", [clientId]);
   await db.query("insert into audit_log (actor, action, client_id, meta) values ($1, 'calendar_disconnected', $2, $3::jsonb)", [
     input.actor,
     clientId,
     JSON.stringify({ provider: connection.provider }),
   ]);
+  return connection;
+}
+
+/**
+ * Disconnect a school: delete the tokens and our records, then revoke. Events already in the
+ * school's calendar belong to the school and stay. With `wait: false` the revoke runs behind, so a
+ * transaction is not held open while the provider answers.
+ */
+export async function removeConnection(db: Db, clientId: string, input: Removal): Promise<void> {
+  const connection =
+    db instanceof pg.Pool ? await withTransaction(db, (tx) => deleteRecords(tx, clientId, input)) : await deleteRecords(db, clientId, input);
+  if (!connection) return;
+  const revoked = revokeToken(connection, input.encryptionKey, input.fetchImpl);
+  if (input.wait !== false) await revoked;
 }
 
 export type EntryRow = { id: string; provider_event_id: string | null };

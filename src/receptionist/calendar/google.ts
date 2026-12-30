@@ -49,7 +49,12 @@ export function googleProvider(input: { clientId: string; clientSecret: string; 
       ...(body ? { body: JSON.stringify(body) } : {}),
       signal,
     });
-    if (!response.ok) throw new CalendarError(`http_${response.status}`);
+    if (!response.ok) {
+      // A 403 can mean "not yours" or "slow down"; only the reason tells them apart.
+      const failure = response.status === 403 ? ((await response.json().catch(() => ({}))) as { error?: { errors?: Array<{ reason?: string }> } }) : {};
+      const limited = failure.error?.errors?.some((item) => /limit|quota/i.test(item.reason ?? ""));
+      throw new CalendarError(limited ? "rate_limited" : `http_${response.status}`);
+    }
     return response.status === 204 ? {} : ((await response.json()) as Record<string, unknown>);
   };
 
@@ -99,14 +104,15 @@ export function googleProvider(input: { clientId: string; clientSecret: string; 
       }
       return busy;
     },
-    async ensureDedicatedCalendar(accessToken, existingId, signal) {
+    async ensureDedicatedCalendar(accessToken, candidateIds, signal) {
       let id: string | undefined;
-      if (existingId) {
+      for (const candidate of new Set(candidateIds)) {
         try {
-          id = String((await api(accessToken, "GET", `/calendars/${encodeURIComponent(existingId)}`, signal)).id);
+          id = String((await api(accessToken, "GET", `/calendars/${encodeURIComponent(candidate)}`, signal)).id);
+          break;
         } catch (err) {
-          // Gone, or a different Google account.
-          if (!(err instanceof CalendarError && (err.code === "http_404" || err.code === "http_403"))) throw err;
+          // Gone, or another account's. Anything else may pass, so make no second calendar.
+          if (!(err instanceof CalendarError && ["http_404", "http_410", "http_403"].includes(err.code))) throw err;
         }
       }
       id ??= String((await api(accessToken, "POST", "/calendars", signal, { summary: CALENDAR_NAME, timeZone: ZONE })).id);
