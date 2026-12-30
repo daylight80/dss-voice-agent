@@ -234,6 +234,22 @@ export const receptionistConfig = {
   get clientWebhookRatePerMinute(): number {
     return intEnv("CLIENT_WEBHOOK_RATE_PER_MINUTE", 60, 1, 600);
   },
+  get calendarEnabled(): boolean {
+    return boolEnv("CALENDAR_CONNECTIONS_ENABLED", false);
+  },
+  get calendarPlans(): string[] {
+    const raw = process.env.CALENDAR_PLANS?.trim();
+    return raw ? splitList(raw) : ["entry", "plan200", "plan300"];
+  },
+  get googleCalendarClientId(): string {
+    return process.env.GOOGLE_CALENDAR_CLIENT_ID?.trim() ?? "";
+  },
+  get googleCalendarClientSecret(): string {
+    return process.env.GOOGLE_CALENDAR_CLIENT_SECRET?.trim() ?? "";
+  },
+  get calendarLookupTimeoutMs(): number {
+    return intEnv("CALENDAR_LOOKUP_TIMEOUT_MS", 2000, 100, 10_000);
+  },
   get publicBaseUrl(): string {
     return (process.env.PUBLIC_BASE_URL?.trim() || "").replace(/\/+$/, "");
   },

@@ -5,6 +5,7 @@ import { parseFacts, type ClientFacts } from "../clients/facts.js";
 import { PLANS, overagePence, topupPricePence, type PlanKey } from "../plans.js";
 import { isOnTrial } from "../calls/usage.js";
 import { clientVoiceId } from "./voices.js";
+import { calendarAllowed, loadConnection } from "../calendar/connections.js";
 
 export type CompanionPlanKey = 100 | 200 | 300;
 
@@ -144,6 +145,7 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
     availability_until: row.availability_until ? new Date(row.availability_until).toISOString() : null,
     opening_hours: facts.opening_hours ?? null,
     transfer_number: row.transfer_number ?? facts.transfer_number ?? null,
+    calendar: await calendarProfile(pool, clientId, row.dualcontrol_linked),
     dualcontrol: {
       linked: row.dualcontrol_linked,
       status: row.dualcontrol_linked ? "linked" : "not_linked",
@@ -193,6 +195,30 @@ export async function loadCompanionProfile(pool: pg.Pool, clientId: string, now:
     },
     stripe_customer_id: row.stripe_customer_id,
     plan_key: row.plan,
+  };
+}
+
+/** What the app shows on its Calendar card. Never a token. */
+async function calendarProfile(pool: pg.Pool, clientId: string, dualcontrolLinked: boolean) {
+  const available = await calendarAllowed(pool, clientId);
+  const found = available ? await loadConnection(pool, clientId) : undefined;
+  return {
+    available,
+    provider: found?.provider ?? null,
+    status: found?.status ?? "not_connected",
+    account_label: found?.account_label ?? null,
+    calendar_name: found?.calendar_name ?? null,
+    dualcontrol_linked: dualcontrolLinked,
+    options: found
+      ? {
+          offer_times: found.offer_times,
+          add_provisional_entries: found.add_provisional_entries,
+          lesson_minutes: found.lesson_minutes,
+          gap_minutes: found.gap_minutes,
+          days_ahead: found.days_ahead,
+          minimum_notice_hours: found.minimum_notice_hours,
+        }
+      : null,
   };
 }
 

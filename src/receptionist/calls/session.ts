@@ -41,6 +41,7 @@ import { isShortNoticeTest } from "./short-notice.js";
 import { isUrgent, urgencyFields, urgentHeadline, urgentPush } from "./urgency.js";
 import { handoffLead } from "../leads/handoff.js";
 import { transferToSchool } from "./transfer.js";
+import { calendarSession, calendarTools, type CalendarCall } from "../calendar/call.js";
 
 export type ClientSessionDeps = {
   pool: pg.Pool;
@@ -53,6 +54,8 @@ export type ClientSessionDeps = {
   limited?: boolean;
   /** A test call on a draft script: no transfer, live view or takeover. */
   preApproval?: boolean;
+  /** The school's working calendar. Left unset for limited, pre-approval and test calls. */
+  calendar?: CalendarCall;
   connect?: JoinOptions["connect"];
   now?: () => Date;
   fetchImpl?: typeof fetch;
@@ -83,6 +86,16 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
     return callRow;
   };
 
+  const diary =
+    deps.calendar && !deps.limited && !deps.preApproval && !deps.isTest
+      ? calendarSession(deps.calendar, { pool: deps.pool, facts: deps.facts, retentionDays: deps.client.retention_days, callRowId: ensureCall })
+      : undefined;
+  const holds = deps.calendar?.connection.add_provisional_entries === true;
+  const calendarRows = (): Array<[string, string]> => {
+    const held = diary?.held();
+    return held ? [["Calendar", held.note]] : [];
+  };
+
   const allowedPence = deps.facts.prices.map((price) => price.amount_pence);
   const fetchImpl = deps.fetchImpl ?? fetch;
   const limited = deps.limited === true;
@@ -109,7 +122,9 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
         ? CLIENT_TOOLS.filter((tool) => tool.name === "leave_message")
         : deps.preApproval
           ? CLIENT_TOOLS.filter((tool) => tool.name !== "transfer_call")
-          : CLIENT_TOOLS,
+          : diary
+            ? [...CLIENT_TOOLS, ...calendarTools(holds)]
+            : CLIENT_TOOLS,
       keyterms: deps.script.keyterms,
       replace: CLIENT_REPLACE,
       maxCallSeconds: limited ? LIMITED_CALL_SECONDS : receptionistConfig.maxCallSeconds,
@@ -180,6 +195,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
               memory,
               bankHolidays: receptionistConfig.bankHolidaysEnabled,
               availabilityOverride: deps.client.availability_override,
+              ...(diary ? { calendar: { holds } } : {}),
             }),
       buildGreeting: (memory, now) =>
         limited ? limitedGreetingHint(schoolName, assistantName) : greetingForCall({ facts: deps.facts, now, memory }),
@@ -190,6 +206,8 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
           }
           return transferToSchool(meta.callId, deps, args, now, fetchImpl);
         }
+        if (diary && name === "check_availability") return diary.checkAvailability(args, now);
+        if (diary && name === "hold_provisional_slot") return diary.hold(args, callerNumber, now);
         if (name !== "save_lead" && name !== "book_callback" && name !== "leave_message") {
           return { ok: false, error: `Unknown tool: ${name}` };
         }
@@ -219,6 +237,12 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
           details,
           purgeAfter,
         });
+        diary?.noteCaller({ declined: declined || turnedAway, urgent: isUrgent(args) });
+        if (diary && callRowId && leadType !== "message") {
+          await diary.linkLead(callRowId, leadId).catch((err: unknown) => {
+            console.error(`[call ${meta.callId}] calendar entry not linked`, err instanceof Error ? err.message : "error");
+          });
+        }
         let emailed = false;
         if (!deps.isTest) {
           const note = details.consent_to_contact === true ? "" : "\nDualControl was not used because the caller did not agree to be contacted.";
@@ -253,7 +277,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
             summaryBody: `${summaryBits}${note}`.trim(),
             openInAmberUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
             viewCallUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
-            qualification: qualificationLines(details),
+            qualification: [...qualificationLines(details), ...calendarRows()],
             urgent,
             outOfArea: outside === true,
           });
@@ -273,7 +297,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
                 interest: details.interest,
                 preferredTime: details.preferred_time,
                 message: details.message,
-                qualification: qualificationLines(details),
+                qualification: [...qualificationLines(details), ...calendarRows()],
                 callerNumber,
                 when: now,
                 consent: details.consent_to_contact === true,
@@ -296,9 +320,12 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
                 deps.pool,
                 deps.client.id,
                 {
-                  ...(urgent
-                    ? urgentPush(callerName, details.message ?? details.notes ?? details.interest)
-                    : { title: needs.headline, body: needs.summary }),
+                  ...withCalendarNote(
+                    urgent
+                      ? urgentPush(callerName, details.message ?? details.notes ?? details.interest)
+                      : { title: needs.headline, body: needs.summary },
+                    diary?.held()?.note,
+                  ),
                   data: { leadId, callSid: meta.callId },
                 },
                 fetchImpl,
@@ -368,6 +395,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
                 summaryBody: summary,
                 openInAmberUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
                 viewCallUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
+                qualification: calendarRows(),
               });
             },
             summarise: async (input) => {
@@ -465,6 +493,10 @@ async function lookupMemory(pool: pg.Pool, clientId: string, e164: string): Prom
   if (!row) return undefined;
   const calledAt = row.last_call_at instanceof Date ? row.last_call_at.toISOString() : String(row.last_call_at);
   return { name: row.name, calledAt };
+}
+
+function withCalendarNote<T extends { body: string }>(notice: T, note?: string): T {
+  return note ? { ...notice, body: `${notice.body} Calendar: ${note}` } : notice;
 }
 
 export function leadDetails(args: Record<string, unknown>): Record<string, unknown> {

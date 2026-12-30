@@ -1,3 +1,4 @@
+import { calendarForCall } from "../calendar/call.js";
 import type express from "express";
 import { callerNumberFrom } from "../../caller-number.js";
 import { verifyXaiWebhook } from "../../webhook-verify.js";
@@ -231,6 +232,11 @@ async function dispatchIncoming(
     return;
   }
 
+  const calendar =
+    live && !limited && !preApproval
+      ? await calendarForCall(runtime.pool, clientId, { encryptionKey: runtime.encryptionKey, fetchImpl: runtime.fetchImpl })
+      : undefined;
+
   acknowledge(res, callId);
   setImmediate(() => {
     try {
@@ -245,6 +251,7 @@ async function dispatchIncoming(
           isTest: !live,
           limited,
           preApproval,
+          calendar,
           connect: runtime.connect,
           now: runtime.now,
           fetchImpl: runtime.fetchImpl,
