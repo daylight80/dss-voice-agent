@@ -24,6 +24,7 @@ import { defaultStripeMail } from "./receptionist/stripe/handle.js";
 import { flushOutbox, queueMail } from "./receptionist/stripe/outbox.js";
 import { canChargeOverage, chargeOverage } from "./receptionist/stripe/overage.js";
 import { startRetentionJob } from "./receptionist/admin/retention.js";
+import { providerFor } from "./receptionist/calendar/connections.js";
 import { copyFormulaJonCall } from "./receptionist/companion/formula-jon-copy.js";
 import { startNudgeJob } from "./receptionist/companion/nudges.js";
 import { startWeeklySummaryJob, unsubscribeUrlFor } from "./receptionist/companion/weekly-summary.js";
@@ -214,6 +215,9 @@ async function start(): Promise<void> {
     }, 5 * 60 * 1000);
     outbox.unref?.();
     startRetentionJob(pool);
+    if (receptionistConfig.calendarEnabled && !providerFor("google")) {
+      console.warn("[calendar] CALENDAR_CONNECTIONS_ENABLED is on but the Google settings are missing");
+    }
     startNudgeJob(pool);
     setUnsubscribeLookup((to) => unsubscribeUrlFor(pool, to));
     startWeeklySummaryJob(pool, defaultStripeMail);

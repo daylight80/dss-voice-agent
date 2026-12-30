@@ -1,3 +1,4 @@
+import { calendarInstructions } from "../calendar/call.js";
 import { ukTimeOfDayGreeting } from "../../amber-prompt.js";
 import { callerMemoryLine, firstName, type CallerMemory } from "../../caller-memory.js";
 import { callerNumberLine } from "../../caller-number.js";
@@ -88,6 +89,8 @@ export function instructionsForCall(input: {
   memory?: CallerMemory;
   bankHolidays: boolean;
   availabilityOverride?: string;
+  /** Set only for a school with a working calendar, on a normal call. */
+  calendar?: { holds: boolean };
 }): string {
   const extras: string[] = [clientOfficeLine(input.now, input.facts, input.bankHolidays, input.availabilityOverride)];
   if (input.callerNumber) extras.push(callerNumberLine(input.callerNumber));
@@ -100,6 +103,7 @@ export function instructionsForCall(input: {
   if (shortNotice) extras.push(shortNotice);
   const outOfArea = outOfAreaInstruction(input.facts);
   if (outOfArea) extras.push(outOfArea);
+  if (input.calendar) extras.push(calendarInstructions(input.calendar.holds));
   return `${withCurrentFacts(input.base, input.facts)}\n\n${extras.join("\n\n")}`;
 }
 

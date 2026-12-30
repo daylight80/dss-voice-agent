@@ -1,5 +1,6 @@
 import type pg from "pg";
 import { withTransaction } from "../db/pool.js";
+import { removeConnection } from "../calendar/connections.js";
 import { isReservedLiveNumber } from "../provisioning/live-number.js";
 
 export type DeleteSchoolResult = { ok: true } | { ok: false; error: string };
@@ -68,6 +69,9 @@ export async function deleteSchool(
     if (numbers.rows.some((row) => isReservedLiveNumber(row.e164))) {
       return { ok: false, error: "This school uses a protected live number and cannot be deleted here." };
     }
+
+    // Revokes the provider's access before the rows go. A failed revoke does not stop the deletion.
+    await removeConnection(db, id, { actor: input.actor });
 
     for (const table of SCHOOL_TABLES) await db.query(`delete from ${table} where client_id = $1`, [id]);
 

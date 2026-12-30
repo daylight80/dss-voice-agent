@@ -196,6 +196,16 @@ services:
         sync: false
       - key: SCAN_USER_AGENT
         sync: false
+      - key: CALENDAR_CONNECTIONS_ENABLED
+        sync: false
+      - key: CALENDAR_PLANS
+        sync: false
+      - key: GOOGLE_CALENDAR_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CALENDAR_CLIENT_SECRET
+        sync: false
+      - key: CALENDAR_LOOKUP_TIMEOUT_MS
+        sync: false
       - key: SCAN_MAX_INPUT_TOKENS
         sync: false
       - key: GBP_MODE
