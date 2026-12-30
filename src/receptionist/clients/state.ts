@@ -72,7 +72,7 @@ export async function applyTransition(
   if (!canTransition(row.status, input.to)) throw new InvalidTransitionError(row.status, input.to);
   await db.query("update clients set status = $2, updated_at = now() where id = $1", [input.clientId, input.to]);
   // A closed school keeps no calendar access. The revoke runs behind, so the transaction is not held open.
-  if (input.to === "closed") await removeConnection(db, input.clientId, { actor: input.actor, wait: false });
+  if (input.to === "closed") await removeConnection(db, input.clientId, { actor: input.actor, wait: false, forgetCalendars: true });
   await db.query(
     `insert into audit_log (actor, action, client_id, meta) values ($1, 'status_transition', $2, $3::jsonb)`,
     [input.actor, input.clientId, JSON.stringify({ from: row.status, to: input.to, ...(input.meta ?? {}) })],

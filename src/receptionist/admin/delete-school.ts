@@ -71,7 +71,7 @@ export async function deleteSchool(
     }
 
     // Revokes the provider's access before the rows go. A failed revoke does not stop the deletion.
-    await removeConnection(db, id, { actor: input.actor });
+    await removeConnection(db, id, { actor: input.actor, forgetCalendars: true });
 
     for (const table of SCHOOL_TABLES) await db.query(`delete from ${table} where client_id = $1`, [id]);
 

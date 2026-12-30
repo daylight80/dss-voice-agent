@@ -7,6 +7,7 @@ import test from "node:test";
 import type pg from "pg";
 import WebSocket from "ws";
 import { createApp } from "../../src/index.js";
+import { migrate } from "../../src/receptionist/db/migrate.js";
 import { insertClient, getClient } from "../../src/receptionist/clients/repo.js";
 import { transitionClient } from "../../src/receptionist/clients/state.js";
 import { deleteSchool } from "../../src/receptionist/admin/delete-school.js";
@@ -82,7 +83,19 @@ test("the calendar words are added only when asked for", () => {
 });
 
 type Sent = { url: string; method: string; body: string };
-type Google = { sent: Sent[]; scopes: string; refreshError: boolean; down: boolean; busy: Array<{ start: string; end: string }>; fetch: typeof fetch };
+type Google = {
+  sent: Sent[];
+  scopes: string;
+  refreshError: boolean;
+  down: boolean;
+  busy: Array<{ start: string; end: string }>;
+  /** The account signing in, and the calendars each account owns. */
+  email: string;
+  owned: Map<string, Set<string>>;
+  made: number;
+  getError?: { status: number; reason?: string };
+  fetch: typeof fetch;
+};
 
 function fakeGoogle(): Google {
   const real = globalThis.fetch;
@@ -92,6 +105,9 @@ function fakeGoogle(): Google {
     refreshError: false,
     down: false,
     busy: [],
+    email: "sam@gmail.test",
+    owned: new Map(),
+    made: 0,
     fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       if (url.startsWith("http://127.0.0.1")) return real(input, init);
@@ -99,6 +115,7 @@ function fakeGoogle(): Google {
       google.sent.push({ url, method, body: String(init?.body ?? "") });
       const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
       if (google.down) throw new Error("network down");
+      if (!url.includes("googleapis.com")) return json({ id: "sent" });
       if (url.endsWith("/token")) {
         if (google.refreshError) return json({ error: "invalid_grant" }, 400);
         return json({ access_token: "access-secret", refresh_token: "refresh-secret", expires_in: 3600, scope: google.scopes });
@@ -107,10 +124,20 @@ function fakeGoogle(): Google {
         const ids = (JSON.parse(String(init?.body)) as { items: Array<{ id: string }> }).items.map((item) => item.id);
         return json({ calendars: Object.fromEntries(ids.map((id) => [id, { busy: id === "primary" ? google.busy : [] }])) });
       }
-      if (url.endsWith("/calendars")) return json({ id: "cal-1" });
+      const mine = () => google.owned.get(google.email) ?? google.owned.set(google.email, new Set()).get(google.email)!;
+      if (url.endsWith("/calendars")) {
+        const id = `cal-${(google.made += 1)}`;
+        mine().add(id);
+        return json({ id });
+      }
       if (method === "DELETE") return new Response(null, { status: 204 });
-      if (url.includes("/events")) return json({ id: "event-1", creator: { email: "sam@gmail.test" } });
-      return json({ id: "cal-1" });
+      if (url.includes("/events")) return json({ id: "event-1", creator: { email: google.email } });
+      if (google.getError) {
+        const { status, reason } = google.getError;
+        return json({ error: { errors: reason ? [{ reason }] : [] } }, status);
+      }
+      const id = url.split("/calendars/")[1]!;
+      return mine().has(id) ? json({ id }) : json({}, 404);
     }) as typeof fetch,
   };
   return google;
@@ -164,29 +191,64 @@ async function serve(pool: pg.Pool, school: string, now = () => NOW) {
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const address = server.address();
   const root = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
-  const issued = await issueCompanionLink(pool, school, now());
-  const call = (method: string, route: string, token?: string, body?: unknown) =>
+  const call = (method: string, route: string, token?: string, body?: unknown, cookie?: string) =>
     fetch(`${root}${route}`, {
       method,
       redirect: "manual",
-      headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      headers: {
+        "content-type": "application/json",
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(cookie ? { cookie } : {}),
+      },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
-  const token = ((await (await call("POST", "/api/amber/auth/verify", undefined, { token: issued.token })).json()) as { token: string }).token;
+  const signIn = async (who = school) => {
+    const issued = await issueCompanionLink(pool, who, now());
+    return ((await (await call("POST", "/api/amber/auth/verify", undefined, { token: issued.token })).json()) as { token: string }).token;
+  };
+  const token = await signIn();
+  /** The link the app is given. */
   const connect = async () => {
     const reply = await call("POST", "/api/amber/calendar/connect", token, { provider: "google" });
     assert.equal(reply.status, 200);
-    return new URL(((await reply.json()) as { url: string }).url);
+    const url = new URL(((await reply.json()) as { url: string }).url);
+    assert.equal(url.origin + url.pathname, "https://service.test/amber/calendar/google/start");
+    return `${url.pathname}${url.search}`;
   };
-  const back = async (query: string) => (await call("GET", `/amber/calendar/google/callback?${query}`)).headers.get("location");
+  /** A browser opening that link. */
+  const open = async (link: string, cookie?: string) => {
+    const reply = await call("GET", link, undefined, undefined, cookie);
+    const setCookie = reply.headers.get("set-cookie") ?? "";
+    const location = reply.headers.get("location");
+    const google = location ? new URL(location) : undefined;
+    return { status: reply.status, setCookie, cookie: setCookie.split(";")[0] ?? "", google, state: google?.searchParams.get("state") ?? "" };
+  };
+  const browse = async () => open(await connect());
+  const back = async (query: string, cookie?: string) => {
+    const reply = await call("GET", `/amber/calendar/google/callback?${query}`, undefined, undefined, cookie);
+    const location = reply.headers.get("location") ?? "";
+    return {
+      status: reply.status,
+      result: location.startsWith("amber://calendar") ? new URL(location).searchParams.get("result") : null,
+      completion: location ? (new URL(location).searchParams.get("completion") ?? "") : "",
+      page: location ? "" : await reply.text(),
+    };
+  };
+  const finish = async (completion: string, as = token) => (await call("POST", "/api/amber/calendar/finish", as, { completion })).status;
+  /** Start, consent and finish, as the school itself would. */
+  const all = async () => {
+    const browser = await browse();
+    const returned = await back(`state=${browser.state}&code=c`, browser.cookie);
+    assert.equal(returned.result, "pending");
+    assert.equal(await finish(returned.completion), 200);
+  };
   const me = async () => (await (await call("GET", "/api/amber/me", token)).json()) as { calendar: Record<string, unknown> };
-  return { call, token, connect, back, me, close: () => new Promise((resolve) => server.close(resolve)) };
+  return { call, token, signIn, connect, open, browse, back, finish, all, me, close: () => new Promise((resolve) => server.close(resolve)) };
 }
 
 async function connectSchool(pool: pg.Pool, school: string): Promise<void> {
   const app = await serve(pool, school);
-  const url = await app.connect();
-  assert.equal(await app.back(`state=${url.searchParams.get("state")}&code=c`), "amber://calendar?result=connected");
+  await app.all();
   await app.close();
 }
 
@@ -199,6 +261,8 @@ test("flag off: no routes and nothing offered", { skip: databaseSkip }, async ()
     const app = await serve(pool, school);
     assert.equal((await app.call("POST", "/api/amber/calendar/connect", app.token, { provider: "google" })).status, 404);
     assert.equal((await app.call("GET", "/amber/calendar/google/callback?state=x")).status, 404);
+    assert.equal((await app.call("GET", "/amber/calendar/google/start?state=x")).status, 404);
+    assert.equal(await app.finish("x"), 404);
     assert.equal((await app.me()).calendar.available, false);
     assert.equal(await calendarForCall(pool, school, { encryptionKey: KEY }), undefined);
     await app.close();
@@ -208,17 +272,27 @@ test("flag off: no routes and nothing offered", { skip: databaseSkip }, async ()
 test("connecting: one-time state, both scopes, encrypted tokens, settings, disconnect", { skip: databaseSkip }, async () => {
   await withCalendar(async (pool, google, school) => {
     const app = await serve(pool, school);
-    const url = await app.connect();
+    const browser = await app.browse();
+    const url = browser.google!;
     assert.equal(url.searchParams.get("scope"), GOOGLE_SCOPES.join(" "));
     assert.equal(url.searchParams.get("code_challenge_method"), "S256");
     assert.equal(url.searchParams.get("access_type"), "offline");
-    const state = url.searchParams.get("state")!;
+    for (const flag of [/HttpOnly/, /Secure/, /SameSite=Lax/, /Path=\/amber\/calendar\/google(;|$)/, /Max-Age=600/]) {
+      assert.match(browser.setCookie, flag);
+    }
+    assert.doesNotMatch(browser.setCookie, /Domain=/);
 
-    assert.equal(await app.back("state=wrong&code=c"), "amber://calendar?result=expired");
+    assert.equal((await app.back("state=wrong&code=c", browser.cookie)).status, 400);
     assert.equal(google.sent.length, 0);
-    assert.equal(await app.back(`state=${state}&code=c`), "amber://calendar?result=connected");
-    assert.equal(await app.back(`state=${state}&code=c`), "amber://calendar?result=expired");
-
+    const returned = await app.back(`state=${browser.state}&code=c`, browser.cookie);
+    assert.equal(returned.result, "pending");
+    assert.equal((await app.back(`state=${browser.state}&code=c`, browser.cookie)).result, "expired");
+    // Nothing is attached, and no calendar made, until the app itself finishes.
+    assert.equal((await pool.query("select 1 from calendar_connections")).rowCount, 0);
+    assert.equal(google.made, 0);
+    const [first, second] = await Promise.all([app.finish(returned.completion), app.finish(returned.completion)]);
+    assert.deepEqual([first, second].sort(), [200, 403]);
+    assert.equal(google.made, 1);
     const row = (await pool.query("select * from calendar_connections")).rows[0] as Record<string, string>;
     assert.ok(!JSON.stringify(row).includes("-secret"));
     assert.equal(row.account_label, "sam@gmail.test");
@@ -241,19 +315,237 @@ test("connecting: one-time state, both scopes, encrypted tokens, settings, disco
   });
 });
 
+const untouched = async (pool: pg.Pool, google: Google) => {
+  assert.equal(google.sent.length, 0);
+  assert.equal((await pool.query("select 1 from calendar_connect_requests where used_at is not null")).rowCount, 0);
+};
+
 test("connecting: a refused scope, a cancel and a late return store nothing", { skip: databaseSkip }, async () => {
   await withCalendar(async (pool, google, school) => {
     let now = NOW;
     const app = await serve(pool, school, () => now);
-    const state = async () => (await app.connect()).searchParams.get("state");
+    const returned = async (query: string) => {
+      const browser = await app.browse();
+      return (await app.back(`state=${browser.state}&${query}`, browser.cookie)).result;
+    };
     google.scopes = GOOGLE_SCOPES[0];
-    assert.equal(await app.back(`state=${await state()}&code=c`), "amber://calendar?result=denied");
-    assert.equal(await app.back(`state=${await state()}&error=access_denied`), "amber://calendar?result=cancelled");
-    const late = await state();
+    assert.equal(await returned("code=c"), "denied");
+    assert.equal(await returned("error=access_denied"), "cancelled");
+    google.scopes = GOOGLE_SCOPES.join(" ");
+    const late = await app.browse();
+    const pending = await app.browse();
+    const done = await app.back(`state=${pending.state}&code=c`, pending.cookie);
     now = new Date(NOW.getTime() + 11 * 60_000);
-    assert.equal(await app.back(`state=${late}&code=c`), "amber://calendar?result=expired");
+    assert.equal((await app.back(`state=${late.state}&code=c`, late.cookie)).result, "expired");
+    assert.equal(await app.finish(done.completion), 403);
+    await purgeExpired(pool, now);
+    assert.equal((await pool.query("select 1 from calendar_pending_connections")).rowCount, 0);
     assert.equal((await pool.query("select 1 from calendar_connections")).rowCount, 0);
     await app.close();
+  });
+});
+
+test("another browser gets the friendly page, consumes nothing, and cannot take over", { skip: databaseSkip }, async () => {
+  await withCalendar(async (pool, google, school) => {
+    const app = await serve(pool, school);
+    const link = await app.connect();
+    const never = await app.connect();
+    const mine = await app.open(link);
+    const other = await app.open(await app.connect());
+    for (const query of ["code=c", "error=access_denied"]) {
+      for (const cookie of [undefined, `${mine.cookie.split("=")[0]}=wrong`, other.cookie]) {
+        const reply = await app.back(`state=${mine.state}&${query}`, cookie);
+        assert.equal(reply.status, 400);
+        assert.match(reply.page, /Please start again from the app/);
+        assert.ok(!reply.page.includes("Alpha"));
+      }
+    }
+    // A request whose start link was never opened has nothing to match.
+    const unopened = new URL(never, "https://service.test").searchParams.get("state");
+    assert.equal((await app.back(`state=${unopened}&code=c`, mine.cookie)).status, 400);
+    await untouched(pool, google);
+
+    const second = await app.open(link);
+    assert.equal(second.status, 400);
+    assert.equal(second.setCookie, "");
+    assert.equal((await app.open(link, mine.cookie)).status, 302);
+    assert.equal((await app.back(`state=${mine.state}&code=c`, mine.cookie)).result, "pending");
+    await app.close();
+  });
+});
+
+test("a forwarded link cannot attach someone else's calendar", { skip: databaseSkip }, async () => {
+  await withCalendar(async (pool, google, school) => {
+    const sender = await serve(pool, school);
+    const link = await sender.connect();
+    // The other instructor's browser opens it and consents.
+    google.email = "bee@gmail.test";
+    const browser = await sender.open(link);
+    const returned = await sender.back(`state=${browser.state}&code=c`, browser.cookie);
+    assert.equal(returned.result, "pending");
+    const other = await seed(pool, "bee@beta.test");
+    assert.equal(await sender.finish(returned.completion, await sender.signIn(other)), 403);
+    assert.equal(await sender.finish(returned.completion, ""), 401);
+    // Not even another sign-in of the sending school.
+    assert.equal(await sender.finish(returned.completion, await sender.signIn()), 403);
+    assert.equal(google.made, 0);
+    assert.equal((await pool.query("select 1 from calendar_connections")).rowCount, 0);
+    assert.equal((await pool.query("select 1 from calendar_pending_connections where claimed_at is null")).rowCount, 1);
+    await sender.close();
+  });
+});
+
+test("a signed-out, expired or missing app session cannot complete a connection", { skip: databaseSkip }, async () => {
+  await withCalendar(async (pool, google, school) => {
+    const app = await serve(pool, school);
+    const other = await seed(pool, "bee@beta.test");
+    const spoil = [
+      "update client_app_sessions set revoked_at = now()",
+      "update client_app_sessions set expires_at = '2000-01-01Z'",
+      "update calendar_connect_requests set app_session_id = null",
+      `update client_app_sessions set client_id = '${other}'`,
+    ];
+    const restore = () => pool.query("update client_app_sessions set revoked_at = null, expires_at = '2030-01-01Z', client_id = $1", [school]);
+    for (const sql of spoil) {
+      const unopened = await app.connect();
+      const browser = await app.browse();
+      await pool.query(sql);
+      assert.equal((await app.open(unopened)).status, 400, sql);
+      assert.equal((await app.back(`state=${browser.state}&code=c`, browser.cookie)).status, 400, sql);
+      await restore();
+    }
+    await untouched(pool, google);
+
+    // Signed out between consent and finishing.
+    const browser = await app.browse();
+    const returned = await app.back(`state=${browser.state}&code=c`, browser.cookie);
+    await pool.query("update client_app_sessions set revoked_at = now()");
+    assert.equal(await app.finish(returned.completion), 401);
+    assert.equal(google.made, 0);
+    await app.close();
+  });
+});
+
+test("disconnecting, closing or deleting during a pending connection removes it", { skip: databaseSkip }, async () => {
+  await withCalendar(async (pool) => {
+    const ends = [
+      async (app: Awaited<ReturnType<typeof serve>>) => {
+        assert.equal((await app.call("POST", "/api/amber/calendar/disconnect", app.token)).status, 200);
+      },
+      async (_app: unknown, id: string) => {
+        await pool.query("update clients set status = 'cancelling' where id = $1", [id]);
+        await transitionClient(pool, { clientId: id, to: "closed", actor: "system" });
+      },
+      async (_app: unknown, id: string) => {
+        await pool.query("update clients set status = 'paused' where id = $1", [id]);
+        await deleteSchool(pool, { clientId: id, confirm: "Alpha Driving School", actor: "admin" });
+      },
+    ];
+    for (const [index, end] of ends.entries()) {
+      const id = await seed(pool, `end${index}@alpha.test`);
+      const app = await serve(pool, id);
+      const browser = await app.browse();
+      const returned = await app.back(`state=${browser.state}&code=c`, browser.cookie);
+      await end(app, id);
+      assert.equal((await pool.query("select 1 from calendar_pending_connections where client_id = $1", [id])).rowCount, 0);
+      assert.ok([401, 403].includes(await app.finish(returned.completion)));
+      assert.equal((await pool.query("select 1 from calendar_connections where client_id = $1", [id])).rowCount, 0);
+      await app.close();
+    }
+  });
+});
+
+const calendarId = async (pool: pg.Pool, school: string) => (await loadConnection(pool, school))?.calendar_id;
+const remembered = async (pool: pg.Pool, school: string) =>
+  (await pool.query("select calendar_id from calendar_remembered_calendars where client_id = $1 order by calendar_id", [school])).rows.map(
+    (row: { calendar_id: string }) => row.calendar_id,
+  );
+
+test("reconnecting reuses each account's calendar, and makes a new one only when it is gone", { skip: databaseSkip }, async () => {
+  await withCalendar(async (pool, google, school) => {
+    const app = await serve(pool, school);
+    const disconnect = () => app.call("POST", "/api/amber/calendar/disconnect", app.token);
+    await app.all();
+    await disconnect();
+    assert.deepEqual(await remembered(pool, school), ["cal-1"]);
+    await app.all();
+    await pool.query("update calendar_connections set status = 'reconnect_needed'");
+    await app.all();
+    assert.equal(await calendarId(pool, school), "cal-1");
+    assert.equal(google.made, 1);
+
+    google.email = "other@gmail.test";
+    await app.all();
+    assert.equal(await calendarId(pool, school), "cal-2");
+    google.email = "sam@gmail.test";
+    await app.all();
+    assert.equal(await calendarId(pool, school), "cal-1");
+    assert.equal(google.made, 2);
+
+    // Gone (404 above, 410 and a plain 403 here): a new one, which is remembered.
+    for (const getError of [{ status: 410 }, { status: 403, reason: "forbidden" }]) {
+      google.getError = getError;
+      const before: number = google.made;
+      await app.all();
+      assert.equal(google.made, before + 1);
+      assert.equal(await calendarId(pool, school), `cal-${google.made}`);
+      assert.ok((await remembered(pool, school)).includes(`cal-${google.made}`));
+    }
+
+    // A passing fault makes no calendar and forgets nothing.
+    await disconnect();
+    const kept = await remembered(pool, school);
+    const made = google.made;
+    for (const getError of [{ status: 401 }, { status: 429 }, { status: 503 }, { status: 403, reason: "rateLimitExceeded" }, { status: 403, reason: "userRateLimitExceeded" }]) {
+      google.getError = getError;
+      const browser = await app.browse();
+      const returned = await app.back(`state=${browser.state}&code=c`, browser.cookie);
+      assert.equal(await app.finish(returned.completion), 502, JSON.stringify(getError));
+    }
+    assert.equal(google.made, made);
+    assert.deepEqual(await remembered(pool, school), kept);
+    assert.equal(await calendarId(pool, school), undefined);
+    await app.close();
+  });
+});
+
+test("closing or deleting a school forgets its calendar ids, even when disconnected", { skip: databaseSkip }, async () => {
+  await withCalendar(async (pool, _google, school) => {
+    const other = await seed(pool, "jo@beta.test");
+    for (const id of [school, other]) {
+      const app = await serve(pool, id);
+      await app.all();
+      await app.call("POST", "/api/amber/calendar/disconnect", app.token);
+      assert.equal((await remembered(pool, id)).length, 1);
+      await app.close();
+    }
+    await pool.query("update clients set status = 'cancelling' where id = $1", [school]);
+    await transitionClient(pool, { clientId: school, to: "closed", actor: "system" });
+    assert.deepEqual(await remembered(pool, school), []);
+    await pool.query("update clients set status = 'paused' where id = $1", [other]);
+    await deleteSchool(pool, { clientId: other, confirm: "Alpha Driving School", actor: "admin" });
+    assert.deepEqual(await remembered(pool, other), []);
+  });
+});
+
+test("the migration remembers the calendars already connected and drops old requests", { skip: databaseSkip }, async () => {
+  await withCalendar(async (pool, _google, school) => {
+    await pool.query("drop table calendar_pending_connections, calendar_remembered_calendars");
+    await pool.query("alter table calendar_connect_requests drop column browser_nonce_hash");
+    await pool.query("delete from schema_migrations where name = '027_calendar_connection_fixes.sql'");
+    await pool.query(
+      `insert into calendar_connections (client_id, provider, account_label, calendar_id, calendar_name, refresh_token_enc)
+       values ($1, 'google', 'sam@gmail.test', 'old-cal', 'AI Call Assist', 'x')`,
+      [school],
+    );
+    await pool.query(
+      `insert into calendar_connect_requests (state_hash, client_id, provider, code_verifier_enc, expires_at)
+       values ('h', $1, 'google', 'x', now())`,
+      [school],
+    );
+    assert.deepEqual(await migrate(pool), ["027_calendar_connection_fixes.sql"]);
+    assert.deepEqual(await remembered(pool, school), ["old-cal"]);
+    assert.equal((await pool.query("select 1 from calendar_connect_requests")).rowCount, 0);
   });
 });
 
