@@ -18,7 +18,7 @@ import { buildFormulaJonGreeting, buildFormulaJonInstructions, FORMULA_JON_KEYTE
 import { FORMULA_JON_TOOLS } from "./formula-jon-tools.js";
 import { CallTiming } from "./call-timing.js";
 import { voiceReasoning } from "./voice-reasoning.js";
-import { hangupFormulaJonCall, handleFormulaJonTool } from "./formula-jon-call.js";
+import { finishFormulaJonCall, formulaJonCallEmail, hangupFormulaJonCall, handleFormulaJonTool } from "./formula-jon-call.js";
 import { CLOSE_WAIT_MS, hangupSession, type Hangup } from "./hangup.js";
 import { FORMULA_JON_CALLS_FILE, FORMULA_JON_LEADS_FILE, FORMULA_JON_NAMES_FILE } from "./formula-jon-store.js";
 
@@ -540,6 +540,8 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
             });
             return;
           }
+          const finished = mode === "formula_jon" ? await finishFormulaJonCall(meta.callId, [...tools]) : undefined;
+          const callTools = finished?.tools ?? [...tools];
           await publishCallSummary(
             {
               callId: meta.callId,
@@ -549,13 +551,22 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
               startedAt,
               endedAt,
               lines: transcript.lines(),
-              tools: [...tools],
+              tools: callTools,
             },
             mode === "formula_jon"
               ? {
                   ...formulaJonSummaryOptions(speakerLabel),
+                  buildEmail: ({ summary, callerNumber: number, startedAt: started }) =>
+                    formulaJonCallEmail({
+                      tools: callTools,
+                      dualControl: finished?.dualControl,
+                      assistantName: speakerLabel,
+                      summary,
+                      callerNumber: number,
+                      startedAt: started,
+                    }),
                   after: async (record) =>
-                    options?.afterFormulaJonCall?.({ record, tools: [...tools], assistantName: speakerLabel }),
+                    options?.afterFormulaJonCall?.({ record, tools: callTools, assistantName: speakerLabel }),
                 }
               : undefined,
           );

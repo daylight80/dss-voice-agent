@@ -10,7 +10,7 @@ import path from "node:path";
 import test from "node:test";
 import type pg from "pg";
 import { saveAdiEnquiry } from "../src/adi-enquiry.js";
-import { handleFormulaJonTool } from "../src/formula-jon-call.js";
+import { finishFormulaJonCall, handleFormulaJonTool } from "../src/formula-jon-call.js";
 import { encryptSecret } from "../src/receptionist/db/crypto.js";
 import { handoffLead } from "../src/receptionist/leads/handoff.js";
 
@@ -74,14 +74,16 @@ const chat = (args: Record<string, unknown>) =>
     args,
   });
 
-const call = (args: Record<string, unknown>) =>
-  handleFormulaJonTool({
+const call = async (args: Record<string, unknown>) => {
+  const input = {
     callId: "call-source",
     name: "save_enquiry",
     args: { consent_to_store: true, ...args },
     callerNumber: "+447700900687",
     now: new Date("2026-12-10T12:00:00.000Z"),
-  });
+  };
+  await finishFormulaJonCall(input.callId, [{ name: input.name, args: input.args, result: await handleFormulaJonTool(input), at: input.now.toISOString() }]);
+};
 
 test("website chat: a name and number only", async () => {
   await withFakes({}, 201, async (posts) => {

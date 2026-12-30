@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import WebSocket from "ws";
-import { handleFormulaJonTool } from "../src/formula-jon-call.js";
+import { finishFormulaJonCall, handleFormulaJonTool } from "../src/formula-jon-call.js";
 import { joinCall } from "../src/call-session.js";
 import { FORMULA_JON_LEADS_FILE } from "../src/formula-jon-store.js";
 import type { DualControlEnquiryBody } from "../src/adi-dualcontrol.js";
@@ -12,6 +12,13 @@ import type { DualControlEnquiryBody } from "../src/adi-dualcontrol.js";
 const FJ_NUMBER = "+441737301674";
 
 type EnvSnap = Record<string, string | undefined>;
+
+/** One save_enquiry followed by the end of the call, which is when DualControl is sent. */
+async function saveAndFinish(input: Parameters<typeof handleFormulaJonTool>[0]): Promise<Record<string, unknown>> {
+  const result = await handleFormulaJonTool(input);
+  const finished = await finishFormulaJonCall(input.callId, [{ name: input.name, args: input.args, result, at: input.now.toISOString() }]);
+  return { ...result, dualcontrol: finished.dualControl };
+}
 
 function useEnv(values: Record<string, string | undefined>): () => void {
   const prev: EnvSnap = {};
@@ -66,7 +73,7 @@ test("a Formula Jon lesson enquiry is copied to DualControl as a phone call", as
   }) as typeof fetch;
 
   try {
-    const result = await handleFormulaJonTool({
+    const result = await saveAndFinish({
       callId: "call-lesson",
       name: "save_enquiry",
       args: LESSON,
@@ -96,14 +103,13 @@ test("a Formula Jon lesson enquiry is copied to DualControl as a phone call", as
     assert.match(body.message, /Nervous about roundabouts/);
     assert.doesNotMatch(body.message, /not_asked/);
 
-    const mail = posts.find((post) => post.url === "https://example.test/mail");
-    assert.match(String((mail?.body as { text?: string }).text), /DualControl: copied/);
+    assert.equal(posts.some((post) => post.url === "https://example.test/mail"), false);
+    assert.equal(result.dualcontrol, "sent");
     const stored = JSON.parse((await fs.readFile(path.join(dir, FORMULA_JON_LEADS_FILE), "utf8")).trim()) as {
       dualcontrol?: string;
       client?: string;
     };
     assert.equal(stored.client, "formula_jon");
-    assert.equal(stored.dualcontrol, "sent");
     await assert.rejects(fs.access(path.join(dir, "leads.jsonl")));
     await assert.rejects(fs.access(path.join(dir, "dss/leads.jsonl")));
   } finally {
@@ -134,7 +140,7 @@ test("manual, not sure, an area, and a Formula Jon form key are mapped without t
   }) as typeof fetch;
 
   try {
-    await handleFormulaJonTool({
+    await saveAndFinish({
       callId: "call-map",
       name: "save_enquiry",
       args: {
@@ -186,7 +192,7 @@ test("messages, a refused copy, and a missing consent are not posted", async () 
   }) as typeof fetch;
 
   try {
-    const turnedOff = await handleFormulaJonTool({
+    const turnedOff = await saveAndFinish({
       callId: "call-off",
       name: "save_enquiry",
       args: { ...LESSON, type: "new_enquiry" },
@@ -195,12 +201,11 @@ test("messages, a refused copy, and a missing consent are not posted", async () 
     });
     assert.equal(turnedOff.ok, true);
     assert.equal(urls.some((url) => url.includes("/public/enquiries/")), false);
-    const offMail = await fs.readFile(path.join(dir, FORMULA_JON_LEADS_FILE), "utf8");
-    assert.match(offMail, /"dualcontrol":"skipped"/);
+    assert.equal(turnedOff.dualcontrol, "skipped");
 
     process.env.FORMULA_JON_DUALCONTROL_FORM_KEY = "voice-form-key";
     for (const type of ["reschedule", "cancellation", "complaint", "urgent_lesson_day", "other"]) {
-      const result = await handleFormulaJonTool({
+      const result = await saveAndFinish({
         callId: `call-${type}`,
         name: "save_enquiry",
         args: { ...LESSON, type },
@@ -211,7 +216,7 @@ test("messages, a refused copy, and a missing consent are not posted", async () 
     }
     assert.equal(urls.some((url) => url.includes("/public/enquiries/")), false);
 
-    const refused = await handleFormulaJonTool({
+    const refused = await saveAndFinish({
       callId: "call-no",
       name: "save_enquiry",
       args: { name: "Priya Shah", consent_to_store: false },
@@ -226,7 +231,7 @@ test("messages, a refused copy, and a missing consent are not posted", async () 
   }
 });
 
-test("a DualControl failure still saves the enquiry and sends the email", async () => {
+test("a DualControl failure still saves the enquiry", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "fj-dc-fail-"));
   const restore = useEnv({
     DATA_DIR: dir,
@@ -250,7 +255,7 @@ test("a DualControl failure still saves the enquiry and sends the email", async 
   }) as typeof fetch;
 
   try {
-    const result = await handleFormulaJonTool({
+    const result = await saveAndFinish({
       callId: "call-fail",
       name: "save_enquiry",
       args: { consent_to_store: true, name: "Priya Shah", type: "test_day", postcode_or_area: "RH2 7LN" },
@@ -258,13 +263,12 @@ test("a DualControl failure still saves the enquiry and sends the email", async 
       now: new Date("2026-12-10T21:10:00.000Z"),
     });
     assert.equal(result.ok, true);
-    assert.equal(result.emailed, true);
-    assert.equal(mails.length, 1);
+    assert.equal(result.dualcontrol, "failed");
+    assert.equal(mails.length, 0);
     const stored = JSON.parse((await fs.readFile(path.join(dir, FORMULA_JON_LEADS_FILE), "utf8")).trim()) as {
       dualcontrol?: string;
       phone?: string;
     };
-    assert.equal(stored.dualcontrol, "failed");
     assert.equal(stored.phone, "+447700900687");
     assert.match(errors.join("\n"), /formula-jon/);
     assert.match(errors.join("\n"), /500/);

@@ -416,20 +416,27 @@ test("an enquiry is stored apart from DSS leads and emailed to the school, with 
         }),
       ),
     );
-    await waitFor(() => posts.length === 1);
-    assert.equal(posts[0].to, "info@formulajondrivingschool.co.uk");
-    assert.equal(posts[0].bcc, "grant@example.com");
-    assert.match(String(posts[0].subject), /^Formula Jon call:/);
-    const text = String(posts[0].text);
-    assert.match(text, /Name: Priya Shah/);
-    assert.match(text, /Phone number: \+447700900687/);
-    assert.match(text, /Pickup postcode: SM6/);
-    assert.match(text, /Lesson type \(automatic or manual\): automatic/);
-    assert.match(text, /Lesson availability: after four on weekdays/);
-    assert.match(text, /Theory test passed: no/);
-    assert.match(text, /— Amber Light, Formula Jon Driving School/);
+    await waitFor(() => sentJson(ws).some((message) => (message.item as { type?: string } | undefined)?.type === "function_call_output"));
+    assert.equal(posts.length, 0, "nothing is emailed during the call");
 
-    const saved = JSON.parse((await fs.readFile(path.join(dir, FORMULA_JON_LEADS_FILE), "utf8")).trim()) as {
+    // The caller corrects their area after the read-back, so the assistant saves a second time.
+    ws.emit(
+      "message",
+      Buffer.from(
+        JSON.stringify({
+          type: "response.function_call_arguments.done",
+          call_id: "tool-fix",
+          name: "save_enquiry",
+          arguments: JSON.stringify({ type: "new_enquiry", consent_to_store: true, name: "priya shah", postcode_or_area: "SM5" }),
+        }),
+      ),
+    );
+    await waitFor(
+      () => sentJson(ws).filter((message) => (message.item as { type?: string } | undefined)?.type === "function_call_output").length === 2,
+    );
+    assert.equal(posts.length, 0);
+
+    const saved = JSON.parse((await fs.readFile(path.join(dir, FORMULA_JON_LEADS_FILE), "utf8")).trim().split("\n")[0]!) as {
       client?: string;
       phone?: string;
     };
@@ -439,10 +446,22 @@ test("an enquiry is stored apart from DSS leads and emailed to the school, with 
     await assert.rejects(fs.access(path.join(dir, "dss/leads.jsonl")));
 
     ws.emit("close", 1000, Buffer.from(""));
-    await waitFor(() => posts.some((post) => String(post.subject).startsWith("Formula Jon call: +447700900687")));
-    const summary = posts.find((post) => String(post.subject).startsWith("Formula Jon call: +447700900687"));
-    assert.equal(summary?.to, "info@formulajondrivingschool.co.uk");
-    assert.equal(summary?.bcc, "grant@example.com");
+    await waitFor(() => posts.length >= 1);
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].subject, "New call received: +447700900687");
+    assert.equal(posts[0].to, "info@formulajondrivingschool.co.uk");
+    assert.equal(posts[0].bcc, "grant@example.com");
+    const text = String(posts[0].text);
+    assert.match(text, /New Call Received/);
+    assert.match(text, /Name: priya shah/);
+    assert.match(text, /Phone number: \+447700900687/);
+    assert.match(text, /Pickup postcode: SM5/);
+    assert.doesNotMatch(text, /SM6/);
+    // Details given only on the first save are kept.
+    assert.match(text, /Lesson type \(automatic or manual\): automatic/);
+    assert.match(text, /Lesson availability: after four on weekdays/);
+    assert.match(text, /Theory test passed: no/);
+    assert.equal((text.match(/Name: /g) ?? []).length, 1);
     const calls = await fs.readFile(path.join(dir, FORMULA_JON_CALLS_FILE), "utf8");
     assert.match(calls, /formula_jon/);
     await assert.rejects(fs.access(path.join(dir, "calls.jsonl")));
@@ -605,7 +624,7 @@ test("a new Formula Jon call is labelled and signed Amber Light", async () => {
     ws.emit("close", 1000, Buffer.from(""));
     await waitFor(() => transcript !== "" && posts.length > 0);
     assert.match(transcript, /^Amber Light: Hello there/);
-    assert.match(String(posts[0]!.text), /— Amber Light, Formula Jon Driving School/);
+    assert.match(String(posts[0]!.text), /^Amber Light by Driving School Solutions/);
   } finally {
     globalThis.fetch = original;
     restore();
