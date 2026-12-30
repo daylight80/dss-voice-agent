@@ -318,7 +318,6 @@ test("a finished call is stored for that school, unknown prices are removed, and
             }),
           ),
         );
-        await settle(300);
         leadSocket.emit("close", 1000, Buffer.from(""));
         await waitFor(async () => {
           const leads = await pool.query("select emailed_at from leads where client_id = $1 and name = $2", [id, "Pat Jones"]);
