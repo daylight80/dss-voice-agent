@@ -341,7 +341,7 @@ export type CallSummaryOptions = {
   html?: string;
   subject?: string;
   text?: string;
-  /** Built after the summary is known. Used by provisioned schools only. */
+  /** Built after the summary is known. Used by provisioned schools and Formula Jon. */
   buildEmail?: (input: {
     summary: string;
     outcome: string;

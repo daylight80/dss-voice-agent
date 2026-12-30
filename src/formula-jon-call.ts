@@ -11,8 +11,12 @@ import { hangupXaiCall, type HangupInfo } from "./hangup.js";
 import { formulaJonCallbackPhrase } from "./formula-jon-prompt.js";
 import { FORMULA_JON_CLIENT_ID, FORMULA_JON_LEADS_FILE } from "./formula-jon-store.js";
 import { FORMULA_JON_OPENING_HOURS, officeAssessment } from "./opening-hours.js";
-import { notifyGrant, persistRecord, type LeadRecord, type LeadType } from "./notify.js";
+import { persistRecord, type LeadRecord, type LeadType } from "./notify.js";
 import { resolveToolPhone } from "./caller-number.js";
+import { callerNameFromTools, type CapturedTool } from "./call-summary.js";
+import { companionCallUrl, renderCallNotificationEmail } from "./receptionist/companion/email.js";
+import { callReasonFor, needsYouCopy, type CompanionOutcome } from "./receptionist/companion/transcripts.js";
+import { receptionistConfig } from "./receptionist/config.js";
 
 const PHONE_SOURCE = "Phone (AI receptionist)";
 const MESSAGE_ENQUIRY_TYPES = new Set(["reschedule", "cancellation", "complaint", "urgent_lesson_day", "other"]);
@@ -84,22 +88,8 @@ async function saveEnquiry(input: FormulaJonToolInput): Promise<Record<string, u
     details,
   };
 
-  if (isLessonEnquiry(enquiryType)) {
-    record.dualcontrol = await copyLessonEnquiry(input.callId, lessonEnquirySource(input.args, phone));
-    if (record.dualcontrol === "sent") copiedToDualControl.add(input.callId);
-  }
-
+  // Kept on disk at once. The email and DualControl wait for the end of the call: see finishFormulaJonCall.
   const file = await persistRecord(record, FORMULA_JON_LEADS_FILE);
-  let notify: { emailed: boolean; detail: string };
-  try {
-    notify = await notifyGrant(record, {
-      to: config.formulaJonNotifyToEmail || undefined,
-      bcc: config.formulaJonNotifyBccEmail || undefined,
-    });
-  } catch (err) {
-    console.error(`[call ${input.callId}] Formula Jon email failed after the record was saved`, err);
-    notify = { emailed: false, detail: "Saved; the email could not be sent" };
-  }
 
   const open = officeAssessment(input.now, FORMULA_JON_OPENING_HOURS).open;
   const when = open
@@ -109,11 +99,86 @@ async function saveEnquiry(input: FormulaJonToolInput): Promise<Record<string, u
   return {
     ok: true,
     saved_to: file,
-    emailed: notify.emailed,
-    detail: notify.detail,
     ...(phone ? { phone } : {}),
     message_for_caller: `Enquiry saved. Read back a short summary and correct anything wrong. Then say ${when} Do not promise an exact time.`,
   };
+}
+
+/**
+ * The call is over. A caller who corrects a detail is saved twice, so the saves are merged into one,
+ * and a lesson enquiry is copied to DualControl once, with the final details.
+ */
+export async function finishFormulaJonCall(
+  callId: string,
+  tools: CapturedTool[],
+): Promise<{ tools: CapturedTool[]; dualControl?: DualControlSendResult }> {
+  const merged = new Map<string, CapturedTool>();
+  const rest: CapturedTool[] = [];
+  for (const tool of tools) {
+    if (tool.name !== "save_enquiry" || tool.result.ok !== true) {
+      rest.push(tool);
+      continue;
+    }
+    // shortcut: a corrected name counts as a second person, so that two children are never merged into one.
+    const name = str(tool.args.name)?.toLowerCase() ?? "";
+    const key = `${isLessonEnquiry(str(tool.args.type))} ${name}`;
+    const earlier = merged.get(key);
+    merged.set(key, {
+      ...tool,
+      args: { ...earlier?.args, ...tool.args },
+      result: { ...earlier?.result, ...tool.result },
+    });
+  }
+
+  let dualControl: DualControlSendResult | undefined;
+  for (const enquiry of merged.values()) {
+    if (!isLessonEnquiry(str(enquiry.args.type))) continue;
+    const result = await copyLessonEnquiry(callId, lessonEnquirySource(enquiry.args, str(enquiry.result.phone)));
+    if (result === "sent") copiedToDualControl.add(callId);
+    if (dualControl !== "failed") dualControl = result;
+  }
+  return { tools: [...rest, ...merged.values()], dualControl };
+}
+
+export function formulaJonOutcome(tools: CapturedTool[]): CompanionOutcome {
+  if (tools.some((tool) => tool.name === "transfer_to_jon" && tool.result.transferred === true)) return "transferred";
+  const enquiries = tools.filter((tool) => tool.name === "save_enquiry" && tool.result.ok === true);
+  if (enquiries.some((tool) => isLessonEnquiry(str(tool.args.type)))) return "enquiry";
+  return enquiries.length ? "out_of_hours_message" : "other";
+}
+
+/** The one email for a call, in the same design as the other schools' "New call received". */
+export function formulaJonCallEmail(input: {
+  tools: CapturedTool[];
+  dualControl?: DualControlSendResult;
+  assistantName: string;
+  summary: string;
+  callerNumber?: string;
+  startedAt: Date;
+}): { subject: string; text: string; html: string } {
+  const outcome = formulaJonOutcome(input.tools);
+  const enquiries = input.tools.filter((tool) => tool.name === "save_enquiry" && tool.result.ok === true);
+  const needs = needsYouCopy({ outcome, callerName: callerNameFromTools(input.tools), summary: input.summary });
+  const details = enquiries.flatMap((tool) =>
+    enquiryDetails(tool.args, str(tool.result.phone)).map((row): [string, string] => [row.label, row.value]),
+  );
+  if (input.dualControl === "sent") details.push(["DualControl", "copied"]);
+  if (input.dualControl === "failed") details.push(["DualControl", "not copied, please add it by hand"]);
+  return renderCallNotificationEmail({
+    urgent: enquiries.some((tool) => tool.args.type === "urgent_lesson_day" || tool.args.urgent === true),
+    receptionistName: input.assistantName,
+    schoolName: "Formula Jon Driving School",
+    needsYouHeadline: needs.headline,
+    needsYouSummary: needs.summary,
+    phoneNumber: str(enquiries.at(-1)?.result.phone) ?? input.callerNumber ?? "Unknown",
+    callReason: callReasonFor(outcome, []),
+    startedAt: input.startedAt,
+    summaryHeadline: needs.headline,
+    summaryBody: input.summary,
+    openInAmberUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
+    viewCallUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
+    qualification: details,
+  });
 }
 
 async function transferToJon(input: FormulaJonToolInput): Promise<Record<string, unknown>> {

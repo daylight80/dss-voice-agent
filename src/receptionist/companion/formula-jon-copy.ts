@@ -6,12 +6,12 @@
 
 import type pg from "pg";
 import type { CallSummaryRecord, CapturedTool } from "../../call-summary.js";
-import { sentToDualControl } from "../../formula-jon-call.js";
+import { formulaJonOutcome, sentToDualControl } from "../../formula-jon-call.js";
 import { billableMinutes } from "../calls/billing.js";
 import { insertCallRow, insertLead, finishCall } from "../clients/repo.js";
 import { withTransaction } from "../db/pool.js";
 import { planByKey } from "../plans.js";
-import { callReasonFor, needsYouCopy, turnsFromLines, upsertCallTranscript, type CompanionOutcome } from "./transcripts.js";
+import { callReasonFor, needsYouCopy, turnsFromLines, upsertCallTranscript } from "./transcripts.js";
 
 export const FORMULA_JON_APP_CLIENT_ID = "8b5f88fd-d88b-4ab4-8459-8ccdfeeb98dc";
 
@@ -40,15 +40,7 @@ export async function copyFormulaJonCall(
   const endedAt = new Date(record.endedAt);
   const purgeAfter = new Date(startedAt.getTime() + client.retention_days * 24 * 60 * 60 * 1000);
   const enquiries = tools.filter((tool) => tool.name === "save_enquiry" && tool.result.ok === true);
-  const transferred = tools.some((tool) => tool.name === "transfer_to_jon" && tool.result.transferred === true);
-  const lesson = enquiries.some((tool) => !MESSAGE_TYPES.has(text(tool.args.type) ?? ""));
-  const outcome: CompanionOutcome = transferred
-    ? "transferred"
-    : lesson
-      ? "enquiry"
-      : enquiries.length
-        ? "out_of_hours_message"
-        : "other";
+  const outcome = formulaJonOutcome(tools);
   const callerName = record.callerName;
   const needs = needsYouCopy({ outcome, callerName, summary: record.summary });
   const lines = record.transcript.split("\n");
