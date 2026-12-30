@@ -199,8 +199,8 @@ test("a card during the hold restores answering, and the trial reminder is sent 
         assert.match(reminders[0].text, /To keep your existing number, add a card here/);
         assert.match(reminders[0].text, /\/amber\/checkout\?plan=entry/);
         assert.match(reminders[0].text, /local or non-geographic number/);
-        assert.match(reminders[0].text, /please contact us at hello@drivingschoolsolutions\.co\.uk/);
-        assert.match(reminders[0].text, /hello@drivingschoolsolutions\.co\.uk/);
+        assert.match(reminders[0].text, /please contact us at aicallassist@drivingschoolsolutions\.co\.uk/);
+        assert.match(reminders[0].text, /aicallassist@drivingschoolsolutions\.co\.uk/);
         assert.match(reminders[0].text, /2 October 2026/);
       } finally {
         await close();

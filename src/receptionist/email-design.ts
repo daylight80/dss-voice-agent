@@ -1,6 +1,9 @@
 import { receptionistConfig } from "./config.js";
 import { escapeHtml } from "./web/html.js";
 
+/** The AI Call Assist support address shown to schools. */
+export const SUPPORT_EMAIL = "aicallassist@drivingschoolsolutions.co.uk";
+
 const SITE = "https://drivingschoolsolutions.co.uk";
 const LOGO = `${SITE}/wp-content/uploads/2026/03/Website-Logo.png`;
 
@@ -74,7 +77,7 @@ function footer(unsubscribe: string | undefined): string {
     ...(unsubscribe ? [link(unsubscribe, "Unsubscribe from weekly summary")] : []),
   ].join(" &nbsp;|&nbsp; ");
   // U+FE0E asks for the plain symbol, not the emoji.
-  return `<tr><td style="padding:18px 28px;background:#0b3665;color:#c9d6ea;font-size:12px;line-height:1.6"><strong style="color:#ffffff">AI Call Assist</strong> by ${link(SITE, "Driving School Solutions")}<br>&#9742;&#65038;&nbsp; ${link("tel:+442081941993", "020 8194 1993")}<br>&#9993;&#65038;&nbsp; ${link("mailto:hello@drivingschoolsolutions.co.uk", "hello@drivingschoolsolutions.co.uk")}<div style="margin-top:12px;padding-top:10px;border-top:1px solid #2a5183;font-size:11px">Driving School Solutions Limited. Company number 17570778, registered in England and Wales.<br>${legal}</div></td></tr>`;
+  return `<tr><td style="padding:18px 28px;background:#0b3665;color:#c9d6ea;font-size:12px;line-height:1.6"><strong style="color:#ffffff">AI Call Assist</strong> by ${link(SITE, "Driving School Solutions")}<br>&#9742;&#65038;&nbsp; ${link("tel:+442081941993", "020 8194 1993")}<br>&#9993;&#65038;&nbsp; ${link("mailto:${SUPPORT_EMAIL}", "${SUPPORT_EMAIL}")}<div style="margin-top:12px;padding-top:10px;border-top:1px solid #2a5183;font-size:11px">Driving School Solutions Limited. Company number 17570778, registered in England and Wales.<br>${legal}</div></td></tr>`;
 }
 
 const P = '<p style="margin:0 0 16px">';

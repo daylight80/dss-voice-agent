@@ -1,6 +1,6 @@
 import { holdNumber, releaseNumber } from "./billing.js";
 import pg from "pg";
-import { AGENCY } from "../../agency-facts.js";
+import { SUPPORT_EMAIL } from "../email-design.js";
 import { receptionistConfig } from "../config.js";
 import { applyTransition, canTransition, type ClientStatus } from "../clients/state.js";
 import type { ReceptionistMail } from "../runtime.js";
@@ -326,7 +326,7 @@ export function noCardTrialReminderText(school: string, endsOn: string, link: st
 
 /** Shared line for trial reminders when a school would rather have a local or non-geographic number. */
 export function preferLocalNumberText(): string {
-  return `If you would prefer a local or non-geographic number instead, please contact us at ${AGENCY.email}.`;
+  return `If you would prefer a local or non-geographic number instead, please contact us at ${SUPPORT_EMAIL}.`;
 }
 
 function formatTrialDate(date: Date): string {

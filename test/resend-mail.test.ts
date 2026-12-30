@@ -310,3 +310,25 @@ test("RESEND_FROM_EMAIL wins over NOTIFY_FROM_EMAIL, and NOTIFY_FROM_EMAIL is th
     restore(saved);
   }
 });
+
+test("AI Call Assist's own sender wins over the shared Resend sender; the other lines keep theirs", async () => {
+  const saved = { ...process.env };
+  const originalFetch = globalThis.fetch;
+  const from: unknown[] = [];
+  process.env.RESEND_API_KEY = "re_test";
+  process.env.RESEND_FROM_EMAIL = "shared@example.test";
+  process.env.RECEPTIONIST_NOTIFY_FROM_EMAIL = "AI Call Assist <assist@example.test>";
+  globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    from.push((JSON.parse(String(init?.body)) as { from: string }).from);
+    return new Response(JSON.stringify({ id: "email_1" }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    for (const business of ["receptionist", "dss"] as const) {
+      await deliverEmail({ business, to: "school@example.test", subject: "s", text: "t", record: { type: "companion_signin" }, logContext: {} });
+    }
+    assert.deepEqual(from, ["AI Call Assist <assist@example.test>", "shared@example.test"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    process.env = saved;
+  }
+});
