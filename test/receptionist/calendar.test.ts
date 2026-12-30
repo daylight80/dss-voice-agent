@@ -385,10 +385,17 @@ test("a call offers times, holds one tentatively, and tells the school", { skip:
     const entry = (await pool.query("select lead_id, status from calendar_entries")).rows[0] as { lead_id: string | null; status: string };
     assert.ok(entry.lead_id);
     const line = "provisional lesson enquiry added to your AI Call Assist calendar for Thursday 7 January, 09:00 to 10:00";
-    assert.ok(google.sent.some((item) => item.url === "https://mail.test/send" && item.body.includes(line)));
+    const mails = () => google.sent.filter((item) => item.url === "https://mail.test/send");
+    assert.equal(mails().length, 0, "nothing is emailed during the call");
     await until(() => google.sent.some((item) => item.url.includes("exp.host") && item.body.includes("Calendar: provisional")));
 
     await call.end();
+    await until(() => mails().length > 0);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(mails().length, 1);
+    const mail = JSON.parse(mails()[0]!.body) as { text: string; html: string };
+    assert.ok(mail.text.includes(`Calendar: ${line}`));
+    assert.ok(mail.html.includes(line));
     // Erasing the caller takes the event off the calendar too.
     const counts = await eraseCaller(pool, school, "+447700900123", "admin");
     assert.equal(counts.calendarEntries, 1);
@@ -451,5 +458,21 @@ test("closing or deleting a school revokes and removes its connection", { skip: 
     assert.deepEqual(await deleteSchool(pool, { clientId: other, confirm: "Alpha Driving School", actor: "admin" }), { ok: true });
     assert.ok(google.sent.some((item) => item.url.endsWith("/revoke")));
     assert.equal((await pool.query("select 1 from calendar_connections")).rowCount, 0);
+  });
+});
+
+test("a time held after the enquiry was saved is still in the one email", { skip: databaseSkip }, async () => {
+  await withCalendar(async (pool, google, school) => {
+    await connectSchool(pool, school);
+    const call = await ring(pool, school);
+    const found = await call.tool("check_availability", { preferred_days: "Thursday" });
+    assert.equal((await call.tool("save_lead", LEAD)).ok, true);
+    assert.equal((await call.tool("hold_provisional_slot", { start: found.slots![0]!.start, kind: "lesson_enquiry", ...LEAD })).ok, true);
+    await call.end();
+    const mails = () => google.sent.filter((item) => item.url === "https://mail.test/send");
+    await until(() => mails().length > 0);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(mails().length, 1);
+    assert.match((JSON.parse(mails()[0]!.body) as { text: string }).text, /Calendar: provisional lesson enquiry added/);
   });
 });

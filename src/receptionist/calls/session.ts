@@ -39,7 +39,7 @@ import { CLIENT_TOOLS } from "./tools.js";
 import { isOutOfArea } from "./coverage.js";
 import { isShortNoticeTest } from "./short-notice.js";
 import { isUrgent, urgencyFields, urgentHeadline, urgentPush } from "./urgency.js";
-import { handoffLead } from "../leads/handoff.js";
+import { emailLeads, handoffLead } from "../leads/handoff.js";
 import { transferToSchool } from "./transfer.js";
 import { calendarSession, calendarTools, type CalendarCall } from "../calendar/call.js";
 
@@ -111,6 +111,9 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
   const liveLog = (what: string) => (err: unknown) => {
     console.error(`[call ${meta.callId}] live view ${what} failed`, err instanceof Error ? err.message : "error");
   };
+
+  // Saved on this call. The school gets one email for all of them, when it ends.
+  const enquiries: Enquiry[] = [];
 
   return joinCall(meta, {
     connect: deps.connect,
@@ -243,9 +246,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
             console.error(`[call ${meta.callId}] calendar entry not linked`, err instanceof Error ? err.message : "error");
           });
         }
-        let emailed = false;
         if (!deps.isTest) {
-          const note = details.consent_to_contact === true ? "" : "\nDualControl was not used because the caller did not agree to be contacted.";
           const office = clientOfficeOpen(
             now,
             deps.facts,
@@ -254,61 +255,35 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
           );
           const outcome = leadType === "message" || !office.open ? "out_of_hours_message" : "enquiry";
           const callerName = clip(args.name, 200);
-          const summaryBits = [
-            callerName ? `${callerName} called ${deps.facts.school_name}.` : `A caller rang ${deps.facts.school_name}.`,
-            typeof details.interest === "string" ? String(details.interest) : "",
-            typeof details.message === "string" ? String(details.message) : "",
-            phone ? `The callback number is ${phone}.` : "",
-          ]
-            .filter(Boolean)
-            .join(" ");
           const urgent = isUrgent(args);
-          const plain = needsYouCopy({ outcome, callerName, summary: summaryBits });
-          const needs = urgent ? { ...plain, headline: urgentHeadline(callerName) } : plain;
-          const mail = renderCallNotificationEmail({
-            receptionistName: deps.facts.assistant_name,
-            schoolName: deps.facts.school_name,
-            needsYouHeadline: needs.headline,
-            needsYouSummary: needs.summary,
-            phoneNumber: phone || callerNumber || "Unknown",
-            callReason: leadType === "callback" ? "Appointments" : outcome === "enquiry" ? "New enquiry" : "Out-of-hours message",
-            startedAt: now,
-            summaryHeadline: needs.headline,
-            summaryBody: `${summaryBits}${note}`.trim(),
-            openInAmberUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
-            viewCallUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
-            qualification: [...qualificationLines(details), ...calendarRows()],
+          enquiries.push({
+            leadId,
+            type: leadType,
+            name: callerName,
+            phone,
+            details,
+            callerNumber,
+            when: now,
             urgent,
             outOfArea: outside === true,
           });
+          const summaryBits = enquirySentence(schoolName, callerName, phone, details);
+          const plain = needsYouCopy({ outcome, callerName, summary: summaryBits });
+          const needs = urgent ? { ...plain, headline: urgentHeadline(callerName) } : plain;
           try {
             await handoffLead(deps.pool, {
               leadId,
               clientId: deps.client.id,
               school: deps.facts.school_name,
-              recipients: deps.facts.notify_emails,
-              subject: mail.subject,
-              text: `${mail.text}\n\n${leadEmailBody({
-                school: deps.facts.school_name,
-                type: leadType,
-                name: callerName,
-                phone,
-                area: details.area,
-                interest: details.interest,
-                preferredTime: details.preferred_time,
-                message: details.message,
-                qualification: [...qualificationLines(details), ...calendarRows()],
-                callerNumber,
-                when: now,
-                consent: details.consent_to_contact === true,
-              })}${note}`,
-              html: mail.html,
-              emailEnabled: deps.client.email_notifications_enabled !== false,
+              // No email here: see onClose.
+              recipients: [],
+              subject: "",
+              text: "",
               name: callerName,
               phone,
               consent: details.consent_to_contact === true,
               linked: deps.client.dualcontrol_linked,
-              enquiry: dualControlEnquiry(details, isUrgent(args)),
+              enquiry: dualControlEnquiry(details, urgent),
               keyCipher: await formKeyCipher(deps.pool, deps.client.id),
               encryptionKey: deps.encryptionKey,
               fetchImpl,
@@ -333,15 +308,12 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
                 console.error(`[call ${meta.callId}] push failed`, err instanceof Error ? err.message : "error");
               });
             }
-            const marked = await deps.pool.query<{ emailed_at: Date | null }>("select emailed_at from leads where id = $1", [leadId]);
-            emailed = Boolean(marked.rows[0]?.emailed_at);
           } catch (err) {
             console.error(`[call ${meta.callId}] enquiry hand-off failed after the record was saved`, err);
           }
         }
         return {
           ok: true,
-          emailed,
           ...(phone ? { phone } : {}),
           message_for_caller: declined && !isUrgent(args)
             ? "Saved. The school does not cover that area, so do not promise a callback."
@@ -355,7 +327,60 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
         };
       },
       onClose: async ({ startedAt: openedAt, endedAt, lines, tools, callerNumber }) => {
-        await ensureCall(callerNumber);
+        // A saved enquiry must still be emailed if the call row cannot be written.
+        await ensureCall(callerNumber).catch((err: unknown) => {
+          console.error(`[call ${meta.callId}] could not store the call`, err);
+        });
+        const emailOn = !deps.isTest && deps.client.email_notifications_enabled !== false;
+        const people = mergeEnquiries(enquiries);
+        const callEmail = (summary: string, callerName?: string, number?: string, started = openedAt) => {
+          const outcome = companionOutcome(tools);
+          const urgent = people.some((e) => e.urgent) || tools.some((tool) => tool.result.ok === true && isUrgent(tool.args));
+          const plain = needsYouCopy({ outcome, callerName, summary });
+          const needs = urgent ? { ...plain, headline: urgentHeadline(callerName) } : plain;
+          const notes = people.map((e) =>
+            e.details.consent_to_contact === true ? "" : "\nDualControl was not used because the caller did not agree to be contacted.",
+          );
+          const mail = renderCallNotificationEmail({
+            urgent,
+            outOfArea:
+              people.some((e) => e.outOfArea) ||
+              tools.some((tool) => tool.result.ok === true && isOutOfArea(tool.args, deps.facts) === true),
+            receptionistName: assistantName,
+            schoolName,
+            needsYouHeadline: needs.headline,
+            needsYouSummary: needs.summary,
+            phoneNumber: people.at(-1)?.phone || number || "Unknown",
+            callReason: callReasonFor(outcome, tools),
+            startedAt: started,
+            summaryHeadline: needs.headline,
+            summaryBody: [summary, ...people.map((e, i) => `${enquirySentence(schoolName, e.name, e.phone, e.details)}${notes[i]}`)]
+              .join(" ")
+              .trim(),
+            openInAmberUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
+            viewCallUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
+            qualification: [...people.flatMap((e) => qualificationLines(e.details)), ...calendarRows()],
+          });
+          const bodies = people.map(
+            (e, i) =>
+              `\n\n${leadEmailBody({
+                school: schoolName,
+                type: e.type,
+                name: e.name,
+                phone: e.phone,
+                area: e.details.area,
+                interest: e.details.interest,
+                preferredTime: e.details.preferred_time,
+                message: e.details.message,
+                qualification: qualificationLines(e.details),
+                callerNumber: e.callerNumber,
+                when: e.when,
+                consent: e.details.consent_to_contact === true,
+              })}${notes[i]}`,
+          );
+          return { ...mail, text: `${mail.text}${bodies.join("")}` };
+        };
+        let built: ReturnType<typeof callEmail> | undefined;
         const redactedLines = lines.map((line) => redactUnknownPrices(line, allowedPence));
         await publishCallSummary(
           {
@@ -375,29 +400,10 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
             notifyTo: deps.facts.notify_emails.join(", "),
             clientId: deps.client.id,
             mailBusiness: "receptionist",
-            sendEmail: !deps.isTest && deps.client.email_notifications_enabled !== false,
-            buildEmail: ({ summary, callerName, callerNumber: number, startedAt: started }) => {
-              const outcome = companionOutcome(tools);
-              const urgent = tools.some((tool) => tool.result.ok === true && isUrgent(tool.args));
-              const plain = needsYouCopy({ outcome, callerName, summary });
-              const needs = urgent ? { ...plain, headline: urgentHeadline(callerName) } : plain;
-              return renderCallNotificationEmail({
-                urgent,
-                outOfArea: tools.some((tool) => tool.result.ok === true && isOutOfArea(tool.args, deps.facts) === true),
-                receptionistName: assistantName,
-                schoolName,
-                needsYouHeadline: needs.headline,
-                needsYouSummary: needs.summary,
-                phoneNumber: number || "Unknown",
-                callReason: callReasonFor(outcome, tools),
-                startedAt: started,
-                summaryHeadline: needs.headline,
-                summaryBody: summary,
-                openInAmberUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
-                viewCallUrl: companionCallUrl(receptionistConfig.publicBaseUrl),
-                qualification: calendarRows(),
-              });
-            },
+            // With something saved, the one email goes below, with retries. Otherwise this is it.
+            sendEmail: emailOn && !people.length,
+            buildEmail: ({ summary, callerName, callerNumber: number, startedAt: started }) =>
+              (built = callEmail(summary, callerName, number, started)),
             summarise: async (input) => {
               const summarised = await (deps.summarise ?? defaultSummarise)(input);
               return { ...summarised, summary: redactUnknownPrices(summarised.summary, allowedPence) };
@@ -479,9 +485,69 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
             },
           },
         );
+        if (emailOn && people.length) {
+          await emailLeads(deps.pool, {
+            leadIds: enquiries.map((e) => e.leadId),
+            clientId: deps.client.id,
+            recipients: deps.facts.notify_emails,
+            // Unbuilt only if the summary step failed: the saved details are still sent.
+            ...(built ?? callEmail("", callerNameFromTools(tools), callerNumber)),
+          });
+        }
       },
     },
   });
+}
+
+type Enquiry = {
+  leadId: string;
+  type: string;
+  name?: string;
+  phone?: string;
+  details: Record<string, unknown>;
+  callerNumber?: string;
+  when: Date;
+  urgent: boolean;
+  outOfArea: boolean;
+};
+
+/** A caller who corrects a detail, or asks for a callback too, is saved twice: show each person once. */
+function mergeEnquiries(saved: Enquiry[]): Enquiry[] {
+  const people = new Map<string, Enquiry>();
+  for (const next of saved) {
+    // shortcut: a corrected name counts as a second person, so that two children are never merged into one.
+    const key = next.name?.toLowerCase() ?? next.leadId;
+    const earlier = people.get(key);
+    if (!earlier) {
+      people.set(key, next);
+      continue;
+    }
+    const types = [earlier.type, next.type];
+    people.set(key, {
+      ...next,
+      type: types.includes("callback") ? "callback" : types.includes("lead") ? "lead" : "message",
+      phone: next.phone || earlier.phone,
+      details: {
+        ...earlier.details,
+        ...next.details,
+        consent_to_contact: earlier.details.consent_to_contact === true || next.details.consent_to_contact === true,
+      },
+      urgent: earlier.urgent || next.urgent,
+      outOfArea: earlier.outOfArea || next.outOfArea,
+    });
+  }
+  return [...people.values()];
+}
+
+function enquirySentence(school: string, name: string | undefined, phone: string | undefined, details: Record<string, unknown>): string {
+  return [
+    name ? `${name} called ${school}.` : `A caller rang ${school}.`,
+    typeof details.interest === "string" ? details.interest : "",
+    typeof details.message === "string" ? details.message : "",
+    phone ? `The callback number is ${phone}.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 async function lookupMemory(pool: pg.Pool, clientId: string, e164: string): Promise<CallerMemory | undefined> {
