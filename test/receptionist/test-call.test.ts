@@ -19,7 +19,7 @@ const ENV = {
 };
 const PLACED = new Date("2026-06-01T09:00:00Z");
 const later = (seconds: number) => new Date(PLACED.getTime() + seconds * 1000);
-const GREETING = "Hello, Alpha, I'm Amber, the AI receptionist. Calls are transcribed and monitored. How can I help?";
+const GREETING = "Hello, Alpha, I'm Amber, the AI receptionist. Calls are transcribed so we can follow up on your enquiry. How can I help?";
 
 async function placed(
   fn: (ctx: { pool: pg.Pool; fake: FakeTelephony; id: string; deps: any }) => Promise<void>,

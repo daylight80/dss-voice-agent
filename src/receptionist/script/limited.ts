@@ -1,3 +1,4 @@
+import { RECORDING } from "./render.js";
 import { URGENT_RULE } from "./template.js";
 /** A stopped school still answers, but only long enough to take a message. */
 export const LIMITED_CALL_SECONDS = 90;
@@ -9,7 +10,7 @@ export const LIMITED_CALL_SECONDS = 90;
 export function limitedCallLine(schoolName: string, assistantName: string): string {
   const school = schoolName.replace(/"/g, "'");
   const assistant = assistantName.replace(/"/g, "'");
-  return `I'm ${assistant}, the AI receptionist for ${school}. I can't take a full enquiry right now. Calls are transcribed and monitored for quality and training. Please tell me your name, your number and a short message, and I will pass it to the school.`;
+  return `I'm ${assistant}, the AI receptionist for ${school}. I can't take a full enquiry right now. ${RECORDING}. Please tell me your name, your number and a short message, and I will pass it to the school.`;
 }
 
 export function limitedInstructions(schoolName: string, assistantName: string): string {

@@ -782,7 +782,7 @@ Accept only UK numbers in E.164 form that are mobile (`+447...`, excluding perso
 
 Fixed template, with the time-of-day word chosen from Europe/London time using the existing logic:
 
-`{Good morning|Good afternoon|Good evening}. Thank you for calling {school_name}. I'm {assistant_name}, the AI receptionist. Just so you know, calls are transcribed and monitored for quality and training. How may I assist you today?`
+`{Good morning|Good afternoon|Good evening}. Thank you for calling {school_name}. I'm {assistant_name}, the AI receptionist. Calls are transcribed so we can follow up on your enquiry. How may I assist you today?`
 
 Rules:
 
@@ -1244,7 +1244,7 @@ The service must fail fast at start-up, naming the missing variable (not its val
 - **Roles.** The ADI is the controller of their callers' data; DSS is the processor (decision 4). DSS's own enquiries (via Amber on `+442081941993`, Mirra) remain DSS as controller and stay as they are.
 - **Data inventory** (document in `docs/runbook.md`): ADI contact and school details; caller numbers, names and enquiry details; call metadata; transcripts and summaries; Stripe customer ids (card data never touches the service); Twilio and xAI identifiers.
 - **Minimisation and retention.** Default 30 days for call rows, transcripts and leads, configurable per client; purge job as in 6.4; Stripe and billing records are not in this database beyond ids.
-- **Caller disclosure.** Every greeting says the receptionist is an AI receptionist and that calls are transcribed and monitored. The wording is fixed and tested.
+- **Caller disclosure.** Every greeting says the receptionist is an AI receptionist and that calls are transcribed so we can follow up on the enquiry. The wording is fixed and tested.
 - **Rights.** Admin actions to export and erase a caller's data for a client (by number) and to erase all of a client's data on closure after the grace period. Erasure writes an `audit_log` entry with counts only.
 - **Sub-processors.** Stripe (payments), Twilio (telephony and numbers), xAI (voice AI), Render (hosting, Frankfurt), Supabase (database), the email provider, and DualControl (when a client chooses to post leads to it). The final list, international transfer mechanisms and xAI's data retention and training terms are TBC with Grant; surface a TODO in the runbook and do not state them as facts in any customer-facing text.
 - **DPA and terms.** Grant supplies them. The welcome email links them. Do not draft binding legal text.

@@ -4,7 +4,7 @@ import { formatClientDetails, loadClientContactDetails } from "../clients/contac
 import { applyTransition } from "../clients/state.js";
 import { receptionistConfig } from "../config.js";
 import { withTransaction } from "../db/pool.js";
-import { renderGreeting } from "../script/render.js";
+import { RECORDING, renderGreeting } from "../script/render.js";
 import type { ClientFacts } from "../clients/facts.js";
 import { isOnTrial } from "../calls/usage.js";
 import { cancelRejectedTrial, startTrialAtGoLive } from "../stripe/golive.js";
@@ -25,10 +25,15 @@ export function automatedChecks(input: {
     { name: "receptionist name", ok: input.greeting.includes(input.assistant), required: true },
     { name: "school name", ok: input.school.length > 0 && input.greeting.includes(input.school), required: true },
     { name: "AI receptionist", ok: input.greeting.includes("AI receptionist"), required: true },
-    { name: "transcription notice", ok: input.greeting.includes("transcribed and monitored"), required: true },
+    { name: "transcription notice", ok: spokenWords(input.greeting).includes(spokenWords(RECORDING)), required: true },
     { name: "connected in time", ok: input.connectedSeconds <= 20, required: true },
     { name: "caller was heard", ok: input.callerText.trim().length > 0, required: true },
   ];
+}
+
+/** Speech-to-text may punctuate or capitalise the notice differently. */
+function spokenWords(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
 export function checksPass(checks: Check[]): boolean {
@@ -244,14 +249,14 @@ export function welcomeEmail(input: {
   const usage = input.trial
     ? `Enquiries are emailed to the addresses you nominated. You are on a free trial. After the trial, your plan is ${input.plan}. The trial includes ${minutes} minutes. When those minutes are used, AI Call Assist takes a short message until the paid plan starts. Top-up packs are not available during the trial.`
     : `Enquiries are emailed to the addresses you nominated. Your plan is ${input.plan}. When the included minutes are used, extra minutes are counted at the plan rate unless you set a spending limit. We email a top-up link when you have used 80% of your included minutes, and again when those minutes are used.`;
-  const legalText = `Calls are transcribed and monitored. They are not recorded. Driving School Solutions keeps the transcripts for the retention period you agreed and acts as your processor. You can read the privacy policy at ${PRIVACY_POLICY_URL} and the terms and conditions at ${TERMS_URL}. The data-processing terms are on the Driving School Solutions website.`;
+  const legalText = `Calls are transcribed so we can follow up on the caller's enquiry. AI Call Assist itself does not keep call audio and keeps transcripts for 30 days. Our AI provider, xAI, by default keeps the inputs and outputs of its service for up to 30 days for abuse and security auditing, and longer only in limited cases such as a legal requirement or suspected abuse. xAI does not use them to train its models without permission. Driving School Solutions acts as your processor. You can read the privacy policy at ${PRIVACY_POLICY_URL} and the terms and conditions at ${TERMS_URL}. The data-processing terms are on the Driving School Solutions website.`;
   const paragraphs = [
     `Hello,`,
     `${input.assistant} is ready for ${input.school}. The number to forward calls to, and to put on cards and ads, is ${input.number}.`,
     input.greeting,
     usage,
     legalText,
-    `You may want to tell your pupils that an AI receptionist will answer and that calls are transcribed and monitored.`,
+    `You may want to tell your pupils that an AI receptionist will answer and that calls are transcribed so you can follow up on their enquiry.`,
     `To change a detail, reply to this email.`,
   ];
   return {

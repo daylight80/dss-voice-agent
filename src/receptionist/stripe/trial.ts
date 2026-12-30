@@ -4,6 +4,13 @@ import { AGENCY } from "../../agency-facts.js";
 import { receptionistConfig } from "../config.js";
 import { applyTransition, canTransition, type ClientStatus } from "../clients/state.js";
 import type { ReceptionistMail } from "../runtime.js";
+import { withTransaction } from "../db/pool.js";
+
+export const TRIAL_RULE =
+  "A school can have one free trial, and can request another once two years have passed since its previous account closed.";
+
+/** An expired record no longer counts, even before the daily purge removes it. */
+const LIVE = "not trial_record_expired(client_id, retention_from, $2)";
 
 export type TrialIdentity = {
   email: string;
@@ -28,24 +35,41 @@ export function trialIdentity(input: {
 export async function findTrialBlock(
   db: pg.Pool | pg.PoolClient,
   identity: TrialIdentity,
+  now = new Date(),
 ): Promise<"email" | "school" | "website" | undefined> {
-  const email = await db.query("select 1 from trial_history where email = $1", [identity.email]);
+  const email = await db.query(`select 1 from trial_history where email = $1 and ${LIVE}`, [identity.email, now]);
   if ((email.rowCount ?? 0) > 0) return "email";
   if (identity.schoolKey) {
-    const school = await db.query("select 1 from trial_history where school_key = $1", [identity.schoolKey]);
+    const school = await db.query(`select 1 from trial_history where school_key = $1 and ${LIVE}`, [identity.schoolKey, now]);
     if ((school.rowCount ?? 0) > 0) return "school";
   }
   if (identity.websiteDomain) {
-    const site = await db.query("select 1 from trial_history where website_domain = $1", [identity.websiteDomain]);
+    const site = await db.query(`select 1 from trial_history where website_domain = $1 and ${LIVE}`, [identity.websiteDomain, now]);
     if ((site.rowCount ?? 0) > 0) return "website";
   }
   return undefined;
 }
 
-export async function recordTrial(db: pg.Pool | pg.PoolClient, identity: TrialIdentity, clientId: string): Promise<void> {
+export async function recordTrial(
+  db: pg.Pool | pg.PoolClient,
+  identity: TrialIdentity,
+  clientId: string,
+  now = new Date(),
+): Promise<void> {
+  await dropExpiredTrials(db, [identity.email, identity.schoolKey, identity.websiteDomain, null], now);
   await db.query(
     `insert into trial_history (email, school_key, website_domain, client_id) values ($1, $2, $3, $4)`,
     [identity.email, identity.schoolKey, identity.websiteDomain, clientId],
+  );
+}
+
+/** Clears expired records that would collide with a new one on the unique indexes. */
+async function dropExpiredTrials(db: pg.Pool | pg.PoolClient, keys: (string | null)[], now: Date): Promise<void> {
+  await db.query(
+    `delete from trial_history
+     where (email = $1 or school_key = $2 or website_domain = $3 or contact_mobile = $4)
+       and trial_record_expired(client_id, retention_from, $5)`,
+    [...keys, now],
   );
 }
 
@@ -67,10 +91,13 @@ export async function checkOnboardingTrial(
   db: pg.Pool | pg.PoolClient,
   clientId: string,
   input: { website?: string | null; mobile?: string | null; name?: string | null; postcode?: string | null },
+  now = new Date(),
 ): Promise<"website" | "mobile" | "school" | undefined> {
+  if (db instanceof pg.Pool) return withTransaction(db, (client) => checkOnboardingTrial(client, clientId, input, now));
   const domain = websiteDomain(input.website);
   const mobile = normaliseMobile(input.mobile);
   const key = schoolKey(input.name, input.postcode);
+  await dropExpiredTrials(db, [null, key, domain ?? null, mobile ?? null], now);
   if (key) {
     const other = await db.query("select 1 from trial_history where school_key = $1 and client_id is distinct from $2", [key, clientId]);
     if ((other.rowCount ?? 0) > 0) return "school";

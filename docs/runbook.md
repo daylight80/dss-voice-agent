@@ -135,12 +135,17 @@ Prices £29.99 / £44.99 / £59.99, allowances 100 / 200 / 300 minutes, no VAT, 
 | Per-client webhook rate | 60 a minute. `CLIENT_WEBHOOK_RATE_PER_MINUTE` |
 | Pool size | 5 connections. `DATABASE_POOL_MAX` |
 | Hostname for the hosted pages | The Render address |
-| Sub-processors' international transfer terms, and xAI retention and training terms | Not verified. Do not state them as facts in customer copy |
+| xAI retention and training | Published default: inputs and outputs kept for up to 30 days for abuse and security auditing, longer only in limited cases such as a legal requirement or suspected abuse; not used to train its models without permission. Sources: https://x.ai/legal/faq-enterprise/ and https://x.ai/docs/developers/faq/security |
+| Sub-processors' international transfer terms | Not verified. Do not state them as facts in customer copy |
 | REFER transfer cost, bundle approval time, Business Profile API pricing | Not verified |
 
 ## 8. Data we will hold (once the module is on)
 
 For each school: contact and school details, the receptionist settings, plan and status. For callers: numbers, names, enquiry details, call metadata, transcripts and summaries, for `retention_days` (default 30). Stripe customer ids only; card data never touches this service. Twilio and xAI identifiers. Webhook secrets and DualControl form keys are encrypted at rest.
+
+Audit records and free-trial records (email, school key, website domain, mobile) are deleted two calendar years (UTC) after a school closes or is rejected (`clients.closed_at`). The daily retention job does it. Billing and usage records, Stripe events and the client rows they point at are kept for six years after the relationship ends; the job does not delete them. The Formula Jon account and schools on the live numbers are left out.
+
+Closed schools whose date was not in the audit trail were given the date of migration 025; `select id from clients where closed_at_fallback` lists them. A stored script that still has old notice wording in another form shows up with `select id, client_id, version from script_versions where greeting ilike '%monitored%' or instructions ilike '%transcribed and monitored%'`. Do not edit an approved script without the school's approval.
 
 DSS remains the controller for its own Amber and Mirra enquiries. For a client school, the school is the controller and DSS is the processor. Do not use call content to train or market.
 

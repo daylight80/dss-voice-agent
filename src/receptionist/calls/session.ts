@@ -14,7 +14,7 @@ import {
   companionOutcome,
   needsYouCopy,
   turnsFromLines,
-  upsertCallTranscript,
+  upsertCallTranscriptUnlessErased,
 } from "../companion/transcripts.js";
 import { clientVoiceId } from "../companion/voices.js";
 import { endLiveCall, publishLiveTurns, registerLiveControls, startLiveCall } from "../companion/live.js";
@@ -115,7 +115,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
       maxCallSeconds: limited ? LIMITED_CALL_SECONDS : receptionistConfig.maxCallSeconds,
       hangup: (callId, info) => hangupXaiCall(callId, fetchImpl, info),
       start: (callerNumber) => {
-        void ensureCall().catch((err: unknown) => {
+        void ensureCall(callerNumber).catch((err: unknown) => {
           console.error(`[call ${meta.callId}] could not store the call`, err);
         });
         if (liveOn) {
@@ -387,7 +387,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
                  ) order by created_at desc limit 1`,
                 [deps.client.id, meta.callId],
               );
-              await upsertCallTranscript(deps.pool, {
+              const stored = await upsertCallTranscriptUnlessErased(deps.pool, {
                 clientId: deps.client.id,
                 callSid: meta.callId,
                 callerNumber,
@@ -405,6 +405,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
                 takenOverAt: await takenOver,
               }).catch((err: unknown) => {
                 console.error(`[call ${meta.callId}] could not store the companion transcript`, err);
+                return true;
               });
               const alerts = await withTransaction(deps.pool, async (client) => {
                 await finishCall(client, {
@@ -438,7 +439,7 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
                   console.error(`[call ${meta.callId}] usage email failed`, err instanceof Error ? err.message : "error");
                 });
               }
-              if (deps.isTest || limited || !callerNumber) return;
+              if (!stored || deps.isTest || limited || !callerNumber) return;
               const name = callerNameFromTools(tools);
               if (!name) return;
               await rememberCaller(deps.pool, {

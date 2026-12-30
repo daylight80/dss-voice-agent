@@ -75,7 +75,7 @@ How do I cancel?
 
 What data do you keep?
 
-> Call transcripts are kept for 30 days unless you ask otherwise. Calls are transcribed and monitored, but not recorded. Driving School Solutions acts as your processor.
+> Call transcripts are kept for 30 days unless you ask otherwise. Calls are transcribed so we can follow up on the caller's enquiry. AI Call Assist itself does not keep call audio. Driving School Solutions acts as your processor.
 
 Getting set up: remove the steps that mention the £49 fee. Do not promise anything outside this version.
 

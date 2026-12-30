@@ -1,8 +1,40 @@
 import type pg from "pg";
-import { purgeExpiredCallTranscripts } from "../companion/transcripts.js";
+import { lockCallerData, purgeExpiredCallTranscripts } from "../companion/transcripts.js";
 import { withTransaction } from "../db/pool.js";
 
-export type PurgeCounts = { calls: number; leads: number; scans: number; memory: number; transcripts: number };
+export type PurgeCounts = {
+  calls: number;
+  leads: number;
+  scans: number;
+  memory: number;
+  transcripts: number;
+  auditRecords: number;
+  trialRecords: number;
+};
+
+/** Audit and free-trial records, two years after the account closed. Billing records are not touched. */
+async function purgeClosedAccounts(pool: pg.Pool, now: Date): Promise<{ auditRecords: number; trialRecords: number }> {
+  return withTransaction(pool, async (db) => {
+    await db.query("select pg_advisory_xact_lock(hashtext('closed-account-purge'))");
+    // A record whose school is missing starts its two years when first seen.
+    await db.query(
+      `update audit_log a set retention_from = $1
+       where a.client_id is not null and a.retention_from is null
+         and not exists (select 1 from clients c where c.id = a.client_id)`,
+      [now],
+    );
+    await db.query("update trial_history set retention_from = $1 where client_id is null and retention_from is null", [now]);
+    const audit = await db.query(
+      `delete from audit_log a
+       where a.client_id is not null and not retention_protected(a.client_id)
+         and retention_expired(
+           coalesce((select c.closed_at from clients c where c.id = a.client_id), a.retention_from), $1)`,
+      [now],
+    );
+    const trials = await db.query("delete from trial_history where trial_record_expired(client_id, retention_from, $1)", [now]);
+    return { auditRecords: audit.rowCount ?? 0, trialRecords: trials.rowCount ?? 0 };
+  });
+}
 
 /** A surviving lead or approval must not block the removal of the call it points at. */
 async function unlinkCalls(db: pg.PoolClient, where: string, params: unknown[]): Promise<void> {
@@ -33,6 +65,7 @@ export async function purgeExpired(pool: pg.Pool, now: Date): Promise<PurgeCount
     scans: scans.rowCount ?? 0,
     memory: memory.rowCount ?? 0,
     transcripts,
+    ...(await purgeClosedAccounts(pool, now)),
   };
   await pool.query(
     `insert into audit_log (actor, action, meta) values ('system', 'purge', $1::jsonb)`,
@@ -41,20 +74,40 @@ export async function purgeExpired(pool: pg.Pool, now: Date): Promise<PurgeCount
   return counts;
 }
 
-export async function eraseCaller(pool: pg.Pool, clientId: string, caller: string, actor: string): Promise<{ calls: number; leads: number; memory: number }> {
-  const { calls, leads } = await withTransaction(pool, async (db) => {
+export type EraseCounts = { calls: number; leads: number; memory: number; transcripts: number };
+
+/** Removes one caller from one school, all or nothing. Copies already emailed or sent elsewhere are not reached. */
+export async function eraseCaller(pool: pg.Pool, clientId: string, caller: string, actor: string): Promise<EraseCounts> {
+  if (!caller.trim()) return { calls: 0, leads: 0, memory: 0, transcripts: 0 };
+  return withTransaction(pool, async (db) => {
+    await lockCallerData(db, clientId);
+    const found = await db.query<{ sid: string }>(
+      `select xai_call_id as sid from calls where client_id = $1 and from_e164 = $2
+       union select call_sid from call_transcripts where client_id = $1 and caller_number = $2
+       union select call_sid from live_calls where client_id = $1 and caller_number = $2`,
+      [clientId, caller],
+    );
+    const sids = found.rows.map((row) => row.sid);
+    const matching = "client_id = $1 and (call_sid = any($3) or caller_number = $2)";
+    const transcripts = await db.query(`delete from call_transcripts where ${matching}`, [clientId, caller, sids]);
+    await db.query(`delete from live_calls where ${matching}`, [clientId, caller, sids]);
     const leads = await db.query(`delete from leads where client_id = $1 and phone = $2`, [clientId, caller]);
-    await unlinkCalls(db, "client_id = $1 and from_e164 = $2", [clientId, caller]);
-    const calls = await db.query(`delete from calls where client_id = $1 and from_e164 = $2`, [clientId, caller]);
-    return { calls, leads };
+    const theirCalls = "client_id = $1 and (xai_call_id = any($3) or from_e164 = $2)";
+    await unlinkCalls(db, theirCalls, [clientId, caller, sids]);
+    const calls = await db.query(`delete from calls where ${theirCalls}`, [clientId, caller, sids]);
+    const memory = await db.query(`delete from caller_memory where client_id = $1 and caller_e164 = $2`, [clientId, caller]);
+    const counts = {
+      calls: calls.rowCount ?? 0,
+      leads: leads.rowCount ?? 0,
+      memory: memory.rowCount ?? 0,
+      transcripts: transcripts.rowCount ?? 0,
+    };
+    await db.query(
+      `insert into audit_log (actor, action, client_id, meta) values ($1, 'erasure', $2, $3::jsonb)`,
+      [actor, clientId, JSON.stringify(counts)],
+    );
+    return counts;
   });
-  const memory = await pool.query(`delete from caller_memory where client_id = $1 and caller_e164 = $2`, [clientId, caller]);
-  const counts = { calls: calls.rowCount ?? 0, leads: leads.rowCount ?? 0, memory: memory.rowCount ?? 0 };
-  await pool.query(
-    `insert into audit_log (actor, action, client_id, meta) values ($1, 'erasure', $2, $3::jsonb)`,
-    [actor, clientId, JSON.stringify(counts)],
-  );
-  return counts;
 }
 
 /** Once at start, then daily. Logs counts only. */

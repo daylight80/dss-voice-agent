@@ -10,7 +10,7 @@ import { planForPriceId } from "./checkout.js";
 import type { StripeGateway } from "./gateway.js";
 import { flushOutbox, queueMail } from "./outbox.js";
 import { billingLink, closeSubscription, noteCancellation, recordPaymentFailed, resumePaidClient } from "./billing.js";
-import { cardLink, clearTrialHold, findTrialBlock, lapseTrial, preferLocalNumberText, recordTrial, trialHoldLabel, trialIdentity } from "./trial.js";
+import { cardLink, clearTrialHold, findTrialBlock, lapseTrial, preferLocalNumberText, recordTrial, TRIAL_RULE, trialHoldLabel, trialIdentity } from "./trial.js";
 
 export type StripeHandlerDeps = {
   sendMail: (message: ReceptionistMail) => Promise<void>;
@@ -194,17 +194,19 @@ async function checkoutCompleted(
     subscription_status: string | null;
     trial_ends_at: Date | null;
     trial_converted_at: Date | null;
+    expired: boolean;
   }>(
-    `select id, stripe_subscription_id, status, subscription_status, trial_ends_at, trial_converted_at
+    `select id, stripe_subscription_id, status, subscription_status, trial_ends_at, trial_converted_at,
+            retention_expired(closed_at, $2) and not retention_protected(id) as expired
      from clients where lower(contact_email) = $1 order by created_at for update`,
-    [email],
+    [email, now],
   );
   // A closed account cannot be reopened, so a school that comes back gets a new one.
   const open = existing.rows.find((row) => row.status !== "closed");
   const consent = asRecord(session.consent);
   const termsAt = consent?.terms_of_service === "accepted" ? now : null;
 
-  const blockedBy = trial ? ((await findTrialBlock(db, identity)) ?? (existing.rows[0] ? "email" : undefined)) : undefined;
+  const blockedBy = trial ? ((await findTrialBlock(db, identity, now)) ?? (existing.rows.some((row) => !row.expired) ? "email" : undefined)) : undefined;
   if (trial && blockedBy) {
     if (!deps.gateway) throw new Error("Duplicate trial cannot be cancelled");
     await deps.gateway.cancelSubscription(subscriptionId);
@@ -216,7 +218,7 @@ async function checkoutCompleted(
       {
         to: email,
         subject: "AI Call Assist free trial",
-        text: "This email address, or this school, has already had an AI Call Assist free trial. A trial is one per school and one per email. You can take a paid plan from the pricing page.",
+        text: `This email address, or this school, has already had an AI Call Assist free trial. ${TRIAL_RULE} You can take a paid plan from the pricing page.`,
       },
     ];
   }
@@ -301,7 +303,7 @@ async function checkoutCompleted(
   );
   const created = inserted.rows[0];
   if (!created) return [];
-  if (trial) await recordTrial(db, identity, created.id);
+  if (trial) await recordTrial(db, identity, created.id, now);
   if (cardTrial && trialEnd) await ensureTrialPeriod(db, created.id, plan, now, trialEnd);
 
   const { token, hash } = newToken();
@@ -528,7 +530,7 @@ function cardTrialBlockedMail(email: string): ReceptionistMail {
     to: email,
     subject: "AI Call Assist free trial",
     text: [
-      "This email address, or this school, has already had an AI Call Assist free trial, so a second one cannot be started. Your card has not been charged and the new trial has been cancelled.",
+      `This email address, or this school, has already had an AI Call Assist free trial, so a second one cannot be started. Your card has not been charged and the new trial has been cancelled. ${TRIAL_RULE}`,
       link
         ? `You can take a paid plan with no trial here:\n\n${link}`
         : "You can take a paid plan from the pricing page.",
