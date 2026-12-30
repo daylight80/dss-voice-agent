@@ -1,4 +1,4 @@
-import { mapAdiEnquiryToDualControl, type AdiEnquirySource } from "../../adi-dualcontrol.js";
+import { mapAdiEnquiryToDualControl, type AdiEnquirySource, type DualControlEnquiryBody } from "../../adi-dualcontrol.js";
 import { deliverEmail } from "../../notify.js";
 import { receptionistConfig } from "../config.js";
 import { decryptSecret } from "../db/crypto.js";
@@ -104,7 +104,7 @@ async function postDualControl(input: {
     const response = await fetchImpl(`${base}/public/enquiries/${encodeURIComponent(key)}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, source: "ai_receptionist" } satisfies DualControlEnquiryBody),
       signal: AbortSignal.timeout(5000),
     });
     if (!response.ok) {

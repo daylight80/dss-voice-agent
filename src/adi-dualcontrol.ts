@@ -33,6 +33,8 @@ export type DualControlEnquiryBody = {
   message: string;
   consent: "Happy to be contacted";
   company_website: "";
+  /** Added by the two senders, never by the mapper. */
+  source: "ai_receptionist";
 };
 
 export type DualControlSendResult = "sent" | "skipped" | "failed";
@@ -41,7 +43,7 @@ export type DualControlSendResult = "sent" | "skipped" | "failed";
 export function mapAdiEnquiryToDualControl(
   source: AdiEnquirySource,
   via = "Via ADI website chat",
-): DualControlEnquiryBody | undefined {
+): Omit<DualControlEnquiryBody, "source"> | undefined {
   const phone = clip(source.phone, 30);
   const name = clip(source.name, 100);
   if (!phone || !name) return undefined;
@@ -56,7 +58,7 @@ export function mapAdiEnquiryToDualControl(
   if (source.notes?.trim()) leftovers.push(oneLine(source.notes));
   if (source.message?.trim()) leftovers.push(oneLine(source.message));
 
-  const body: DualControlEnquiryBody = {
+  const body: Omit<DualControlEnquiryBody, "source"> = {
     name,
     phone,
     email: "",
@@ -109,7 +111,7 @@ export async function sendAdiEnquiryToDualControl(
     const response = await fetchImpl(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, source: "ai_receptionist" } satisfies DualControlEnquiryBody),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
