@@ -12,7 +12,7 @@ test("the account deletion page is public and says how to ask, what goes and wha
     for (const words of [/AI Call Assist/, /Driving School Solutions Limited/, /within 30 days/, /What we delete/, /What we keep/]) {
       assert.match(page, words);
     }
-    assert.match(page, /href="mailto:hello@drivingschoolsolutions\.co\.uk\?subject=Delete%20my%20account"/);
+    assert.match(page, /href="mailto:aicallassist@drivingschoolsolutions\.co\.uk\?subject=Delete%20my%20account"/);
   } finally {
     server.close();
   }

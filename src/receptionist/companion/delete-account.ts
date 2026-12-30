@@ -1,7 +1,8 @@
+import { SUPPORT_EMAIL } from "../email-design.js";
 import type express from "express";
 import { sendPage } from "../web/html.js";
 
-const MAIL = "hello@drivingschoolsolutions.co.uk";
+const MAIL = SUPPORT_EMAIL;
 
 /** Public page for Google Play: how to ask for an account to be deleted. It must match delete-school.ts. */
 export function deleteAccountPage(res: express.Response): void {

@@ -228,7 +228,9 @@ export async function deliverEmail(
       : message.html;
 
   if (resendConfigured() && recipient) {
-    const from = resendFromEmail(profile.from, message.from);
+    // AI Call Assist's own address, when set, is not replaced by the shared RESEND_FROM_EMAIL.
+    const ownFrom = business === "receptionist" ? process.env.RECEPTIONIST_NOTIFY_FROM_EMAIL : undefined;
+    const from = resendFromEmail(profile.from, message.from?.trim() || ownFrom);
     await sendViaResend({
       from,
       to: recipient,
