@@ -36,8 +36,8 @@ export function deletionConfirmText(school: { school_name: string | null; contac
 }
 
 /**
- * Deletes a school's data in one transaction. Billing records, the audit trail and the free
- * trial email stay. The school row is wiped rather than removed because billing points to it.
+ * Deletes a school's data in one transaction. Billing records stay. The audit trail and the free
+ * trial email and mobile stay until the retention job removes them, two years after closure. The school row is wiped rather than removed because billing points to it.
  * Nothing is changed in Stripe or Twilio.
  */
 export async function deleteSchool(

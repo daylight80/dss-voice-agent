@@ -7,7 +7,7 @@ import { type ClientFacts, type Weekday } from "../clients/facts.js";
 import { FACTS_END, FACTS_START, factsBlock, renderInstructions, URGENT_RULE, shortNoticeInstruction, outOfAreaInstruction } from "./template.js";
 
 const QUESTION = "How may I assist you today?";
-const RECORDING = "calls are transcribed and monitored for quality and training";
+export const RECORDING = "Calls are transcribed so we can follow up on your enquiry";
 
 const BY_WEEKDAY: readonly Weekday[] = [
   "sunday",
@@ -27,7 +27,7 @@ export function renderGreeting(input: {
 }): { line: string; hint: string } {
   const school = input.schoolName.replace(/"/g, "'");
   const assistant = input.assistantName.replace(/"/g, "'");
-  const line = `${timeOfDay(input.now)}. Thank you for calling ${school}. I'm ${assistant}, the AI receptionist. Just so you know, ${RECORDING}. ${QUESTION}`;
+  const line = `${timeOfDay(input.now)}. Thank you for calling ${school}. I'm ${assistant}, the AI receptionist. ${RECORDING}. ${QUESTION}`;
   const spoken = input.callerName ? withCallerName(line, firstName(input.callerName)) : line;
   return {
     line,

@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { withTransaction } from "../db/pool.js";
 import type { CapturedTool } from "../../call-summary.js";
 
 export const TRANSCRIPT_RETENTION_DAYS = 30;
@@ -81,8 +82,27 @@ export function needsYouCopy(input: {
   };
 }
 
-export async function upsertCallTranscript(
+/** Held by erasure and by the end-of-call write, so one cannot slip past the other. */
+export async function lockCallerData(db: pg.PoolClient, clientId: string): Promise<void> {
+  await db.query("select pg_advisory_xact_lock(hashtext($1))", [`caller-data:${clientId}`]);
+}
+
+/** False, and nothing written, when the call's record has been erased since it began. */
+export async function upsertCallTranscriptUnlessErased(
   pool: pg.Pool,
+  input: Parameters<typeof upsertCallTranscript>[1],
+): Promise<boolean> {
+  return withTransaction(pool, async (db) => {
+    await lockCallerData(db, input.clientId);
+    const call = await db.query("select 1 from calls where client_id = $1 and xai_call_id = $2", [input.clientId, input.callSid]);
+    if (!call.rowCount) return false;
+    await upsertCallTranscript(db, input);
+    return true;
+  });
+}
+
+export async function upsertCallTranscript(
+  pool: pg.Pool | pg.PoolClient,
   input: {
     clientId: string;
     callSid: string;

@@ -432,10 +432,18 @@ async function list(res: express.Response, runtime: ReceptionistRuntime, csrf: s
       await summaryCards(runtime.pool, runtime.now?.() ?? new Date()),
       `<section class="panel" id="schools"><h2>All schools</h2>${settings()}${table}</section>`,
       `<section class="panel" id="pool">${await poolSection(runtime, csrf)}</section>`,
-      `<section class="panel" id="maintenance"><h2>Maintenance</h2><p>Deletes records that have passed their retention date.</p>${purgeForm(csrf)}</section>`,
+      `<section class="panel" id="maintenance"><h2>Maintenance</h2><p>Deletes records that have passed their retention date.</p>${await estimatedClosures(runtime.pool)}${purgeForm(csrf)}</section>`,
     ].join(""),
     { nav: "main", signOut: csrf },
   );
+}
+
+/** Closed schools with no closure date in the audit trail, so it can be checked by hand. */
+async function estimatedClosures(pool: pg.Pool): Promise<string> {
+  const { rows } = await pool.query<{ total: number }>("select count(*)::int as total from clients where closed_at_fallback");
+  return rows[0].total
+    ? `<p>Closed schools with an estimated closure date: ${rows[0].total}. Their records are kept for two years from that date.</p>`
+    : "";
 }
 
 /** A state in words on a coloured badge, so colour is never the only signal. */
@@ -714,7 +722,7 @@ async function detail(res: express.Response, pool: pg.Pool, clientId: string, cs
           `<button type="submit">Erase</button>`,
           END("form"),
           `<h2>Delete school</h2>`,
-          `<p>This cannot be undone. Cancel the plan in Stripe first. Billing records and the free trial email are kept.</p>`,
+          `<p>This cannot be undone. Cancel the plan in Stripe first. Billing records are kept. The audit trail and the free trial email and mobile are deleted two years after the account closed.</p>`,
           open,
           `<input type="hidden" name="action" value="delete_school">`,
           `<label for="confirm-delete">Type ${escapeHtml(deletionConfirmText(row))} to confirm</label>`,

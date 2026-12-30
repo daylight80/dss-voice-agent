@@ -13,7 +13,7 @@ import { blockingChecks, prefillFromFacts, type OnboardingDraft } from "../scan/
 import type { KeptFact } from "../scan/rules.js";
 import { checkScanUrl } from "../scan/url-safety.js";
 import { provisionAndTest } from "../provisioning/resume.js";
-import { cardLink, checkOnboardingTrial, normaliseFullPostcode, trialHoldLabel } from "../stripe/trial.js";
+import { cardLink, checkOnboardingTrial, normaliseFullPostcode, TRIAL_RULE, trialHoldLabel } from "../stripe/trial.js";
 import { sendContinuePage, escapeHtml, sendAmberPage, type AmberOnboardingStep, type AmberPageOptions } from "../web/html.js";
 import { consumeMagicLink, csrfMatches, csrfToken, readClientSession, writeSessionCookie, type ClientSession } from "./session.js";
 
@@ -306,7 +306,7 @@ async function submit(req: express.Request, res: express.Response, runtime: Rece
       200,
       "A second free trial is not available",
       [
-        "<p>This school has already had an AI Call Assist free trial, so a second one cannot be started. Your card has not been charged and the trial has been cancelled.</p>",
+        `<p>This school has already had an AI Call Assist free trial, so a second one cannot be started. Your card has not been charged and the trial has been cancelled. ${TRIAL_RULE}</p>`,
         cardLink()
           ? `<p>You can take a paid plan with no trial: <a href="${escapeHtml(cardLink())}">choose a plan</a>.</p>`
           : "<p>You can take a paid plan from the pricing page.</p>",
@@ -388,7 +388,7 @@ async function blockRepeatTrial(
         to: row.contact_email,
         subject: "AI Call Assist free trial",
         text: [
-          `This school has already had an AI Call Assist free trial, so a second one cannot be started for ${school}. Your card has not been charged and the trial has been cancelled.`,
+          `This school has already had an AI Call Assist free trial, so a second one cannot be started for ${school}. Your card has not been charged and the trial has been cancelled. ${TRIAL_RULE}`,
           link ? `You can take a paid plan with no trial here:\n\n${link}` : "You can take a paid plan from the pricing page.",
         ].join("\n\n"),
       });

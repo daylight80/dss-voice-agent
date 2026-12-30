@@ -23,9 +23,10 @@ export function deleteAccountPage(res: express.Response): void {
 </ul>
 <h2>What we keep</h2>
 <ul>
-<li>Billing records, as the law requires</li>
-<li>A record of what was done on the account, without its details</li>
-<li>The email address used for a free trial, so a second trial is not given</li>
-</ul>`,
+<li>Billing records, including usage records and billing notifications, for six years after the end of our relationship, to meet tax and accounting requirements.</li>
+<li>A record of actions on the account, without its details. We automatically delete this record two years after your account closes.</li>
+<li>The email address and any mobile number used for a free trial, so a second trial is not given during this period. We automatically delete these two years after your account closes.</li>
+</ul>
+<p>If we delete your account before it has closed, these two-year periods start on the day we delete it. If your account has already closed, deleting it does not restart them.</p>`,
   );
 }
