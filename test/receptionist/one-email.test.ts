@@ -3,6 +3,7 @@ import test from "node:test";
 import { joinClientCall } from "../../src/receptionist/calls/session.js";
 import { getClient, insertClient, type ApprovedScript } from "../../src/receptionist/clients/repo.js";
 import { sampleFacts } from "../helpers/facts.js";
+import { encryptSecret } from "../../src/receptionist/db/crypto.js";
 import { databaseSkip, testEncryptionKey, withSchema } from "../helpers/receptionist.js";
 
 // Tuesday 10:00 London in winter: inside the sample opening hours.
@@ -56,16 +57,40 @@ test("a failed send is retried, and a call with nothing saved still gets its one
   assert.equal(hangup.emails.length, 1);
 });
 
+test("DualControl gets one post per person, with the final details, when the call ends", { skip: databaseSkip }, async () => {
+  const { postedDuring, posts, saved } = await call([
+    ["save_lead", { ...PAT, transmission: "manual" }],
+    ["book_callback", { name: "Pat Jones", phone: "07700900002", transmission: "automatic", preferred_time: "after 5pm" }],
+    ["save_lead", { ...PAT, name: "Sam Jones" }],
+  ]);
+  assert.equal(postedDuring, 0, "nothing is posted during the call");
+  assert.deepEqual(posts.map((post) => post.name), ["Pat Jones", "Sam Jones"]);
+  assert.equal(posts[0]!.transmission, "Automatic");
+  assert.equal(saved.filter((lead) => lead.dualcontrol_status === "sent").length, 2);
+});
+
+test("a caller who withdraws consent later in the call is not posted to DualControl", { skip: databaseSkip }, async () => {
+  const { posts, emails } = await call([
+    ["save_lead", PAT],
+    ["save_lead", { ...PAT, consent_to_contact: false }],
+  ]);
+  assert.equal(posts.length, 0);
+  assert.match(emails[0]!.text, /Happy to be contacted: No/);
+});
+
 // ---- helpers
 
 async function call(tools: Tool[], options: { failFirst?: boolean } = {}) {
   const emails: Email[] = [];
   let during = 0;
-  let saved: Array<{ emailed_at: Date | null }> = [];
+  const posts: Array<Record<string, string>> = [];
+  let postedDuring = 0;
+  let saved: Array<{ emailed_at: Date | null; dualcontrol_status: string }> = [];
   const realFetch = globalThis.fetch;
   const savedWebhook = process.env.EMAIL_WEBHOOK_URL;
   process.env.EMAIL_WEBHOOK_URL = "https://example.test/email";
   globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+    if (String(url).includes("/public/enquiries/")) posts.push(JSON.parse(String(init?.body)) as Record<string, string>);
     if (String(url) !== "https://example.test/email") return new Response("{}", { status: 200 });
     emails.push(JSON.parse(String(init?.body)) as Email);
     return new Response("{}", { status: options.failFirst && emails.length === 1 ? 500 : 200 });
@@ -79,7 +104,11 @@ async function call(tools: Tool[], options: { failFirst?: boolean } = {}) {
         schoolName: facts.school_name,
         notifyEmails: facts.notify_emails,
       });
-      await pool.query("update clients set status = 'active' where id = $1", [id]);
+      const encryptionKey = testEncryptionKey();
+      await pool.query(
+        "update clients set status = 'active', dualcontrol_linked = true, dualcontrol_form_key_enc = $2 where id = $1",
+        [id, encryptSecret("abcd1234efgh", encryptionKey)],
+      );
       const client = await getClient(pool, id);
       assert.ok(client);
       const script: ApprovedScript = { version: 1, greeting: "Hello", instructions: "Base", keyterms: [], facts };
@@ -101,7 +130,7 @@ async function call(tools: Tool[], options: { failFirst?: boolean } = {}) {
           toE164: "+441737000111",
           isTest: false,
           now: () => OPEN,
-          encryptionKey: testEncryptionKey(),
+          encryptionKey,
           connect: (() => socket) as unknown as NonNullable<Parameters<typeof joinClientCall>[1]["connect"]>,
           summarise: async () => ({ summary: "They asked about lessons.", source: "model" }),
         },
@@ -118,16 +147,17 @@ async function call(tools: Tool[], options: { failFirst?: boolean } = {}) {
         await settle(300);
       }
       during = emails.length;
+      postedDuring = posts.length;
       emit("close", 1000, Buffer.from(""));
       await settle(800);
-      saved = (await pool.query<{ emailed_at: Date | null }>("select emailed_at from leads where client_id = $1", [id])).rows;
+      saved = (await pool.query<{ emailed_at: Date | null; dualcontrol_status: string }>("select emailed_at, dualcontrol_status from leads where client_id = $1", [id])).rows;
     });
   } finally {
     globalThis.fetch = realFetch;
     if (savedWebhook === undefined) delete process.env.EMAIL_WEBHOOK_URL;
     else process.env.EMAIL_WEBHOOK_URL = savedWebhook;
   }
-  return { during, emails, saved };
+  return { during, emails, posts, postedDuring, saved };
 }
 
 async function settle(ms = 30): Promise<void> {
