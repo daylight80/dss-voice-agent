@@ -8,15 +8,23 @@ import { amberCssHref, amberPageHeaders, escapeHtml } from "../web/html.js";
 
 export type AdminChrome = {
   /** Header links, for signed-in pages only. */
-  nav?: "main" | "school";
+  nav?: "main" | "school" | "account";
+  /** Session CSRF token for the Sign out button. Set on signed-in pages. */
+  signOut?: string;
+  /** The page shows its own message, so an error status does not wrap the whole body. */
+  inline?: boolean;
   /** A single small panel, used while signed out. */
   narrow?: boolean;
 };
 
 const NAV = {
-  main: '<nav aria-label="Sections"><a href="#schools">Schools</a><a href="#pool">Number pool</a><a href="#maintenance">Maintenance</a></nav>',
-  school: '<nav aria-label="Sections"><a href="/amber/admin">Back to schools</a></nav>',
+  main: '<a href="#schools">Schools</a><a href="#pool">Number pool</a><a href="#maintenance">Maintenance</a><a href="/amber/admin/account">Account</a>',
+  school: '<a href="/amber/admin">Back to schools</a><a href="/amber/admin/account">Account</a>',
+  account: '<a href="/amber/admin">Back to schools</a>',
 };
+
+const signOutForm = (csrf: string) =>
+  `<form method="post" action="/amber/admin/logout"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><button type="submit">Sign out</button></form>`;
 
 let cssHref: string | undefined;
 
@@ -51,7 +59,8 @@ export function adminPageHtml(title: string, bodyHtml: string, chrome: AdminChro
     `<body class="admin${chrome.narrow ? " narrow" : ""}">`,
     '<a class="skip" href="#content">Skip to content</a>',
     '<header class="admin-header"><p class="brand">AI Call Assist <span>Admin</span></p>',
-    chrome.nav ? NAV[chrome.nav] : "",
+    chrome.nav ? `<nav aria-label="Sections">${NAV[chrome.nav]}</nav>` : "",
+    chrome.signOut ? signOutForm(chrome.signOut) : "",
     "</header>",
     '<main id="content">',
     `<h1>${safeTitle}</h1>`,
@@ -64,6 +73,6 @@ export function adminPageHtml(title: string, bodyHtml: string, chrome: AdminChro
 
 /** Any error status gets the error panel, so callers keep their wording as it was. */
 export function sendAdminPage(res: express.Response, status: number, title: string, bodyHtml: string, chrome: AdminChrome = {}): void {
-  const body = status >= 400 ? `<div class="notice error" role="alert">${bodyHtml}</div>` : bodyHtml;
+  const body = status >= 400 && !chrome.inline ? `<div class="notice error" role="alert">${bodyHtml}</div>` : bodyHtml;
   res.status(status).set(amberPageHeaders()).send(adminPageHtml(title, body, chrome));
 }

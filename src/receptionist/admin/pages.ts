@@ -13,6 +13,14 @@ import { hashToken, newToken } from "../tokens.js";
 import type { ReceptionistRuntime } from "../runtime.js";
 import { escapeHtml } from "../web/html.js";
 import { sendAdminPage as send, type AdminChrome } from "./layout.js";
+import {
+  ADMIN_SESSION_MS,
+  adminPasswordProblem,
+  clearLockout,
+  createAdminSession,
+  setAdminPassword,
+  signInWithPassword,
+} from "./password.js";
 import { requestCancelAtPeriodEnd } from "../stripe/billing.js";
 import { provisionAndTest } from "../provisioning/resume.js";
 import { liveServices, type ProvisioningDeps } from "../provisioning/run.js";
@@ -32,14 +40,20 @@ import type pg from "pg";
 
 const END = (tag: string) => "<" + "/" + tag + ">";
 const SIGNED_OUT: AdminChrome = { narrow: true };
+const SESSION_COOKIE = { httpOnly: true, secure: true, sameSite: "lax", path: "/amber" } as const;
 const LOGIN_COOKIE = "amber_admin_login";
 const LOGIN_CONFIRMATION = "If that email address is authorised, we've sent a sign-in link.";
 const LOGIN_RULES = [{ windowMs: 15 * 60_000, max: 5 }];
+const PASSWORD_RULES = [{ windowMs: 15 * 60_000, max: 20 }];
+const PASSWORD_WRONG = "That email or password is not right.";
+const PASSWORD_LOCKED = "Password sign-in is locked for a short time. Use an emailed sign-in link, or try again later.";
 
 let loginLimiter = createRateLimiter(LOGIN_RULES);
+let passwordLimiter = createRateLimiter(PASSWORD_RULES);
 
 export function resetAdminLoginLimitsForTests(): void {
   loginLimiter = createRateLimiter(LOGIN_RULES);
+  passwordLimiter = createRateLimiter(PASSWORD_RULES);
 }
 
 export async function issueAdminLink(pool: pg.Pool, email: string, now: Date): Promise<string | undefined> {
@@ -60,16 +74,18 @@ export async function openAdminLink(pool: pg.Pool, token: string, now: Date): Pr
   );
   const link = found.rows[0];
   if (!link || link.used_at || new Date(link.expires_at).getTime() <= now.getTime()) return undefined;
-  const { token: csrfSecret } = newToken();
-  const session = await pool.query<{ id: string }>(
-    `insert into sessions (role, csrf_secret, expires_at) values ('admin', $1, $2) returning id`,
-    [csrfSecret, new Date(now.getTime() + 12 * 60 * 60 * 1000)],
-  );
+  const sessionId = await createAdminSession(pool, "link", now);
   await pool.query("update magic_links set used_at = $2 where id = $1", [link.id, now]);
-  return session.rows[0].id;
+  // The link is the way back in, so it also ends a password lockout.
+  await clearLockout(pool);
+  return sessionId;
 }
 
-type AdminSession = { id: string; csrfSecret: string };
+function setSessionCookie(res: express.Response, sessionId: string): void {
+  res.cookie("amber_session", sessionId, { ...SESSION_COOKIE, maxAge: ADMIN_SESSION_MS });
+}
+
+type AdminSession = { id: string; csrfSecret: string; signedInWith: "link" | "password" };
 
 async function readAdmin(pool: pg.Pool, req: express.Request, now: Date): Promise<AdminSession | undefined> {
   const header = req.header("cookie") ?? "";
@@ -79,13 +95,13 @@ async function readAdmin(pool: pg.Pool, req: express.Request, now: Date): Promis
     if (trimmed.startsWith("amber_session=")) id = decodeURIComponent(trimmed.slice("amber_session=".length));
   }
   if (!id) return undefined;
-  const found = await pool.query<{ id: string; csrf_secret: string; expires_at: Date }>(
-    `select id, csrf_secret, expires_at from sessions where id = $1 and role = 'admin'`,
+  const found = await pool.query<{ id: string; csrf_secret: string; expires_at: Date; signed_in_with: "link" | "password" | null }>(
+    `select id, csrf_secret, expires_at, signed_in_with from sessions where id = $1 and role = 'admin'`,
     [id],
   );
   const row = found.rows[0];
   if (!row || new Date(row.expires_at).getTime() <= now.getTime()) return undefined;
-  return { id: row.id, csrfSecret: row.csrf_secret };
+  return { id: row.id, csrfSecret: row.csrf_secret, signedInWith: row.signed_in_with ?? "link" };
 }
 
 export async function handleAdmin(req: express.Request, res: express.Response, runtime: ReceptionistRuntime): Promise<void> {
@@ -102,7 +118,7 @@ export async function handleAdmin(req: express.Request, res: express.Response, r
       send(res, 400, "This link cannot be used", "<p>Ask for a new admin link.</p>", SIGNED_OUT);
       return;
     }
-    res.cookie("amber_session", sessionId, { httpOnly: true, secure: true, sameSite: "lax", path: "/amber", maxAge: 12 * 60 * 60 * 1000 });
+    setSessionCookie(res, sessionId);
     res.redirect(302, "/amber/admin");
     return;
   }
@@ -112,6 +128,10 @@ export async function handleAdmin(req: express.Request, res: express.Response, r
       return;
     }
     showLogin(res, runtime);
+    return;
+  }
+  if (req.path === "/amber/admin/password") {
+    await passwordSignIn(req, res, runtime, now);
     return;
   }
   const session = await readAdmin(runtime.pool, req, now);
@@ -127,6 +147,17 @@ export async function handleAdmin(req: express.Request, res: express.Response, r
   if (req.method === "POST") {
     if (!csrfMatches(session.csrfSecret, String(req.body?.csrf ?? ""))) {
       send(res, 400, "Please try again", "<p>The form expired.</p>");
+      return;
+    }
+    if (req.path === "/amber/admin/logout") {
+      await runtime.pool.query("delete from sessions where id = $1", [session.id]);
+      await runtime.pool.query("insert into audit_log (actor, action) values ('grant', 'admin_sign_out')");
+      res.clearCookie("amber_session", SESSION_COOKIE);
+      res.redirect(303, "/amber/admin");
+      return;
+    }
+    if (req.path === "/amber/admin/account") {
+      await changePassword(req, res, runtime.pool, session, now);
       return;
     }
     if (req.body?.action === "delete_school") {
@@ -152,6 +183,10 @@ export async function handleAdmin(req: express.Request, res: express.Response, r
     }
     const notice = poolResult?.notice ? `?notice=${encodeURIComponent(poolResult.notice)}` : "";
     res.redirect(303, clientId ? `/amber/admin/clients/${clientId}` : `/amber/admin${notice}`);
+    return;
+  }
+  if (req.path === "/amber/admin/account") {
+    showAccount(res, session, 200, req.query.notice === "password-saved" ? { saved: true } : {});
     return;
   }
   if (clientId) {
@@ -399,7 +434,7 @@ async function list(res: express.Response, runtime: ReceptionistRuntime, csrf: s
       `<section class="panel" id="pool">${await poolSection(runtime, csrf)}</section>`,
       `<section class="panel" id="maintenance"><h2>Maintenance</h2><p>Deletes records that have passed their retention date.</p>${purgeForm(csrf)}</section>`,
     ].join(""),
-    { nav: "main" },
+    { nav: "main", signOut: csrf },
   );
 }
 
@@ -692,7 +727,7 @@ async function detail(res: express.Response, pool: pg.Pool, clientId: string, cs
       ),
       "</div>",
     ].join(""),
-    { nav: "school" },
+    { nav: "school", signOut: csrf },
   );
 }
 
@@ -792,7 +827,7 @@ function settings(): string {
   return `<p>Number type ${escapeHtml(receptionistConfig.numberType)}. Trial minutes are set in configuration. Top-up prices are confirmed.</p>`;
 }
 
-function showLogin(res: express.Response, runtime: ReceptionistRuntime): void {
+function showLogin(res: express.Response, runtime: ReceptionistRuntime, status = 200, problem = ""): void {
   const nonce = newToken().token;
   res.cookie(LOGIN_COOKIE, nonce, {
     httpOnly: true,
@@ -804,11 +839,23 @@ function showLogin(res: express.Response, runtime: ReceptionistRuntime): void {
   const csrf = loginCsrf(nonce, runtime.encryptionKey);
   send(
     res,
-    200,
+    status,
     "Admin sign-in",
     [
-      "<p>Enter the admin email address. If it is authorised, we will send a sign-in link.</p>",
+      problem ? `<p class="notice error" role="alert">${escapeHtml(problem)}</p>` : "",
       '<div class="primary">',
+      `<form method="post" action="/amber/admin/password">`,
+      `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`,
+      `<label for="signin-email">Email address</label>`,
+      `<input id="signin-email" name="email" type="email" autocomplete="username" required>`,
+      `<label for="signin-password">Password</label>`,
+      `<input id="signin-password" name="password" type="password" autocomplete="current-password" required>`,
+      `<button type="submit">Sign in</button>`,
+      END("form"),
+      "</div>",
+      '<div class="divider">',
+      "<h2>Forgotten your password? Or use an emailed link</h2>",
+      "<p>Enter the admin email address. If it is authorised, we will send a sign-in link. After signing in with it, you can set a password from Account.</p>",
       `<form method="post" action="/amber/admin/login">`,
       `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`,
       `<label for="email">Email address</label>`,
@@ -817,8 +864,113 @@ function showLogin(res: express.Response, runtime: ReceptionistRuntime): void {
       END("form"),
       "</div>",
     ].join(""),
-    SIGNED_OUT,
+    { ...SIGNED_OUT, inline: true },
   );
+}
+
+async function passwordSignIn(
+  req: express.Request,
+  res: express.Response,
+  runtime: ReceptionistRuntime,
+  now: Date,
+): Promise<void> {
+  const nonce = readCookie(req, LOGIN_COOKIE);
+  if (!nonce || !loginCsrfMatches(nonce, runtime.encryptionKey, String(req.body?.csrf ?? ""))) {
+    send(res, 400, "Please try again", "<p>The form expired. Open the sign-in page again.</p>", SIGNED_OUT);
+    return;
+  }
+  const decision = passwordLimiter.allow(`admin-password:${req.ip || "unknown"}`);
+  if (!decision.ok) {
+    res.setHeader("Retry-After", String(decision.retryAfterSeconds));
+    send(res, 429, "Please wait a moment", "<p>Too many sign-in attempts. Try again shortly.</p>", SIGNED_OUT);
+    return;
+  }
+  const result = await signInWithPassword(runtime.pool, String(req.body?.email ?? ""), String(req.body?.password ?? ""), now);
+  if (result.ok) {
+    setSessionCookie(res, result.sessionId);
+    res.redirect(303, "/amber/admin");
+    return;
+  }
+  if (result.lockedForSeconds > 0) {
+    res.setHeader("Retry-After", String(result.lockedForSeconds));
+    showLogin(res, runtime, 429, PASSWORD_LOCKED);
+    return;
+  }
+  if ("justLocked" in result && result.justLocked) await emailLockoutAlert(runtime, now);
+  showLogin(res, runtime, 401, PASSWORD_WRONG);
+}
+
+async function emailLockoutAlert(runtime: ReceptionistRuntime, now: Date): Promise<void> {
+  const to = receptionistConfig.adminFallbackEmail;
+  if (!to || !runtime.sendMail) return;
+  const when = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeStyle: "short", timeZone: "Europe/London" }).format(now);
+  try {
+    await runtime.sendMail({
+      to,
+      subject: "AI Call Assist admin: password sign-in locked",
+      text: `Password sign-in to AI Call Assist admin was locked for 15 minutes after repeated failed attempts, at ${when} UK time. The emailed sign-in link still works.\n\nIf this was not you, someone else may be trying to sign in.`,
+    });
+  } catch (err) {
+    console.error("[admin]", err instanceof Error ? err.message : "error");
+  }
+}
+
+function showAccount(
+  res: express.Response,
+  session: AdminSession,
+  status: number,
+  message: { saved?: boolean; problem?: string },
+): void {
+  const csrf = csrfToken(session.csrfSecret);
+  const form = [
+    '<div class="primary">',
+    `<form method="post" action="/amber/admin/account">`,
+    `<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">`,
+    `<p>At least 12 characters. Spaces are allowed.</p>`,
+    `<label for="new_password">New password</label>`,
+    `<input id="new_password" name="new_password" type="password" autocomplete="new-password" required>`,
+    `<label for="confirm_password">Confirm new password</label>`,
+    `<input id="confirm_password" name="confirm_password" type="password" autocomplete="new-password" required>`,
+    `<button type="submit">Save password</button>`,
+    END("form"),
+    "</div>",
+  ].join("");
+  send(
+    res,
+    status,
+    "Account",
+    [
+      message.saved ? '<p class="notice" role="status">Password saved. Other admin sessions have been signed out.</p>' : "",
+      message.problem ? `<p class="notice error" role="alert">${escapeHtml(message.problem)}</p>` : "",
+      '<section class="panel"><h2>Admin password</h2>',
+      session.signedInWith === "link"
+        ? form
+        : "<p>To set or change the password, sign out and use an emailed sign-in link.</p>",
+      "</section>",
+    ].join(""),
+    { nav: "account", signOut: csrf, inline: true },
+  );
+}
+
+async function changePassword(
+  req: express.Request,
+  res: express.Response,
+  pool: pg.Pool,
+  session: AdminSession,
+  now: Date,
+): Promise<void> {
+  if (session.signedInWith !== "link") {
+    showAccount(res, session, 403, { problem: "The password was not changed." });
+    return;
+  }
+  const password = String(req.body?.new_password ?? "");
+  const problem = adminPasswordProblem(password, String(req.body?.confirm_password ?? ""));
+  if (problem) {
+    showAccount(res, session, 400, { problem });
+    return;
+  }
+  await setAdminPassword(pool, { sessionId: session.id, password, now });
+  res.redirect(303, "/amber/admin/account?notice=password-saved");
 }
 
 async function requestAdminLink(

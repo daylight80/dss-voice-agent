@@ -45,6 +45,10 @@ export function createReceptionistRouter(runtime?: ReceptionistRuntime): express
   router.post("/amber/admin/magic", (req, res) => guard(res, () => handleAdmin(req, res, runtime!)));
   router.get("/amber/admin/login", (req, res) => guard(res, () => handleAdmin(req, res, runtime!)));
   router.post("/amber/admin/login", (req, res) => guard(res, () => handleAdmin(req, res, runtime!)));
+  router.post("/amber/admin/password", (req, res) => guard(res, () => handleAdmin(req, res, runtime!)));
+  router.get("/amber/admin/account", (req, res) => guard(res, () => handleAdmin(req, res, runtime!)));
+  router.post("/amber/admin/account", (req, res) => guard(res, () => handleAdmin(req, res, runtime!)));
+  router.post("/amber/admin/logout", (req, res) => guard(res, () => handleAdmin(req, res, runtime!)));
   router.get("/amber/admin", (req, res) => guard(res, () => handleAdmin(req, res, runtime!)));
   router.post("/amber/admin", (req, res) => guard(res, () => handleAdmin(req, res, runtime!)));
   router.get("/amber/admin/clients/:id", (req, res) => guard(res, () => handleAdmin(req, res, runtime!)));

@@ -94,6 +94,8 @@ A pre-wired pool number uses a stable URL that does not change when the number i
 
 `${PUBLIC_BASE_URL}/webhooks/xai/pool/<pool id>`
 
+Grant signs in to `/amber/admin` with the emailed link or with the admin password. The password is set or changed under **Account**, only from a session opened with an emailed link, so the link is also how a forgotten password is reset. Five wrong passwords in 15 minutes lock password sign-in for 15 minutes and email one alert; the link still works and ends the lockout.
+
 Grant adds those numbers on `/amber/admin`. Live provisioning (`PROVISIONING_DRY_RUN=false`) takes a pre-wired pool number and never buys one. If the pool is empty, provisioning stops and Grant is emailed.
 
 Adding a new number:
