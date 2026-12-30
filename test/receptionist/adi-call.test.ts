@@ -69,6 +69,7 @@ test("on a real call, only the urgent message buzzes the phone for a declined ou
     assert.equal(enquiries[0].transmission, "Automatic");
     assert.equal(enquiries[0].availability, "weekends");
     assert.match(enquiries[0].message, /Test date: 2027-03-14/);
+    assert.equal(enquiries[0].source, "ai_receptionist");
     await tool("t2", "leave_message", { name: "Jo", message: "Running late for 3pm", urgency: "urgent_today" });
     assert.equal(pushes.length, 1);
     assert.equal(pushes[0].priority, "high");
@@ -77,6 +78,11 @@ test("on a real call, only the urgent message buzzes the phone for a declined ou
     const leads = await pool.query<{ details: Record<string, unknown> }>("select details from leads where client_id = $1 order by created_at", [id]);
     assert.equal(leads.rows[0].details.out_of_area, true);
     assert.equal(leads.rows[1].details.urgency, "urgent_today");
+
+    await tool("t3", "save_lead", { name: "Sam Urgent", phone: "07700900003", consent_to_contact: true, urgency: "urgent_today", message: "Test is tomorrow" });
+    assert.equal(enquiries.length, 2);
+    assert.match(enquiries[1].message, /^Via AI Call Assist\. .*URGENT TODAY\. /);
+    assert.equal(enquiries[1].source, "ai_receptionist");
     socket.emit("close", 1000, Buffer.from(""));
     await settle(200);
   });
