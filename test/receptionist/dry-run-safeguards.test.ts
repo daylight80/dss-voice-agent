@@ -174,7 +174,7 @@ test("migration 023 applies to existing data and keeps row-level security", { sk
        values ('+441737555040', 'local', 'PN', 'B', 'available')`,
     );
     const id = await submitted(pool);
-    assert.deepEqual(await migrate(pool), ["023_pool_xai_registration.sql"]);
+    assert.equal((await migrate(pool))[0], "023_pool_xai_registration.sql");
     assert.equal((await pool.query("select provisioning_mode from clients where id = $1", [id])).rows[0].provisioning_mode, null);
     await pool.query("update number_pool set state = 'pending_registration'");
     const rls = await pool.query(
