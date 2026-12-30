@@ -26,7 +26,7 @@ export async function hashPassword(password: string): Promise<string> {
   return `scrypt$${salt.toString("base64")}$${key.toString("base64")}`;
 }
 
-async function matches(password: string, stored: string): Promise<boolean> {
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const [scheme, salt, key] = stored.split("$");
   if (scheme !== "scrypt" || !salt || !key) return false;
   const expected = Buffer.from(key, "base64");
@@ -35,7 +35,7 @@ async function matches(password: string, stored: string): Promise<boolean> {
 }
 
 // Checked when there is no account or no password, so every refusal takes about as long.
-const PLACEHOLDER = `scrypt$${Buffer.alloc(16).toString("base64")}$${Buffer.alloc(KEY_LENGTH).toString("base64")}`;
+export const PLACEHOLDER_HASH = `scrypt$${Buffer.alloc(16).toString("base64")}$${Buffer.alloc(KEY_LENGTH).toString("base64")}`;
 
 export async function checkPasswordLogin(pool: pg.Pool, email: string, password: string): Promise<string | undefined> {
   if (!email || !password || password.length > PASSWORD_MAX_LENGTH) return undefined;
@@ -44,7 +44,7 @@ export async function checkPasswordLogin(pool: pg.Pool, email: string, password:
     ? await pool.query<{ password_hash: string | null }>("select password_hash from clients where id = $1", [client.id])
     : undefined;
   const stored = found?.rows[0]?.password_hash;
-  const ok = await matches(password, stored ?? PLACEHOLDER);
+  const ok = await verifyPassword(password, stored ?? PLACEHOLDER_HASH);
   return ok && client && stored ? client.id : undefined;
 }
 

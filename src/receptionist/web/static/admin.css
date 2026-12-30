@@ -15,6 +15,9 @@ body.admin { color: #35404e; font-size: 16px; }
 .admin-header nav { display: flex; flex-wrap: wrap; gap: 0.25rem; }
 .admin-header nav a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 0.9rem; border-radius: 999px; color: #fff; font-weight: 700; text-decoration: none; }
 .admin-header nav a:hover { text-decoration: underline; }
+.admin-header form { margin-left: auto; }
+.admin .admin-header button { margin: 0; background: transparent; color: #fff; border-color: #fff; }
+.divider { border-top: 1px solid #e3e9f2; margin-top: 1.5rem; padding-top: 1.25rem; }
 
 .admin main { max-width: 76rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; background: none; border: 0; }
 .admin.narrow main { box-sizing: border-box; width: min(28rem, 100% - 2rem); margin: 2rem auto; padding: 1.75rem; background: #fff; border-radius: 20px; }
