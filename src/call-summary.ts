@@ -223,6 +223,13 @@ async function requestSummary(
   );
 }
 
+let summaryTimeoutMs = 25_000;
+
+/** Before a restart, a slow summary must not hold back the email. The plain fallback summary is used. */
+export function hurrySummaries(): void {
+  summaryTimeoutMs = 5_000;
+}
+
 async function chat(
   body: Record<string, unknown>,
   fetchImpl: typeof fetch,
@@ -236,7 +243,7 @@ async function chat(
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(25_000),
+    signal: AbortSignal.timeout(summaryTimeoutMs),
   });
 
   if (
@@ -349,6 +356,8 @@ export type CallSummaryOptions = {
     callerNumber?: string;
     startedAt: Date;
   }) => { subject: string; text: string; html?: string };
+  /** Keeps an email that could not be sent, so it can be retried. */
+  onEmailFailed?: (email: { to?: string; subject: string; text: string; html?: string }) => Promise<void>;
   /** Runs last, after the record and the email. A failure is logged and changes nothing else. */
   after?: (record: CallSummaryRecord) => Promise<void>;
   summarise?: (
@@ -458,6 +467,9 @@ export async function publishCallSummary(
       console.log(`[call ${input.callId}] call summary email: ${sent.detail}`);
     } catch (err) {
       console.error(`[call ${input.callId}] could not email call summary`, err);
+      await options?.onEmailFailed?.({ to: options.notifyTo, ...email }).catch(() => {
+        console.error(`[call ${input.callId}] could not queue the call summary email`);
+      });
     }
 
     try {

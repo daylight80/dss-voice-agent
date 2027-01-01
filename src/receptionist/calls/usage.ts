@@ -2,6 +2,7 @@ import pg from "pg";
 import { deliverEmail } from "../../notify.js";
 import type { ClientRow } from "../clients/repo.js";
 import { receptionistConfig } from "../config.js";
+import { queueMail } from "../stripe/outbox.js";
 import type { PlanKey } from "../plans.js";
 import { formatPence, overagePence, topupPricePence, type TopupMinutes } from "../plans.js";
 import { newToken } from "../tokens.js";
@@ -226,7 +227,17 @@ export async function dispatchUsageAlerts(
   if (!alerts.applied) return;
   const to = input.schoolEmails.filter(Boolean).join(", ");
   if (!to) return;
-  const send = input.send ?? defaultMailer;
+  const deliver = input.send ?? defaultMailer;
+  // The alert is already marked as sent, so a failure is queued for retry instead of lost.
+  const send = async (message: UsageMail) => {
+    try {
+      await deliver(message);
+    } catch (err) {
+      if (!input.pool) throw err;
+      console.error("[usage] alert email queued for retry", err instanceof Error ? err.name : "error");
+      await queueMail(input.pool, message);
+    }
+  };
   const school = input.schoolName || "your school";
   const rate = formatPence(alerts.overageRatePence);
   const link = input.pool && input.clientId ? await buildTopupLink(input.pool, input.clientId, input.now) : "";
