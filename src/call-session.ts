@@ -7,6 +7,7 @@ import { lookupCallerMemory, type CallerMemory } from "./caller-memory.js";
 import { buildCallInstructions, buildGreetingInstructions } from "./call-context.js";
 import { TranscriptLog } from "./transcript.js";
 import {
+  hurrySummaries,
   publishCallSummary,
   type CallSummaryOptions,
   type CapturedTool,
@@ -95,6 +96,8 @@ const activeCalls = new Set<string>();
 const summarisedCalls = new Set<string>();
 /** Calls that have hung up but are still saving their summary. */
 let savingCalls = 0;
+/** School and Formula Jon calls in progress, and how to end each one before a restart. */
+const endBeforeRestart = new Map<string, () => void>();
 
 export function callsInProgress(): number {
   return activeCalls.size + savingCalls;
@@ -106,6 +109,18 @@ export async function waitForCalls(timeoutMs: number, stepMs = 250): Promise<voi
   while (callsInProgress() > 0 && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, stepMs));
   }
+}
+
+/**
+ * For a planned restart. Calls get graceMs to finish by themselves. Those still running are then ended,
+ * so the end-of-call work (DualControl, email) happens before the process stops.
+ */
+export async function endCallsForShutdown(graceMs = 10_000, limitMs = 25_000): Promise<void> {
+  const deadline = Date.now() + limitMs;
+  hurrySummaries();
+  await waitForCalls(graceMs);
+  for (const end of [...endBeforeRestart.values()]) end();
+  await waitForCalls(Math.max(0, deadline - Date.now()));
 }
 
 function beginCall(callId: string): boolean {
@@ -386,6 +401,19 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
     },
   };
 
+  // DSS Amber saves and emails each lead as it is taken, so it is left alone.
+  if (mode === "client" || mode === "formula_jon") {
+    const hangup = mode === "client" ? profile?.hangup : hangupFormulaJonCall;
+    endBeforeRestart.set(meta.callId, () => {
+      // Sent once and not waited for: the socket is closed straight away to start the end-of-call work.
+      hangingUp = true;
+      void hangup?.(meta.callId, { reason: "restart", attempt: 1 }).catch((err: unknown) => {
+        console.error(`[call ${meta.callId}] hang-up before restart failed`, err instanceof Error ? err.name : "error");
+      });
+      closeLocally();
+    });
+  }
+
   ws.on("open", () => {
     log("WebSocket open — sending session.update");
     sendInstructions();
@@ -513,6 +541,7 @@ export function joinCall(meta: IncomingCallMeta, options?: JoinOptions): boolean
     if (finalised) return;
     finalised = true;
     closed = true;
+    endBeforeRestart.delete(meta.callId);
     markClosed();
     if (callTimer) clearTimeout(callTimer);
     if (closeTimer) clearTimeout(closeTimer);

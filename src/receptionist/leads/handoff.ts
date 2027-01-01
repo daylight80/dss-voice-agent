@@ -1,6 +1,7 @@
 import { mapAdiEnquiryToDualControl, type AdiEnquirySource, type DualControlEnquiryBody } from "../../adi-dualcontrol.js";
 import { deliverEmail } from "../../notify.js";
 import { receptionistConfig } from "../config.js";
+import { queueMail } from "../stripe/outbox.js";
 import { decryptSecret } from "../db/crypto.js";
 import type pg from "pg";
 
@@ -20,6 +21,7 @@ export async function emailLeads(
   const addresses = input.recipients.map((item) => item.trim()).filter(Boolean);
   let emailed = false;
   for (const to of addresses) {
+    let failed = false;
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       try {
         const sent = await deliverEmail({
@@ -31,13 +33,23 @@ export async function emailLeads(
           to,
           logContext: { type: "lead", client: input.clientId, attempt },
         });
+        failed = false;
         if (sent.emailed) {
           emailed = true;
           break;
         }
       } catch (err) {
+        failed = true;
         console.error("[lead] enquiry email failed", err instanceof Error ? err.name : "error");
       }
+    }
+    if (failed) {
+      await queueMail(pool, {
+        to,
+        subject: input.subject,
+        text: input.text,
+        ...(input.html ? { html: input.html } : {}),
+      }).catch(() => console.error("[lead] enquiry email could not be queued"));
     }
   }
   if (emailed) {

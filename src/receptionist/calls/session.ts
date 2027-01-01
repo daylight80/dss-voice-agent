@@ -40,6 +40,7 @@ import { isOutOfArea } from "./coverage.js";
 import { isShortNoticeTest } from "./short-notice.js";
 import { isUrgent, urgencyFields, urgentHeadline, urgentPush } from "./urgency.js";
 import { emailLeads, handoffLead } from "../leads/handoff.js";
+import { queueMail } from "../stripe/outbox.js";
 import { transferToSchool } from "./transfer.js";
 import { calendarSession, calendarTools, type CalendarCall } from "../calendar/call.js";
 
@@ -410,6 +411,9 @@ export function joinClientCall(meta: IncomingCallMeta, deps: ClientSessionDeps):
             mailBusiness: "receptionist",
             // With something saved, the one email goes below, with retries. Otherwise this is it.
             sendEmail: emailOn && !people.length,
+            onEmailFailed: async ({ to, ...mail }) => {
+              if (to) await queueMail(deps.pool, { to, ...mail });
+            },
             buildEmail: ({ summary, callerName, callerNumber: number, startedAt: started }) =>
               (built = callEmail(summary, callerName, number, started)),
             summarise: async (input) => {

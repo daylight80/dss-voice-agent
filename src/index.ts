@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { config, emailTransportLabel } from "./config.js";
 import { copyLegacyBusinessData } from "./data-layout.js";
 import { verifyIncomingBusinessWebhook } from "./webhook-verify.js";
-import { joinCall, waitForCalls } from "./call-session.js";
+import { endCallsForShutdown, joinCall } from "./call-session.js";
 import { callerNumberFrom } from "./caller-number.js";
 import { hasEmailConfigured } from "./notify.js";
 import { startPersonalDataRetention } from "./retention.js";
@@ -273,9 +273,9 @@ async function start(): Promise<void> {
     }
     startPersonalDataRetention();
   });
-  // Render allows 30 seconds after SIGTERM. Calls still running after 25 are cut.
+  // Render allows 30 seconds after SIGTERM. Calls still running after 10 are ended and saved.
   process.once("SIGTERM", () => {
     server.close();
-    void waitForCalls(25_000).then(() => process.exit(0));
+    void endCallsForShutdown().then(() => process.exit(0));
   });
 }
